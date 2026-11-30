@@ -4,6 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.util.AtomicFile
 import local.workspace.bridge.ShizukuAccess
+import local.workspace.driver.MesaDepot
+import local.workspace.driver.MesaGpu
+import local.workspace.driver.MesaInstall
+import local.workspace.driver.MesaRelease
 import local.workspace.model.Distribution
 import local.workspace.model.ProbePreset
 import local.workspace.model.RuntimeMode
@@ -23,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.Closeable
@@ -37,23 +42,37 @@ internal data class WorkspaceState(
     val status: String? = null,
     val shizuku: String = "尚未连接",
     val logs: String = "",
+    val drivers: DriverState = DriverState(),
+)
+
+internal data class DriverState(
+    val installed: List<MesaInstall> = emptyList(),
+    val releases: List<MesaRelease> = emptyList(),
+    val progress: String? = null,
+    val error: String? = null,
+    val nextPage: Int? = null,
 )
 
 internal class WorkspaceController(private val context: Context) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store = WorkspaceStore(context.filesDir)
+    private val depot = MesaDepot(context.filesDir)
     private val chroot = ChrootEngine(context)
     private val engines = listOf(chroot, PRootEngine(context)).associateBy { it.mode }
     private val access = ShizukuAccess(context) { value -> state.update { it.copy(shizuku = value) } }
     val state = MutableStateFlow(WorkspaceState())
     @Volatile private var handle: SessionHandle? = null
+    @Volatile var mediaForeground = false
     private var session: Job? = null
+    private var detection: Job? = null
 
     init {
         runCatching {
             val distributions = store.distributions()
             val selected = store.selected(distributions)
-            state.value = WorkspaceState(store.settings(selected), distributions, selected, logs = store.lastLog())
+            state.value = WorkspaceState(store.settings(selected), distributions, selected, logs = store.lastLog(),
+                drivers = DriverState(installed = depot.installed()))
+            if (selected?.release == null) detectRootfs()
         }.onFailure { message(it.localizedMessage) }
     }
 
@@ -61,8 +80,81 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         runCatching { store.settings(distribution).also { store.select(distribution) } }
             .onSuccess { settings -> state.update { it.copy(selected = distribution, settings = settings) } }
             .onFailure { message(it.localizedMessage) }
+        if (distribution.release == null) detectRootfs()
     }
     fun shizuku() = access.connect()
+
+    fun detectRootfs() {
+        val distribution = state.value.selected ?: return
+        val external = distribution.external ?: return
+        detection?.cancel()
+        detection = scope.launch {
+            val updated = runCatching {
+                runInterruptible(Dispatchers.IO) {
+                    val inspected = chroot.inspect(external.path, external.user)
+                    if (inspected == external) distribution else store.attach(distribution.name, inspected)
+                }
+            }.getOrNull() ?: return@launch
+            state.update { current ->
+                current.copy(distributions = current.distributions.map { if (it.id == updated.id) updated else it },
+                    selected = if (current.selected?.id == updated.id) updated else current.selected)
+            }
+        }
+    }
+
+    fun refreshDrivers() = loadDrivers(1)
+
+    fun olderDrivers() {
+        state.value.drivers.nextPage?.let(::loadDrivers)
+    }
+
+    private fun loadDrivers(page: Int) = driverWork(if (page == 1) "检查 LFDev 发布" else "读取历代 LFDev 发布") {
+        val batch = runInterruptible(Dispatchers.IO) { depot.releases(page) }
+        state.update {
+            val releases = if (page == 1) batch.releases else (it.drivers.releases + batch.releases).distinctBy { row -> row.digest }
+            it.copy(drivers = it.drivers.copy(releases = releases, nextPage = if (batch.more) page + 1 else null))
+        }
+    }
+
+    fun downloadDriver(release: MesaRelease) = driverWork("下载 ${release.tag}") {
+        var reported = -1L
+        val result = runInterruptible(Dispatchers.IO) {
+            depot.download(release) { bytes ->
+                val percent = bytes * 100 / release.bytes
+                if (percent != reported) {
+                    reported = percent
+                    state.update { it.copy(drivers = it.drivers.copy(progress = "下载 ${release.tag} · $percent%")) }
+                }
+            }
+        }
+        savedDriver(result)
+    }
+
+    fun importDriver(uri: Uri, target: String, gpu: MesaGpu) = driverWork("校验本地驱动") {
+        val result = runInterruptible(Dispatchers.IO) {
+            requireNotNull(context.contentResolver.openInputStream(uri)).use { depot.import(it, target, gpu) }
+        }
+        savedDriver(result)
+    }
+
+    private fun savedDriver(install: MesaInstall) {
+        state.update { it.copy(drivers = it.drivers.copy(installed = depot.installed())) }
+        message("${install.label} 已缓存，可在驱动列表中选择")
+    }
+
+    private fun driverWork(label: String, work: suspend () -> Unit) {
+        if (state.value.drivers.progress != null) return
+        state.update { it.copy(drivers = it.drivers.copy(progress = label, error = null)) }
+        scope.launch {
+            try {
+                work()
+            } catch (error: Exception) {
+                state.update { it.copy(drivers = it.drivers.copy(error = error.localizedMessage ?: "驱动操作失败")) }
+            } finally {
+                state.update { it.copy(drivers = it.drivers.copy(progress = null)) }
+            }
+        }
+    }
 
     fun save(settings: Settings, announce: Boolean = true) {
         runCatching { store.save(settings, state.value.selected) }
@@ -160,7 +252,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         val settings = state.value.settings
         return runCatching {
             val preset = presetIndex?.let { ProbePreset(settings.retainedProbeProfiles[it]) }
-            DesktopSession(context, preset?.applyTo(settings) ?: settings, distribution, preset)
+            val driver = settings.mesaPackage.takeIf { preset == null && it.isNotEmpty() }?.let {
+                requireNotNull(depot.find(it)) { "缓存中的 Mesa 驱动不可用，请重新下载或选择客体现有驱动" }
+            }
+            DesktopSession(context, preset?.applyTo(settings) ?: settings, distribution, preset, driver) { mediaForeground }
         }
             .onFailure { message(it.localizedMessage) }.getOrNull()
     }
@@ -180,12 +275,15 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 for (mode in modes) {
                     if (!state.value.running) break
                     append("启动 ${mode.label} · ${distribution.name}")
+                    desktop?.deviceFailure?.let { append("设备桥接未启动 · $it") }
+                    desktop?.driver?.let { append("Mesa · ${it.label} · ${it.target}") }
                     val cpu = if (mode == RuntimeMode.PRoot) access.cpuTimes() else null
                     val file = cpu?.let { File.createTempFile("cpu-", ".stat", context.cacheDir).apply { writeText(it) } }
                     var updater: Job? = null
                     val process = try {
-                        val needsSoftware = mode == RuntimeMode.PRoot && desktop?.wantsMali == true &&
-                            !File("/dev/mali0").let { it.canRead() && it.canWrite() }
+                        val needsSoftware = mode == RuntimeMode.PRoot && desktop?.gpuDevice?.let {
+                            !File(it).let { device -> device.canRead() && device.canWrite() }
+                        } == true
                         if (needsSoftware) append("PRoot 使用 Mesa 软件渲染")
                         val args = desktop?.command(mode, softwareFallback = needsSoftware) ?: command
                         engines.getValue(mode).start(request.copy(cpuSnapshot = file, command = args)).start()

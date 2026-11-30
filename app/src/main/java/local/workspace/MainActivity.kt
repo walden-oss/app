@@ -41,17 +41,20 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) keyboard.clearPressed()
+        if (::controller.isInitialized) controller.mediaForeground = hasFocus && foreground
         FocusedWorkspaceKeyboard.focus(keyboard, hasFocus && foreground)
     }
 
     override fun onResume() {
         super.onResume()
         foreground = true
+        controller.mediaForeground = hasWindowFocus()
         FocusedWorkspaceKeyboard.focus(keyboard, hasWindowFocus())
     }
 
     override fun onPause() {
         foreground = false
+        controller.mediaForeground = false
         FocusedWorkspaceKeyboard.focus(keyboard, false)
         super.onPause()
     }

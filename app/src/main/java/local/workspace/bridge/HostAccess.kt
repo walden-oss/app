@@ -10,15 +10,6 @@ import rikka.shizuku.Shizuku
 import java.io.Closeable
 import java.io.File
 
-internal enum class BridgeKind(val label: String) {
-    Microphone("麦克风"), Speakers("扬声器"), Camera("相机"), Wifi("Wi-Fi"), Bluetooth("蓝牙")
-}
-
-internal interface DeviceBridge {
-    val kind: BridgeKind
-    fun open(): Closeable
-}
-
 class HostService : IHostBridge.Stub() {
     override fun identity() = Process.myUid()
     override fun cpuTimes(): String = File("/proc/stat").bufferedReader().useLines { lines ->

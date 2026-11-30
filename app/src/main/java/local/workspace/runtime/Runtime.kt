@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Process
 import local.workspace.model.Distribution
 import local.workspace.model.ExternalRootfs
+import local.workspace.model.GuestRelease
 import local.workspace.model.RuntimeMode
 import java.io.Closeable
 import java.io.File
@@ -50,7 +51,12 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
                 output.lastOrNull(String::isNotBlank) ?: "Root 未授权，无法读取这份 rootfs"
             }
             val info = checkNotNull(result)
-            return ExternalRootfs(root, name, info[1].toInt(), info[3])
+            val encoded = output.firstOrNull { it.startsWith("WORKSPACE_OS_RELEASE\t") }?.substringAfter('\t')
+            val release = encoded?.let {
+                runCatching { GuestRelease.parse(it.chunked(2).map { byte -> byte.toInt(16).toByte() }.toByteArray()
+                    .toString(Charsets.UTF_8)) }.getOrNull()
+            }
+            return ExternalRootfs(root, name, info[1].toInt(), info[3], release)
         } finally {
             file.delete()
         }
@@ -64,6 +70,9 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
                 if (it.useAhb) add("--ahb")
                 if (it.wantsMali) add("--mali")
                 if (it.wantsDmaHeap) add("--dma-heap")
+                if (it.wantsKgsl) add("--kgsl")
+                if (it.hasDevices) add("--host-bridge")
+                it.driver?.let { driver -> add("--driver=${driver.id}") }
             }
             addAll(request.command)
         }
@@ -86,9 +95,14 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
         }
         request.cpuSnapshot?.let { arguments += listOf("-b", "${it.path}:/proc/stat") }
         request.desktop?.let { arguments += listOf("-b", "${it.storage.path}:/tmp") }
+        request.desktop?.takeIf { desktop -> desktop.gpuDevice?.let { File(it).canWrite() } == true }
+            ?.stagePRootDriver()
         val mali = File("/dev/mali0")
         if (request.desktop?.wantsMali == true && mali.canRead() && mali.canWrite())
             arguments += listOf("-b", mali.path)
+        val kgsl = File("/dev/kgsl-3d0")
+        if (request.desktop?.wantsKgsl == true && kgsl.canRead() && kgsl.canWrite())
+            arguments += listOf("-b", kgsl.path)
         val heap = File("/dev/dma_heap/system")
         if (request.desktop?.wantsDmaHeap == true && heap.canRead() && heap.canWrite())
             arguments += listOf("-b", heap.path)

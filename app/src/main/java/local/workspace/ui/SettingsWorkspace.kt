@@ -57,6 +57,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import local.workspace.WorkspaceController
+import local.workspace.WorkspaceState
 import local.workspace.model.DisplayPath
 import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
@@ -67,12 +69,15 @@ internal enum class SettingSection(val title: String, val summary: String) {
     Display("显示与渲染", "分辨率、刷新率与缓冲"),
     Input("键盘与触控", "实体键映射、触屏行为"),
     Linux("Linux 会话", "运行方式、Niri 与驱动"),
+    Drivers("驱动包", "LFDev 发布、下载与切换"),
+    Devices("设备桥接", "Android 状态、音频与相机"),
     Diagnostics("诊断", "显示探针与帧统计"),
 }
 
 @Composable
 internal fun SettingsWorkspace(
-    settings: Settings,
+    state: WorkspaceState,
+    controller: WorkspaceController,
     section: SettingSection?,
     twoPane: Boolean,
     onSection: (SettingSection) -> Unit,
@@ -83,13 +88,13 @@ internal fun SettingsWorkspace(
     if (twoPane) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
             SectionMenu(section ?: SettingSection.Display, onSection, Modifier.width(228.dp))
-            SettingsDetail(settings, section ?: SettingSection.Display, onSave, onKeyboard, onDebug,
+            SettingsDetail(state, controller, section ?: SettingSection.Display, onSave, onKeyboard, onDebug,
                 Modifier.weight(1f))
         }
     } else if (section == null) {
         SectionMenu(null, onSection, Modifier.fillMaxWidth())
     } else {
-        SettingsDetail(settings, section, onSave, onKeyboard, onDebug, Modifier.fillMaxWidth())
+        SettingsDetail(state, controller, section, onSave, onKeyboard, onDebug, Modifier.fillMaxWidth())
     }
 }
 
@@ -117,14 +122,17 @@ private fun SectionMenu(selected: SettingSection?, select: (SettingSection) -> U
 
 @Composable
 private fun SettingsDetail(
-    settings: Settings, section: SettingSection, save: (Settings) -> Unit,
+    state: WorkspaceState, controller: WorkspaceController, section: SettingSection, save: (Settings) -> Unit,
     keyboard: () -> Unit, debug: () -> Unit, modifier: Modifier,
 ) {
+    val settings = state.settings
     Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         when (section) {
             SettingSection.Display -> DisplaySettings(settings, save)
             SettingSection.Input -> InputSettings(settings, save, keyboard)
             SettingSection.Linux -> LinuxSettings(settings, save)
+            SettingSection.Drivers -> DriverSettings(state, controller)
+            SettingSection.Devices -> DeviceSettings(settings.devices) { save(settings.copy(devices = it)) }
             SettingSection.Diagnostics -> DiagnosticSettings(settings, save, debug)
         }
     }
@@ -443,7 +451,7 @@ internal fun SettingAction(title: String, detail: String, modifier: Modifier = M
 }
 
 @Composable
-private fun ToggleRow(title: String, detail: String, value: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleRow(title: String, detail: String, value: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -485,6 +493,22 @@ internal fun SettingGlyph(section: SettingSection, modifier: Modifier) {
                 line(6, 8, 10, 12)
                 line(10, 12, 6, 16)
                 line(13, 16, 18, 16)
+            }
+            SettingSection.Drivers -> {
+                outline(4, 4, 16, 16)
+                outline(8, 8, 8, 8, 1f)
+                for (position in 8..16 step 4) {
+                    line(2, position, 4, position)
+                    line(20, position, 22, position)
+                    line(position, 2, position, 4)
+                    line(position, 20, position, 22)
+                }
+            }
+            SettingSection.Devices -> {
+                outline(6, 3, 12, 18)
+                line(9, 8, 15, 8)
+                line(9, 12, 15, 12)
+                line(11, 17, 13, 17)
             }
             SettingSection.Diagnostics -> {
                 line(2, 14, 6, 14)

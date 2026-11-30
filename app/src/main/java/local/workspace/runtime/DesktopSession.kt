@@ -2,6 +2,9 @@ package local.workspace.runtime
 
 import android.content.Context
 import android.os.Process
+import local.workspace.bridge.DeviceBridge
+import local.workspace.driver.MesaGpu
+import local.workspace.driver.MesaInstall
 import local.workspace.model.DisplayPath
 import local.workspace.model.Distribution
 import local.workspace.model.ProbePreset
@@ -12,16 +15,35 @@ import java.nio.file.Files
 import android.system.Os
 
 internal class DesktopSession(context: Context, val settings: Settings, distribution: Distribution,
-    private val preset: ProbePreset? = null) : AutoCloseable {
+    private val preset: ProbePreset? = null, val driver: MesaInstall? = null,
+    foreground: () -> Boolean,
+) : AutoCloseable {
     val storage: File = Files.createTempDirectory(context.cacheDir.toPath(), "ww-").toFile()
-    val useAhb = settings.panvkIcd.isNotEmpty() && settings.desktopAhb && settings.display != DisplayPath.Headless
+    val useAhb = driver == null && settings.panvkIcd.isNotEmpty() && settings.desktopAhb && settings.display != DisplayPath.Headless
     val socket = File(storage, if (useAhb) "piperella-wayland-0" else "wayland-0")
     val ahbSocket = if (useAhb) File(storage, "ahb") else null
-    val wantsMali = settings.panvkIcd.isNotEmpty() || preset?.mali == true
+    val wantsMali = if (driver != null) driver.gpu == MesaGpu.PanVk else settings.panvkIcd.isNotEmpty() || preset?.mali == true
+    val wantsKgsl = driver?.gpu == MesaGpu.Turnip
+    val gpuDevice = when {
+        wantsKgsl -> "/dev/kgsl-3d0"
+        wantsMali -> "/dev/mali0"
+        else -> null
+    }
     val wantsDmaHeap = useAhb && wantsMali && settings.nestedDmaHeap
     private val external = distribution.external
     val guestUid = external?.uid ?: Process.myUid()
     val keymap = context.assets.open("workspace-us.xkb").bufferedReader().use { it.readText() }
+    private val deviceBridge = if (with(settings.devices) { status || speaker || microphone || camera || clipboard || usbDevice.isNotEmpty() })
+        runCatching { DeviceBridge(context, File(storage, "workspace-host"), settings.devices, guestUid, foreground) }
+    else null
+    val hasDevices = deviceBridge?.isSuccess == true
+    val deviceFailure get() = deviceBridge?.exceptionOrNull()?.localizedMessage
+
+    fun stagePRootDriver(): File? = driver?.let {
+        File(storage, "workspace-driver").also { target ->
+            check(target.mkdir() && it.directory.copyRecursively(target, overwrite = true)) { "无法复制会话驱动" }
+        }
+    }
 
     init {
         val x11 = File(storage, ".X11-unix").apply { mkdir() }
@@ -47,8 +69,9 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         add("XDG_CURRENT_DESKTOP=niri")
         add("QT_QPA_PLATFORM=wayland")
         add("NIRI_WINIT_REFRESH_MILLIHZ=${settings.refreshHz * 1000}")
-        if (settings.panvkIcd.isNotEmpty() && !softwareFallback) {
-            add("VK_DRIVER_FILES=${settings.panvkIcd}")
+        val icd = driver?.let { "${MesaInstall.guestDirectory}/driver.json" } ?: settings.panvkIcd
+        if (icd.isNotEmpty() && !softwareFallback) {
+            add("VK_DRIVER_FILES=$icd")
             add("MESA_LOADER_DRIVER_OVERRIDE=zink")
             add("GALLIUM_DRIVER=zink")
             add("NIRI_WINIT_BUFFER_AGE=1")
@@ -56,7 +79,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         } else {
             add("LIBGL_ALWAYS_SOFTWARE=1")
         }
-        if (settings.mesaEglVendor.isNotEmpty() && !softwareFallback)
+        if (driver == null && settings.mesaEglVendor.isNotEmpty() && !softwareFallback)
             add("__EGL_VENDOR_LIBRARY_FILENAMES=${settings.mesaEglVendor}")
         if (useAhb && !softwareFallback) {
             add("PROBE_WSI_AHB=1")
@@ -69,13 +92,26 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                 add("PROBE_WSI_NESTED_HEAP=1")
             }
         }
-        for ((name, value) in settings.guestEnvironment)
-            if (!softwareFallback || name !in accelerationVariables) add("$name=$value")
+        for ((name, value) in settings.guestEnvironment) {
+            val acceleration = name in accelerationVariables || name.startsWith("PROBE_WSI_")
+            if ((!softwareFallback && driver == null) || !acceleration) add("$name=$value")
+        }
+        if (driver != null && !softwareFallback) add("WORKSPACE_DRIVER_TARGET=${driver.target}")
+        if (hasDevices) {
+            add("WORKSPACE_DEVICE_SOCKET=/tmp/workspace-host/device")
+            val arguments = buildList {
+                if (settings.devices.status && settings.devices.noctalia) add("--noctalia")
+                if (settings.devices.speaker) add("--speaker")
+                if (settings.devices.microphone) add("--microphone")
+                if (settings.devices.clipboard) add("--clipboard")
+            }
+            add("WORKSPACE_BRIDGE_OPTIONS=${arguments.joinToString(" ")}")
+        }
         if (preset == null) {
             add("XDG_RUNTIME_DIR=$runtime")
             add("WAYLAND_DISPLAY=${socket.name}")
             addAll(listOf("/bin/sh", "-c", START_NIRI, "workspace-niri", settings.niriProgram,
-                settings.niriConfig, if (external != null) "reuse" else "built-in"))
+                settings.niriConfig, if (external != null) "reuse" else "built-in", RUN_NIRI))
         } else {
             addAll(preset.environment().filterNot {
                 softwareFallback && it.substringBefore('=') in accelerationVariables
@@ -92,6 +128,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     }
 
     override fun close() {
+        deviceBridge?.getOrNull()?.close()
         // The directory may hold guest-generated symlinks. Walk it without following them.
         Files.walk(storage.toPath()).use { entries ->
             entries.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
@@ -99,7 +136,36 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     }
 
     private companion object {
+        val RUN_NIRI = """
+            if [ -n "${'$'}WORKSPACE_BRIDGE_OPTIONS" ]; then
+                if command -v python3 >/dev/null; then
+                    python3 /tmp/workspace-host/workspace-device.py prepare ${'$'}WORKSPACE_BRIDGE_OPTIONS &
+                else
+                    echo "Workspace 设备集成需要 Python 3" >&2
+                fi
+            fi
+            exec "${'$'}1" --config "${'$'}2"
+        """.trimIndent()
+
         val START_NIRI = """
+            if [ -n "${'$'}WORKSPACE_DRIVER_TARGET" ]; then
+                if ! (
+                    . /etc/os-release || exit 1
+                    case "${'$'}ID" in
+                        alpine) minor="${'$'}{VERSION_ID#*.}"; target="alpine_${'$'}{VERSION_ID%%.*}.${'$'}{minor%%.*}" ;;
+                        fedora) target="fedora_${'$'}VERSION_ID" ;;
+                        arch) target=archlinux ;;
+                        opensuse-tumbleweed) target=opensuse_tumbleweed ;;
+                        debian) if [ -n "${'$'}VERSION_ID" ]; then target="debian_${'$'}VERSION_CODENAME"; else target=debian_testing; fi ;;
+                        ubuntu|deepin) target="${'$'}{ID}_${'$'}VERSION_CODENAME" ;;
+                        *) target="${'$'}ID" ;;
+                    esac
+                    [ "${'$'}target" = "${'$'}WORKSPACE_DRIVER_TARGET" ]
+                ); then
+                    echo "LFDev 驱动适用于 ${'$'}WORKSPACE_DRIVER_TARGET，请选择与客体发行版匹配的归档" >&2
+                    exit 78
+                fi
+            fi
             if [ ! -x "${'$'}1" ]; then
                 echo "Niri 未安装或不可执行：${'$'}1" >&2
                 exit 127
@@ -117,10 +183,10 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                 fi
             fi
             if command -v dbus-run-session >/dev/null; then
-                exec dbus-run-session -- "${'$'}1" --config "${'$'}config"
+                exec dbus-run-session -- /bin/sh -c "${'$'}4" workspace-desktop "${'$'}1" "${'$'}config"
             fi
             echo "缺少 dbus-run-session，桌面应用可能无法启动" >&2
-            exec "${'$'}1" --config "${'$'}config"
+            exec /bin/sh -c "${'$'}4" workspace-desktop "${'$'}1" "${'$'}config"
         """.trimIndent()
 
         val accelerationVariables = setOf("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "LIBGL_ALWAYS_SOFTWARE",

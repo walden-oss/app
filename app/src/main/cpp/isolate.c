@@ -87,7 +87,7 @@ static void mount_guest_pty(int device)
     if (symlinkat("pts/ptmx", device, "ptmx")) fail("create guest PTY multiplexer");
 }
 
-static void build_device_directory(int root, bool mali, bool dma_heap)
+static void build_device_directory(int root, bool mali, bool kgsl, bool dma_heap)
 {
     tmp_mount(root, "dev", MS_NOSUID | MS_NOEXEC, "mode=0755,size=1m");
     int device = directory_at(root, "dev");
@@ -101,6 +101,7 @@ static void build_device_directory(int root, bool mali, bool dma_heap)
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
         bind_character(host_dev, device, names[i]);
     if (mali) bind_character(host_dev, device, "mali0");
+    if (kgsl) bind_character(host_dev, device, "kgsl-3d0");
     if (dma_heap) {
         if (mkdirat(device, "dma_heap", 0755)) fail("create DMA heap directory");
         int source = directory_at(host_dev, "dma_heap");
@@ -133,14 +134,17 @@ static void drop_privileges(uid_t uid, gid_t gid)
 struct options {
     const char *rootfs;
     const char *desktop_path;
+    const char *driver_path;
     const char *guest_user;
     char home[PATH_MAX];
     uid_t app_uid, uid;
     gid_t gid;
     bool external;
     bool mali;
+    bool kgsl;
     bool dma_heap;
     bool ahb;
+    bool devices;
     char **command;
 };
 
@@ -216,6 +220,29 @@ static void read_identity(int root, struct options *options)
     require(found, "Guest user was not found in /etc/passwd");
 }
 
+static void print_os_release(int root)
+{
+    int etc = openat(root, "etc", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    int fd = etc >= 0 ? openat(etc, "os-release", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) : -1;
+    if (etc >= 0) close(etc);
+    if (fd < 0) {
+        int usr = openat(root, "usr", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        int lib = usr >= 0 ? openat(usr, "lib", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) : -1;
+        if (lib >= 0) fd = openat(lib, "os-release", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        if (lib >= 0) close(lib);
+        if (usr >= 0) close(usr);
+    }
+    if (fd < 0) return;
+    struct stat metadata;
+    unsigned char data[8192];
+    ssize_t size = fstat(fd, &metadata) == 0 && S_ISREG(metadata.st_mode) ? read(fd, data, sizeof(data)) : -1;
+    close(fd);
+    if (size <= 0 || size == (ssize_t)sizeof(data)) return;
+    fputs("WORKSPACE_OS_RELEASE\t", stdout);
+    for (ssize_t i = 0; i < size; ++i) printf("%02x", (unsigned int)data[i]);
+    fputc('\n', stdout);
+}
+
 enum bind_source { read_only_file, executable_file, unix_socket };
 
 static void bind_file(int source_dir, int target_dir, const char *name, uid_t owner, enum bind_source type)
@@ -255,6 +282,30 @@ static void expose_system_metadata(int root)
     for (size_t index = 0; index < sizeof(files) / sizeof(files[0]); ++index)
         bind_file(source, target, files[index], 0, read_only_file);
     close(target);
+    close(source);
+}
+
+static void mount_session_directory(int root, const char *path, const char *leaf, uid_t owner, bool executable)
+{
+    int source = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    struct stat metadata;
+    if (source < 0 || fstat(source, &metadata)) fail(leaf);
+    require(metadata.st_uid == owner && !(metadata.st_mode & 0022), "Unexpected session directory owner");
+    int tmp = directory_at(root, "tmp");
+    if (mkdirat(tmp, leaf, 0755)) fail(leaf);
+    int target = directory_at(tmp, leaf);
+    char from[48], to[48];
+    fd_path(source, &from);
+    fd_path(target, &to);
+    if (mount(from, to, NULL, MS_BIND, NULL)) fail(leaf);
+    close(target);
+    target = directory_at(tmp, leaf);
+    fd_path(target, &to);
+    unsigned long flags = MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV;
+    if (!executable) flags |= MS_NOEXEC;
+    if (mount(NULL, to, NULL, flags, NULL)) fail(leaf);
+    close(target);
+    close(tmp);
     close(source);
 }
 
@@ -339,11 +390,18 @@ static void launch_guest(int container, const struct options *options, int gate,
     if (mount(NULL, mounted, NULL, MS_BIND | MS_REMOUNT | MS_NODEV | MS_NOSUID, NULL))
         fail("restrict rootfs");
     if (fchdir(root)) fail("enter mounted rootfs");
-    build_device_directory(root, options->mali, options->dma_heap);
+    build_device_directory(root, options->mali, options->kgsl, options->dma_heap);
     expose_system_metadata(root);
     tmp_mount(root, "tmp", MS_NOSUID | MS_NODEV, "mode=1777,size=256m");
     mount_guest_compatibility(root);
     if (options->desktop_path) desktop_mount(root, options);
+    if (options->driver_path)
+        mount_session_directory(root, options->driver_path, "workspace-driver", options->app_uid, true);
+    if (options->devices) {
+        char devices[224];
+        snprintf(devices, sizeof(devices), "%s/workspace-host", options->desktop_path);
+        mount_session_directory(root, devices, "workspace-host", options->app_uid, false);
+    }
     if (syscall(SYS_pivot_root, ".", ".") ||
         umount2(".", MNT_DETACH) || chdir("/")) fail("detach Android root");
     if (notification >= 0 && notification != 3 && dup3(notification, 3, O_CLOEXEC) < 0)
@@ -483,7 +541,7 @@ int main(int argc, char **argv)
     long uid = strtol(argv[3], &end, 10);
     require(!*end && uid >= 10000 && uid <= 99999, "Invalid session credentials");
     int first = 4;
-    char desktop[192];
+    char desktop[192], driver[224];
     struct options options = {.uid = (uid_t)uid, .gid = (gid_t)uid, .app_uid = (uid_t)uid, .home = "/root"};
     bool inspect = false;
     if (first < argc && !strcmp(argv[first], "--inspect")) {
@@ -514,6 +572,20 @@ int main(int argc, char **argv)
             options.dma_heap = true;
             ++first;
         }
+        if (first < argc && !strcmp(argv[first], "--kgsl")) {
+            options.kgsl = true;
+            ++first;
+        }
+        if (first < argc && !strcmp(argv[first], "--host-bridge")) {
+            options.devices = true;
+            ++first;
+        }
+        if (first < argc && !strncmp(argv[first], "--driver=", 9)) {
+            const char *digest = argv[first++] + 9;
+            require(strlen(digest) == 64 && strspn(digest, "0123456789abcdef") == 64, "Invalid Mesa package ID");
+            snprintf(driver, sizeof(driver), "/data/data/%s/files/mesa/%s", package, digest);
+            options.driver_path = driver;
+        }
     }
     int apps = open("/data/data", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (apps < 0) fail("open Android application data");
@@ -524,11 +596,13 @@ int main(int argc, char **argv)
     if (options.external) {
         int root = open_external_root(options.rootfs);
         read_identity(root, &options);
-        close(root);
         if (inspect) {
             printf("WORKSPACE_ROOTFS\t%u\t%u\t%s\n", options.uid, options.gid, options.home);
+            print_os_release(root);
+            close(root);
             return 0;
         }
+        close(root);
     }
     require(!inspect && first < argc && argv[first][0] == '/', "Missing guest command");
     options.command = argv + first;

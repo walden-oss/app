@@ -228,7 +228,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                                     Page.Settings -> if (keyboardOpen) {
                                         KeyboardEditor(state.settings) { controller.save(it, announce = false) }
                                     } else {
-                                        SettingsWorkspace(state.settings, section, settingsTwoPane, { section = it },
+                                        SettingsWorkspace(state, controller, section, settingsTwoPane, { section = it },
                                             { controller.save(it, announce = false) }, { keyboardOpen = true }, { navigate(Page.Debug) })
                                     }
                                     Page.Debug -> Debug(state, controller, { graphics = true }) { index ->
@@ -371,6 +371,11 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController) {
                         SettingGlyph(SettingSection.Linux, Modifier.size(22.dp))
                         Column(Modifier.weight(1f)) {
                             Text(distribution.name, style = MaterialTheme.typography.titleMedium)
+                            distribution.release?.let {
+                                Text(listOfNotNull(it.label.takeIf { name -> name != distribution.name },
+                                    it.target).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             distribution.external?.let {
                                 Text("仅 Chroot · ${it.user} · ${it.path}",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

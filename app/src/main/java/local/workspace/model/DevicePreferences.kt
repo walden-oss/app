@@ -1,0 +1,25 @@
+package local.workspace.model
+
+import org.json.JSONObject
+
+internal data class DevicePreferences(
+    val status: Boolean = true,
+    val speaker: Boolean = false,
+    val microphone: Boolean = false,
+    val camera: Boolean = false,
+    val noctalia: Boolean = true,
+    val clipboard: Boolean = false,
+    val usbDevice: String = "",
+) {
+    fun encode() = JSONObject().put("status", status).put("speaker", speaker)
+        .put("microphone", microphone).put("camera", camera).put("noctalia", noctalia).put("clipboard", clipboard)
+        .put("usbDevice", usbDevice)
+
+    companion object {
+        fun decode(json: JSONObject?) = if (json == null) DevicePreferences() else DevicePreferences(
+            json.optBoolean("status", true), json.optBoolean("speaker"), json.optBoolean("microphone"),
+            json.optBoolean("camera"), json.optBoolean("noctalia", true), json.optBoolean("clipboard"),
+            json.optString("usbDevice").takeIf { it.matches(Regex("/dev/bus/usb/[0-9]+/[0-9]+")) }.orEmpty(),
+        )
+    }
+}

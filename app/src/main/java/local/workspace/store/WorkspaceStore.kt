@@ -5,6 +5,7 @@ import android.os.Process
 import android.util.AtomicFile
 import local.workspace.model.Distribution
 import local.workspace.model.ExternalRootfs
+import local.workspace.model.GuestRelease
 import local.workspace.model.Settings
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.json.JSONObject
@@ -89,9 +90,11 @@ internal class WorkspaceStore(files: File) {
         .map {
             val info = JSONObject(File(it, "metadata.json").readText())
             val external = info.optJSONObject("external")?.let { source ->
-                ExternalRootfs(source.getString("path"), source.getString("user"), source.getInt("uid"), source.getString("home"))
+                ExternalRootfs(source.getString("path"), source.getString("user"), source.getInt("uid"), source.getString("home"),
+                    GuestRelease.decode(source.optJSONObject("release")))
             }
-            Distribution(it.name, info.getString("name"), external)
+            val release = if (external != null) external.release else GuestRelease.read(File(it, "rootfs"))
+            Distribution(it.name, info.getString("name"), external, release)
         }
         .sortedBy { it.name.lowercase() }
 
@@ -129,7 +132,8 @@ internal class WorkspaceStore(files: File) {
         val output = metadata.startWrite()
         try {
             val data = JSONObject().put("name", entry.name).put("external", JSONObject()
-                .put("path", source.path).put("user", source.user).put("uid", source.uid).put("home", source.home))
+                .put("path", source.path).put("user", source.user).put("uid", source.uid).put("home", source.home)
+                .put("release", source.release?.encode()))
             output.write(data.toString().toByteArray(Charsets.UTF_8))
             metadata.finishWrite(output)
         } catch (error: Exception) {
@@ -157,7 +161,7 @@ internal class WorkspaceStore(files: File) {
             installGuestIdentity(root)
             Files.write(stage.resolve("metadata.json"), JSONObject().put("name", name.trim()).toString().toByteArray())
             Files.move(stage, distros.toPath().resolve(id), ATOMIC_MOVE)
-            return Distribution(id, name.trim())
+            return Distribution(id, name.trim(), release = GuestRelease.read(File(distros, "$id/rootfs")))
         } finally {
             if (Files.exists(stage, NOFOLLOW_LINKS)) {
                 Files.walk(stage).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
@@ -244,6 +248,6 @@ internal class WorkspaceStore(files: File) {
     private companion object {
         val distributionKeys = listOf("runtime", "resolution", "refreshHz", "frameCapHz", "buffers", "acquireFence",
             "niriProgram", "niriConfig", "guestHome", "panvkIcd", "mesaEglVendor", "startNoctalia",
-            "desktopAhb", "nestedDmaHeap", "guestEnvironment")
+            "desktopAhb", "nestedDmaHeap", "guestEnvironment", "mesaPackage", "devices")
     }
 }

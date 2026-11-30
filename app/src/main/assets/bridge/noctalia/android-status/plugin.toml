@@ -1,0 +1,16 @@
+id = "workspace/android-status"
+name = "Android Wi-Fi and Bluetooth"
+version = "1.0.0"
+plugin_api = 23
+author = "workspace"
+license = "MIT"
+icon = "wifi"
+description = "Read-only Wi-Fi and Bluetooth status from the Android host."
+
+[[widget]]
+id = "network"
+entry = "network.luau"
+
+[[service]]
+id = "status"
+entry = "status.luau"

@@ -33,6 +33,45 @@ Winit 刷新率、缓冲年龄和帧回调设置。内层 DMA heap 是可选项�
 Android 的 `WorkspaceWayland` 日志按配置间隔报告 SHM/AHB 帧数、被替换帧数和
 提交耗时，提交频率与最终上屏频率是独立指标。
 
+### 驱动包
+
+「设置 › 驱动包」读取 LFDev 发布索引，按 Mali/PanVK 和 Adreno/Turnip
+分组。发行版筛选取自该组最新发布的 ARM64 归档，也可浏览历史发布。应用
+读取所选 rootfs 的 `os-release` 匹配 ABI，容器列表同时显示识别结果。
+下载按照发布元数据校验大小和 SHA‑256。本地 tar.gz 也可按当前 GPU 和 ABI
+导入，归档只提取对应的 ARM64 Vulkan ICD 和库文件。
+
+缓存的版本可按发行版切换。Chroot 只读挂载该版本，PRoot 使用会话副本，
+已有 rootfs 可以继续独立更新。「客体现有驱动」恢复原来的驱动和 AHB 配置。
+LFDev 上游 ICD 使用普通 Wayland 输出，沿用现有客体的 EGL/Zink 栈。
+[LFDev Mesa 发布](https://github.com/lfdevs/mesa-for-android-container/releases)
+
+### 设备与剪贴板
+
+「设置 › 设备桥接」管理当前发行版的权限和可用设备。Chroot 和 PRoot
+均可连接会话的 Unix socket，Android 应用直接提供设备服务。
+Wi‑Fi、蓝牙和 USB 状态同步到 `/tmp/workspace-host/status.json`。
+Noctalia 5 可用时自动注册并启用只读 Android 状态插件。插件服务可通过
+`noctalia msg plugin workspace/android-status:status all refresh` 刷新，
+自带 `workspace/android-status:network` 状态栏组件。
+[Noctalia 插件 IPC](https://docs.noctalia.dev/noctalia/ipc/plugins/)
+
+客体端工具是 `python3 /tmp/workspace-host/workspace-device.py`。
+
+| 子命令 | 功能 |
+| --- | --- |
+| `status` | 通过会话 socket 读取 Android 状态 |
+| `speaker` | 从 stdin 接收 48 kHz、s16le 双声道 PCM |
+| `microphone` | 输出 48 kHz、s16le 单声道 PCM |
+| `camera [--front] [--video]` | 输出 JPEG 或连续 MJPEG |
+| `camera-node [--front]` | 通过 GStreamer 将相机流提供为 PipeWire 视频源 |
+| `usb -- 程序 …` | 向支持外部描述符的程序提供已选且授权的 USB 设备，描述符见 `WORKSPACE_USB_FD` |
+
+扬声器和麦克风启用后，可通过客体的 `pactl` 和 `pipewire-pulse` 注册音频
+设备。相机节点需要 GStreamer 的 JPEG 解码和 PipeWire 插件。
+剪贴板同步使用客体的 `wl-copy`、`wl-paste` 和 Python 3，在 Android 窗口
+有焦点时双向传输纯文本，每次最多 256 KiB，并跳过标记为敏感的数据。
+
 ## 架构
 
 - `store` 负责配置和发行版。导入时先在独立目录解包，完成后原子发布。
@@ -40,8 +79,8 @@ Android 的 `WorkspaceWayland` 日志按配置间隔报告 SHM/AHB 帧数、被�
 - `runtime` 负责启动、PTY 和会话结束。Chroot 使用独立挂载空间、字符设备
   白名单、capability 清空和旧根卸载；会话只用 Android 数据目录和 cgroup。
   PRoot 使用 APK 打包的执行文件，按 Android 应用 UID 启动。自动模式允许回落。
-- `bridge` 提供 Shizuku 授权和可用的 CPU 计数快照。麦克风、扬声器、相机、
-  Wi-Fi、蓝牙保留设备桥接接口。
+- `bridge` 提供会话内 Android 状态、设备和剪贴板 IPC，以及可选的
+  Shizuku CPU 计数快照。Wi‑Fi 和蓝牙的控制仍由 Android 管理。
 - `display` 使用独立的 Wayland 宿主，包含 xdg-shell、输出和键鼠触控，
   提供 SHM 和 AHB 路径。Chroot 中需要跨 SELinux 域传输的共享内存
   由应用侧按会话分配。

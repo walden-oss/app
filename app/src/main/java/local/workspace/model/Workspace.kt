@@ -13,9 +13,11 @@ internal enum class DisplayPath(val label: String) {
 internal enum class TouchMode(val label: String) {
     Direct("原生触控"), Pointer("模拟触屏"), Disabled("关闭"), Trackpad("触控板")
 }
-internal data class ExternalRootfs(val path: String, val user: String, val uid: Int, val home: String)
+internal data class ExternalRootfs(val path: String, val user: String, val uid: Int, val home: String,
+    val release: GuestRelease? = null)
 
-internal data class Distribution(val id: String, val name: String, val external: ExternalRootfs? = null) {
+internal data class Distribution(val id: String, val name: String, val external: ExternalRootfs? = null,
+    val release: GuestRelease? = external?.release) {
     val chrootOnly get() = external != null
     fun runtime(requested: RuntimeMode) = if (chrootOnly) RuntimeMode.Chroot else requested
 }
@@ -46,6 +48,8 @@ internal data class Settings(
     val nestedDmaHeap: Boolean = false,
     val guestEnvironment: Map<String, String> = emptyMap(),
     val androidKeyMap: Map<Int, Int> = emptyMap(),
+    val mesaPackage: String = "",
+    val devices: DevicePreferences = DevicePreferences(),
 ) {
     val dimensions: Pair<Int, Int>?
         get() = resolution.takeUnless { it == "native" }?.split('x')?.let { it[0].toInt() to it[1].toInt() }
@@ -60,6 +64,7 @@ internal data class Settings(
         require(androidKeyMap.all { (from, to) -> from in 1..65535 && to in 0..767 }) { "Android 键码超出范围" }
         require(displayModeId >= 0 && benchmarkSeconds in 1..300) { "Android 显示模式或测试时长无效" }
         require(statisticsSeconds in 0..60) { "帧统计间隔须为 0 至 60 秒" }
+        require(mesaPackage.isEmpty() || mesaPackage.matches(Regex("[0-9a-f]{64}"))) { "驱动包 ID 无效" }
         require(guestEnvironment.all { (name, value) ->
             Regex("[A-Za-z_][A-Za-z_0-9]*").matches(name) && !value.contains('\u0000')
         }) { "客体环境变量名称或内容无效" }
@@ -97,6 +102,8 @@ internal data class Settings(
         put("statisticsSeconds", statisticsSeconds)
         put("nestedDmaHeap", nestedDmaHeap)
         put("guestEnvironment", JSONObject(guestEnvironment))
+        put("mesaPackage", mesaPackage)
+        put("devices", devices.encode())
     }
 
     companion object {
@@ -125,6 +132,7 @@ internal data class Settings(
                 json.optBoolean("nestedDmaHeap"),
                 env?.keys()?.asSequence()?.associateWith { env.getString(it) }.orEmpty(),
                 androidKeys?.keys()?.asSequence()?.associate { it.toInt() to androidKeys.getInt(it) }.orEmpty(),
+                json.optString("mesaPackage"), DevicePreferences.decode(json.optJSONObject("devices")),
             ).validate()
         }
     }

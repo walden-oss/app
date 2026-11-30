@@ -59,8 +59,9 @@ and explains where to work on the runtime, Wayland host and Android bridges.
 
 - [Termux:X11](https://github.com/termux/termux-x11) for input handling and
   Android display ideas.
-- Rootless behavior and distribution management references.
-  [Termux PRoot](https://github.com/termux/proot), [PRoot-Distro](https://github.com/termux/proot-distro)
+- The default rootless backend comes from [Termux PRoot](https://github.com/termux/proot).
+  [PRoot-Distro](https://github.com/termux/proot-distro) is the reference for
+  the Linux session environment.
 - [LFDev's Mesa for Android Container](https://github.com/lfdevs/mesa-for-android-container)
   for Mesa builds that Walden's driver manager can install.
 - [Piperella](https://github.com/Piperella/Piperella-Wayland-Compositor) for

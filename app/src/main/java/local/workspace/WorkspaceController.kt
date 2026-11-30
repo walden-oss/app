@@ -17,6 +17,7 @@ import local.workspace.driver.MesaInstall
 import local.workspace.driver.MesaRelease
 import local.workspace.driver.MesaSource
 import local.workspace.model.Distribution
+import local.workspace.model.GuestArchitecture
 import local.workspace.model.Appearance
 import local.workspace.font.FontDepot
 import local.workspace.font.NerdFont
@@ -30,6 +31,11 @@ import local.workspace.runtime.ChrootEngine
 import local.workspace.runtime.DesktopSession
 import local.workspace.runtime.GuestReadiness
 import local.workspace.runtime.ReadinessReport
+import local.workspace.runtime.PRootBinaries
+import local.workspace.runtime.PRootBinaryState
+import local.workspace.runtime.PRootSource
+import local.workspace.runtime.QemuBinaries
+import local.workspace.runtime.QemuState
 import local.workspace.runtime.RootlessEngine
 import local.workspace.runtime.SessionHandle
 import local.workspace.runtime.SessionRequest
@@ -85,6 +91,8 @@ internal data class WorkspaceState(
     val probeSettings: Settings = Settings(),
     val readiness: ReadinessReport? = null,
     val desktopResult: Pair<String, String>? = null,
+    val prootBinaries: PRootBinaryState = PRootBinaryState(),
+    val qemu: QemuState = QemuState(),
 )
 
 internal data class RootfsState(
@@ -120,8 +128,11 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val onlinePalettes = OnlinePaletteDepot()
     private val rootfsDepot = RootfsDepot()
     private val chroot = ChrootEngine(context)
-    private val proot = RootlessEngine(context)
-    private val engines = listOf(chroot, proot).associateBy { it.mode }
+    private val prootBinaries = PRootBinaries(context)
+    private val qemu = QemuBinaries(context)
+    private val proot = RootlessEngine(context, binaries = prootBinaries, qemu = qemu)
+    private val experimental = RootlessEngine(context, RuntimeMode.Experimental)
+    private val engines = listOf(chroot, proot, experimental).associateBy { it.mode }
     private val installer = PresetInstaller(context, proot)
     private val guestReadiness = GuestReadiness(context.cacheDir)
     private var readinessJob: Job? = null
@@ -146,6 +157,46 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private var session: Job? = null
     private var detection: Job? = null
     private var rootfsDownload: Job? = null
+
+    fun refreshPRootBinaries() = updatePRootBinaries { prootBinaries.latest() }
+
+    fun installPRootBinary() {
+        val release = state.value.prootBinaries.latest ?: return
+        updatePRootBinaries { prootBinaries.install(release); release }
+    }
+
+    fun importPRootBinary(uri: Uri) =
+        updatePRootBinaries { prootBinaries.import(uri); state.value.prootBinaries.latest }
+
+    fun selectPRootBinary(source: PRootSource) =
+        updatePRootBinaries { prootBinaries.select(source); state.value.prootBinaries.latest }
+
+    fun importQemu(architecture: GuestArchitecture, uri: Uri) {
+        val previous = state.value.qemu
+        if (previous.importing) return
+        state.update { it.copy(qemu = previous.copy(importing = true, error = null)) }
+        scope.launch {
+            val result = runCatching { withContext(Dispatchers.IO) { qemu.import(architecture, uri) } }
+            state.update { it.copy(qemu = qemu.state().copy(error = result.exceptionOrNull()?.localizedMessage)) }
+            if (result.isSuccess) refreshReadiness()
+        }
+    }
+
+    private fun updatePRootBinaries(operation: () -> local.workspace.runtime.PRootRelease?) {
+        val previous = state.value.prootBinaries
+        if (previous.busy) return
+        state.update { it.copy(prootBinaries = previous.copy(busy = true, error = null)) }
+        scope.launch {
+            val result = runCatching { withContext(Dispatchers.IO) { operation() } }
+            val current = prootBinaries.state().copy(
+                latest = result.getOrNull() ?: previous.latest,
+                error = result.exceptionOrNull()?.localizedMessage,
+            )
+            state.update { it.copy(prootBinaries = current) }
+            if (current.selected != previous.selected ||
+                current.installed[current.selected] != previous.installed[previous.selected]) refreshReadiness()
+        }
+    }
 
     fun rootfsCatalog(source: RootfsSource, refresh: Boolean = false) {
         val catalog = state.value.rootfs
@@ -328,7 +379,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 shizukuAuthorized = state.value.shizukuAuthorized, logs = store.lastLog(),
                 drivers = DriverState(installed = depot.installed()), defaults = defaults,
                 logHistory = store.logs(), appearance = store.appearance(), fonts = fonts.installed(),
-                probeSettings = store.probeSettings(defaults),
+                probeSettings = store.probeSettings(defaults), prootBinaries = prootBinaries.state(), qemu = qemu.state(),
                 rootfs = RootfsState(install = checkpoint?.plan, installStep = checkpoint?.step,
                     installFailed = checkpoint?.failed == true))
             if (selected?.release == null) detectRootfs()
@@ -707,7 +758,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             val result = try {
                 runInterruptible(Dispatchers.IO) {
                     store.ensurePresetUser(distribution)
-                    val request = SessionRequest(distribution, store.rootfs(distribution), ordinaryUser = distribution.hasPresetUser)
+                    val request = SessionRequest(distribution, store.rootfs(distribution),
+                        ordinaryUser = distribution.hasPresetUser, redirectPrivilegedPorts = current.settings.redirectPrivilegedPorts)
                     val legacy = if (distribution.preset == null)
                         current.settings.niriProgram to current.settings.niriConfig else null
                     guestReadiness.inspect(engines.getValue(mode), request, distribution.preset?.launchActions.orEmpty(), legacy)
@@ -780,7 +832,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             var systemBus: SystemBusBridge? = null
             try {
                 store.ensurePresetUser(distribution)
-                val startsRootless = requested == RuntimeMode.PRoot ||
+                val startsRootless = requested.rootless ||
                     (requested == RuntimeMode.Auto && !rootConfirmed)
                 if (devices.status && (!admin || startsRootless)) {
                     systemBus = runCatching {
@@ -796,7 +848,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     else -> "/"
                 }
                 val request = SessionRequest(distribution, store.rootfs(distribution), command, desktop = desktop,
-                    admin = admin, systemBus = systemBus, workingDirectory = workingDirectory, ordinaryUser = ordinary)
+                    admin = admin, systemBus = systemBus, workingDirectory = workingDirectory, ordinaryUser = ordinary,
+                    redirectPrivilegedPorts = (desktop?.settings ?: state.value.settings).redirectPrivilegedPorts)
                 val modes = when (requested) {
                     RuntimeMode.Auto -> if (rootConfirmed) listOf(RuntimeMode.Chroot, RuntimeMode.PRoot) else listOf(RuntimeMode.PRoot)
                     else -> listOf(requested)
@@ -805,9 +858,16 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     if (!state.value.running) break
                     systemBus?.rootAvailable = false
                     append(tr(R.string.text_starting_1_2, mode.label, distribution.name))
+                    if (mode == RuntimeMode.PRoot) {
+                        val binaries = prootBinaries.state()
+                        val architecture = distribution.architecture?.takeIf { it.emulator != null }
+                        val source = if (architecture == null) binaries.selected else PRootSource.Builtin
+                        append("PRoot ${binaries.installed[source].orEmpty()} · ${tr(source.title)}")
+                        if (architecture != null) append("QEMU · ${architecture.nameOnLinux}")
+                    }
                     desktop?.deviceFailure?.let { append(tr(R.string.text_device_bridge_failed_to_start_1, it)) }
                     desktop?.driver?.let { append("Mesa · ${it.label} · ${it.target}") }
-                    val sample = if (mode == RuntimeMode.PRoot && syncStats)
+                    val sample = if (mode.rootless && syncStats)
                         runCatching(access::procSnapshot).getOrDefault(emptyMap()) else emptyMap()
                     val proc = if (sample.isEmpty()) null else runCatching {
                         val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "ws-proc-").toFile()
@@ -819,12 +879,12 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                             throw error
                         }
                     }.onFailure { append(it.localizedMessage.orEmpty()) }.getOrNull()
-                    if (mode == RuntimeMode.PRoot && syncStats && (proc == null || "stat" !in sample)) {
+                    if (mode.rootless && syncStats && (proc == null || "stat" !in sample)) {
                         append(tr(R.string.text_android_cpu_statistics_await_shizuku_authorization))
                     }
                     var updater: Job? = null
                     val process = try {
-                        val needsSoftware = mode == RuntimeMode.PRoot && desktop != null &&
+                        val needsSoftware = mode.rootless && desktop != null &&
                             (desktop.useAhb || desktop.gpuDevice?.let {
                                 !File(it).let { device -> device.canRead() && device.canWrite() }
                             } == true)
@@ -837,7 +897,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         append(error.localizedMessage ?: tr(R.string.text_launch_failed))
                         continue
                     }
-                    var initialized = mode == RuntimeMode.PRoot
+                    var initialized = mode.rootless
                     SessionHandle(process).use { current ->
                         handle = current
                         terminal?.sendSize()

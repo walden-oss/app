@@ -132,4 +132,6 @@
     <string name="desktop_preset_dbus">可用时启动 D-Bus 用户会话。</string>
     <string name="workspace_check_processes">容器进程列表</string>
     <string name="workspace_check_disk">根文件系统容量</string>
+    <string name="workspace_runtime_experimental">实验启动器</string>
+    <string name="workspace_runtime_experimental_description">使用 Walden 自研的免 root 启动器。</string>
 </resources>

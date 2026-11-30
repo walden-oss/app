@@ -203,7 +203,8 @@ int guest_path(const struct guest *guest, const struct task *task, int fd, const
         if (size < 0) continue;
         if (++links > 40) return -ELOOP;
         value[size] = 0;
-        if (final && !strncmp(value, "/.walden-links/", sizeof("/.walden-links/") - 1)) {
+        if (final && (!strncmp(value, "/.walden-links/", sizeof("/.walden-links/") - 1) ||
+                      !strncmp(value, "/.walden-l2s/", sizeof("/.walden-l2s/") - 1))) {
             char backing[PATH_MAX];
             if (guest_link_backing(guest, host_path, backing)) {
                 if (cursor != tail) return -ENOTDIR;

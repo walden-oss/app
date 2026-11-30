@@ -1,67 +1,72 @@
 # Linux compatibility
 
-Walden has two ARM64 runtimes. The rootless mode uses Walden's own ELF
-loader and system call translator. The app still stores this mode as
-`PRoot` for compatibility with existing settings. Chroot starts under
-Android root, enters a private mount namespace, detaches the old root
-and drops privileges before running the client.
+Walden's default rootless backend is Termux PRoot 5.1.107.102. It runs
+under Walden's Android app UID and gives the Linux administrator shell
+an emulated UID 0. **Experimental** runs Walden's independent ARM64
+ELF loader and syscall translator. **Chroot** creates a private mount
+namespace using authorized Android root and drops privileges before
+starting the guest.
 
-| Area | Rootless | Chroot |
-| --- | --- | --- |
-| Root filesystem | Runs the distribution's executables against an app-managed image. The guest resolves absolute and relative paths inside that root. | Uses the same managed image or an external path linked through the app. |
-| Devices and storage | Provides a private device directory, selected character devices, standard streams, shared memory and a virtual mount table. | Mounts a private device directory and selected character devices. The mount table describes the actual namespace. |
-| Process view | Lists the session's processes. Projects the guest identity, executable, command line, ELF auxiliary vector and file descriptors. | Provides a scoped proc view when the device supports it. A reduced proc view supplies system metadata on other devices. |
-| Identity | The launcher uses the Android app UID. Linux UID, GID and supplementary group changes are virtual. | The shell runs as the selected account or the restricted maintenance identity. |
-| System V IPC | Shared memory, semaphore arrays and message queues use session-private implementations. | Availability follows the Android kernel and the runner's restrictions. |
-| Networking | Uses Android's network access and the distro's resolver configuration. | Uses the Android host network with the guest resolver configuration. |
+| Area | Built-in PRoot | Experimental | Chroot |
+| --- | --- | --- | --- |
+| Root filesystem | Runs the distribution's ARM64 executables and reuses the managed rootfs. | Uses the same managed rootfs. | Uses the same managed rootfs or a linked external path. |
+| Devices | Selected character devices, standard streams and per-container shared memory. | Selected character devices and a synthetic proc view. | A private device directory and the actual namespace mount table. |
+| Processes | The session's PIDs, guest identity, command lines, executables, auxiliary vectors and descriptors. | An emulated, session-scoped proc view. | A scoped proc view where the device supports it. |
+| System V IPC | Shared memory, message queues and semaphore arrays from Termux PRoot. | Walden's independent System V IPC implementation. | Availability follows the Android kernel and the runner's restrictions. |
+| Networking | Android network access with the distribution's DNS configuration. Linux session settings can redirect privileged service ports. | Android network access with the distribution's DNS configuration. | Android network access with the guest resolver. |
 
-Android mounts and Termux tools are outside the guest filesystem. Shizuku
-can supply host statistics when Android restricts the corresponding proc
-files. Without it, the rootless proc view supplies boot metadata and
-process information. Its fallback CPU fields contain no host load data.
+Without Shizuku, Android may block host CPU statistics. The built-in
+PRoot backend supplies boot metadata and counters with zero values in
+that case. The system-status bridge can report real counters when the
+Android permission is available.
 
-## Files that survive a mode switch
+## Switching a root filesystem
 
-Walden attempts a native hard link first. On Android filesystems that
-deny it, the names point to one backing inode inside the rootfs. The
-rootless runtime projects the file type and reference count, and Chroot
-can read and modify the same bytes. Chroot can see those aliases as
-symlinks when it inspects them without following links. Zero-reference
-backing files remain in the image so changes made outside the rootless
-runtime cannot cause data loss.
+Walden's archive importer keeps real hard links when Android allows
+them. On devices that reject the link, the importer and PRoot use
+guest-relative aliases to one backing inode in the rootfs. All three
+runtimes can read and modify its contents. In Chroot, tools that inspect
+an alias without following symlinks can still see it as a symlink.
+Older Walden aliases remain readable. Images with an old Termux
+`.l2s` store may contain absolute host paths and still require PRoot.
+A reset from the original archive installs a fresh image with portable
+aliases.
 
-The archive importer uses the same backing store for hard links. Older
-PRoot presets with a `.l2s` backing directory can still read their original
-files in rootless mode. A reset installs a fresh copy with portable links.
+## Alternate PRoot binaries
+
+The update screen verifies the Termux repository's OpenPGP signature
+and SHA-256 digests before installing a package. The executable and
+bundled loader must successfully start a guest test before the version
+becomes selectable. An imported raw binary may bring its own
+compatibility behavior. Walden's PID filtering, virtual group handling
+and anonymous-file publication fixes are in the built-in binary. The
+Termux package and custom binaries use Walden's portable-link adapter
+when their PRoot implementation uses the standard link format.
+[Termux PRoot](https://github.com/termux/proot/tree/v5.1.107.102),
+[Termux ARM64 package index](https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/)
 
 ## Tablet checks
 
-The checks use temporary Alpine 3.24.4, Fedora 45 and Ubuntu 26.04.1
-ARM64 images in an ARM64 Android test environment. Termux PRoot-Distro 5.10.3 in
-isolated mode provided the comparison. [PRoot-Distro reference](https://github.com/termux/proot-distro/blob/master/README.md)
+The comparison uses Termux PRoot-Distro 5.10.3 in isolated mode and
+native ARM64 images for Alpine 3.24.4, Fedora 45 and Ubuntu 26.04.1. The
+shell smoke test covers FHS paths, descriptors, pipes, hard links, FIFOs,
+process tools and package database queries. The native regression fixture
+covers System V IPC, socket credentials and writes through an anonymous
+file descriptor after publication. Fedora's RPM transaction installs
+`xkeyboard-config`, `kbd`, `systemd` and the Niri dependencies without
+the previously reported hard-link errors. The app also installs its Niri preset
+from a clean Fedora image, validates the configuration and opens Foot
+inside the resulting Wayland session.
+[PRoot-Distro reference](https://github.com/termux/proot-distro/blob/master/README.md)
 
-- The rootless runtime runs the three shells, FHS paths, `df`,
-  package database queries and hard links. Alpine and Ubuntu can list
-  a child started inside the same session. The Fedora base image omits
-  `ps`.
-- Ubuntu's Rust coreutils starts through its hard-linked executable names.
-  The app installed `tree` from the Alpine and Ubuntu repositories.
-  Alpine's database update exercises the anonymous temporary file and
-  link path. Fedora's `test -t`, `stty` and session D-Bus passed on the
-  tablet. The system D-Bus bridge separately registered NetworkManager,
-  BlueZ and UPower using a MessagePack fixture.
-- The native syscall fixture checks shared memory across a fork,
-  blocking message and semaphore operations, semaphore timeouts, writes
-  after promoting an anonymous file, and Unix socket names and peer
-  credentials.
-- An Android app session delivered press and release events for all four
-  arrow keys to a rootless Wayland client. The full Fedora Niri preset
-  download stalled during the optional smoke test. The [graphics test history](release-audit.md)
-  covers earlier desktop performance measurements.
+Walden does not bind Termux tools, Android block devices or verified
+system partitions into guest sessions. Chroot's proc view cannot always
+reopen anonymous pipes by pathname. Several namespace-dependent services
+need kernel privileges unavailable to a rootless session.
 
-Chroot's scoped proc view can list and resolve descriptors but cannot
-always reopen anonymous pipes by pathname. Terminal device naming also
-depends on access to the session's devpts. Namespace-dependent services
-and tools that require kernel privileges can behave differently from a
-full Linux boot. The app currently launches native ARM64 images.
-CPU architecture emulation and nested ptrace are unavailable.
+The built-in PRoot uses an imported static QEMU binary for foreign
+architectures. It launches the emulator with the APK loader and omits
+PRoot's host-root bind. The tablet runs Alpine shells for x86-64, i686,
+ARMv7 and RISC-V 64. The x86-64 session also runs the FHS script and
+`apk add tree` in the app. A native Ubuntu session traces `/bin/true`
+with `strace`.

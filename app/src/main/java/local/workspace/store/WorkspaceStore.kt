@@ -10,9 +10,14 @@ import local.workspace.model.Appearance
 import local.workspace.model.Distribution
 import local.workspace.model.ExternalRootfs
 import local.workspace.model.GuestRelease
+import local.workspace.model.GuestArchitecture
 import local.workspace.model.Settings
 import local.workspace.preset.GuestPreset
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
+import org.tukaani.xz.XZInputStream
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -22,6 +27,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.attribute.FileTime
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
@@ -226,7 +232,8 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
             val legacyLinks = external == null && Files.isDirectory(File(root, ".l2s").toPath(), NOFOLLOW_LINKS)
             Distribution(it.name, info.getString("name"), external, release,
                 info.optJSONObject("preset")?.let(GuestPreset::decode),
-                info.optJSONObject("image")?.let(RootfsImage::decode), storageId, legacyLinks)
+                info.optJSONObject("image")?.let(RootfsImage::decode), storageId, legacyLinks,
+                if (external == null) GuestArchitecture.detect(root) else null)
         }
         .sortedBy { it.name.lowercase() }
 
@@ -357,7 +364,8 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
             if (nameservers.isNotEmpty()) configureDns(root, nameservers)
             installGuestIdentity(root, plan.preset != null)
             val distribution = Distribution(plan.logicalId, plan.name.trim(), release = release,
-                preset = plan.preset, image = plan.image, storageId = plan.generation)
+                preset = plan.preset, image = plan.image, storageId = plan.generation,
+                architecture = GuestArchitecture.detect(root.toFile()))
             if (plan.preset != null) provision(distribution, root.toFile())
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             onPublish()
@@ -402,9 +410,13 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
     }
 
     private fun removeTree(path: Path) {
-        if (Files.exists(path, NOFOLLOW_LINKS)) {
-            Files.walk(path).use { entries -> entries.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
+            val mode = Os.lstat(path.toString()).st_mode and 0xfff
+            // Some distribution packages set managed directories, including /, to 0555.
+            if (mode and 0x1c0 != 0x1c0) Os.chmod(path.toString(), mode or 0x1c0)
+            Files.newDirectoryStream(path).use { children -> children.forEach(::removeTree) }
         }
+        Files.deleteIfExists(path)
     }
 
     private fun configureDns(root: Path, nameservers: List<String>) {
@@ -463,13 +475,20 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
 
     private fun extract(archive: InputStream, root: Path) {
         val source = BufferedInputStream(archive)
-        source.mark(2)
-        val gzip = source.read() == 0x1f && source.read() == 0x8b
+        source.mark(6)
+        val header = source.readNBytes(6)
         source.reset()
+        val input = when {
+            GzipCompressorInputStream.matches(header, header.size) -> GZIPInputStream(source)
+            XZCompressorInputStream.matches(header, header.size) -> XZInputStream(source, 128 * 1024)
+            BZip2CompressorInputStream.matches(header, header.size) -> BZip2CompressorInputStream(source)
+            else -> source
+        }
         val pendingLinks = mutableListOf<Pair<Path, Path>>()
+        val directories = mutableMapOf<Path, Pair<Int, FileTime>>()
         var files = 0
         var expanded = 0L
-        TarArchiveInputStream(if (gzip) GZIPInputStream(source) else source).use { tar ->
+        TarArchiveInputStream(input).use { tar ->
             while (true) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val entry = tar.nextEntry ?: break
@@ -484,6 +503,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
                     entry.isDirectory -> {
                         if (!Files.exists(destination, NOFOLLOW_LINKS)) Files.createDirectory(destination)
                         require(Files.isDirectory(destination, NOFOLLOW_LINKS)) { tr(R.string.text_another_archive_entry_occupies_this_directory) }
+                        directories[destination] = entry.mode to entry.lastModifiedTime
                     }
                     entry.isSymbolicLink -> Files.createSymbolicLink(destination, Path.of(entry.linkName))
                     entry.isLink -> pendingLinks += destination to entryPath(root, entry.linkName)
@@ -491,11 +511,17 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
                         Files.newOutputStream(destination, java.nio.file.StandardOpenOption.CREATE_NEW,
                             java.nio.file.StandardOpenOption.WRITE).use { tar.copyTo(it) }
                         Os.chmod(destination.toString(), (entry.mode and 0x1ff) or 0x180)
+                        Files.setLastModifiedTime(destination, entry.lastModifiedTime)
                     }
                 }
             }
         }
         restoreHardLinks(root, pendingLinks)
+        for ((directory, attributes) in directories.entries.sortedByDescending { it.key.nameCount }) {
+            val (mode, modified) = attributes
+            Os.chmod(directory.toString(), (mode and 0x3ff) or 0x1c0)
+            Files.setLastModifiedTime(directory, modified)
+        }
     }
 
     private fun restoreHardLinks(root: Path, pending: List<Pair<Path, Path>>) {

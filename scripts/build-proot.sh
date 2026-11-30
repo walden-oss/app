@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
+compiler=$1
+out=$2
+assets=$3
+stage=$4/proot-build
+mkdir -p "$stage" "$assets"
+toolchain=$(dirname "$compiler")
+mirror=${WORKSPACE_PACKAGE_MIRROR:-https://packages.termux.dev/apt/termux-main}
+
+download() {
+    curl -fsSL --retry 2 "$1" -o "$stage/$2"
+    printf '%s  %s\n' "$3" "$stage/$2" | sha256sum -c -
+}
+
+download https://codeload.github.com/termux/proot/zip/refs/tags/v5.1.107.102 proot.zip \
+    30d12a6e2cc4147123756ff58edea262d3083bbc238c12d0ab9b39e3d1c40852
+download "$mirror/pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb" libtalloc.deb \
+    556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7
+download "$mirror/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb" libandroid-shmem.deb \
+    0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
+download https://www.samba.org/ftp/talloc/talloc-2.5.0.tar.gz talloc-2.5.0.tar.gz \
+    912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007
+download https://codeload.github.com/termux/libandroid-shmem/tar.gz/refs/tags/v0.7 libandroid-shmem-0.7.tar.gz \
+    1e5ff8459bc0a8c229dd8a94b27d119987e09ef3414331c2b5ebfff20b98e867
+
+dpkg-deb -x "$stage/libtalloc.deb" "$stage/dependencies"
+dpkg-deb -x "$stage/libandroid-shmem.deb" "$stage/dependencies"
+python3 -m zipfile -e "$stage/proot.zip" "$stage"
+source="$stage/proot-5.1.107.102"
+from="$stage/dependencies/data/data/com.termux/files/usr"
+
+if [[ -s "$repo/scripts/proot-walden.patch" ]]; then
+    patch -s -d "$source" -p1 < "$repo/scripts/proot-walden.patch"
+fi
+CC="$compiler" STRIP="$toolchain/llvm-strip" OBJCOPY="$toolchain/llvm-objcopy" \
+    OBJDUMP="$toolchain/llvm-objdump" CPPFLAGS="-I$from/include -DARG_MAX=131072 -DVERSION=\\\"5.1.107.102\\\"" \
+    LDFLAGS="-L$from/lib -Wl,-z,max-page-size=16384" \
+    make -C "$source/src" -j2 PROOT_WITH_LIBANDROID_SHMEM=true PROOT_UNBUNDLE_LOADER=/nonexistent proot
+
+install -m 755 "$source/src/proot" "$out/libworkspace_proot.so"
+install -m 755 "$source/src/loader/loader" "$out/libworkspace_proot_loader.so"
+install -m 755 "$from/lib/libtalloc.so.2" "$out/libworkspace_talloc.so"
+install -m 755 "$from/lib/libandroid-shmem.so" "$out/libandroid-shmem.so"
+patchelf --set-soname libworkspace_talloc.so "$out/libworkspace_talloc.so"
+patchelf --replace-needed libtalloc.so.2 libworkspace_talloc.so "$out/libworkspace_proot.so"
+for library in libworkspace_proot.so libworkspace_talloc.so libandroid-shmem.so; do
+    patchelf --set-rpath '$ORIGIN' "$out/$library"
+done
+"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -fPIE -ffreestanding -fno-stack-protector -nostdlib \
+    -Wl,--no-dynamic-linker,-e,_start -pie "$repo/app/src/main/cpp/proot_probe.c" -o "$out/libworkspace_proot_probe.so"
+"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -shared -fPIC     "$repo/app/src/main/cpp/proot_links.c" -o "$out/libworkspace_proot_links.so"
+install -m 644 "$source/COPYING" "$assets/proot-COPYING"
+mkdir -p "$stage/source"
+install -m 644 "$stage/proot.zip" "$stage/talloc-2.5.0.tar.gz" "$stage/libandroid-shmem-0.7.tar.gz" \
+    "$repo/scripts/proot-walden.patch" "$repo/scripts/build-proot.sh" "$stage/source/"
+tar -czf "$assets/termux-proot-source.tar.gz" -C "$stage/source" .

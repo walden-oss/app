@@ -154,7 +154,7 @@ void trace_arg(struct trace_call *call, unsigned int index, uintptr_t value)
 
 void trace_answer(struct trace_call *call, long result)
 {
-    call->nr = -1;
+    call->nr = __NR_getpid;
     call->task->emulated = true;
     call->task->result = result;
 }
@@ -439,11 +439,11 @@ static int archive_links(struct guest *guest, const char *root)
             continue;
         }
         char backing[PATH_MAX];
-        if (guest_link_backing(guest, physical[0], backing))
-            status = guest_link_create(guest, physical[0], physical[1]);
+        if (guest_portable_backing(guest, physical[0], backing))
+            status = guest_portable_create(guest, physical[0], physical[1]);
         else if (link(physical[0], physical[1]) < 0) {
             if (errno == EPERM || errno == EACCES)
-                status = guest_link_create(guest, physical[0], physical[1]);
+                status = guest_portable_create(guest, physical[0], physical[1]);
             else status = -errno;
         }
         if (status < 0) break;

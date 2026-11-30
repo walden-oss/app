@@ -133,4 +133,6 @@
     <string name="desktop_preset_dbus">Starts a D-Bus session when available.</string>
     <string name="workspace_check_processes">Container process listing</string>
     <string name="workspace_check_disk">Root filesystem space</string>
+    <string name="workspace_runtime_experimental">Experimental</string>
+    <string name="workspace_runtime_experimental_description">Use Walden’s independent rootless launcher.</string>
 </resources>

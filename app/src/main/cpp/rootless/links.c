@@ -30,6 +30,7 @@ static int join(char output[PATH_MAX], const char *first, const char *second)
 bool guest_link_backing(const struct guest *guest, const char *path, char resolved[PATH_MAX])
 {
     if (!inside_root(guest, path)) return false;
+    if (guest_portable_backing(guest, path, resolved)) return true;
     char link[sizeof(LINK_DIR) + 16];
     ssize_t size = readlink(path, link, sizeof(link) - 1);
     if (size < 0) return false;
@@ -54,6 +55,8 @@ static int metadata(const char *anchor, char output[PATH_MAX])
 
 unsigned int guest_link_count(const struct guest *guest, const char *resolved)
 {
+    unsigned int portable = guest_portable_count(guest, resolved);
+    if (portable) return portable;
     size_t prefix = strlen(guest->root);
     if (!inside_root(guest, resolved) ||
         strncmp(resolved + prefix, LINK_DIR "/", sizeof(LINK_DIR))) return 0;
@@ -98,6 +101,10 @@ static int lock_links(const struct guest *guest, char directory[PATH_MAX])
 
 void guest_link_removed(const struct guest *guest, const char *anchor)
 {
+    if (guest_portable_count(guest, anchor)) {
+        guest_portable_removed(guest, anchor);
+        return;
+    }
     char directory[PATH_MAX];
     int lock = lock_links(guest, directory);
     if (lock < 0) return;
@@ -124,6 +131,9 @@ int guest_link_temporary(const struct guest *guest, const char *source, const ch
 int guest_link_create(const struct guest *guest, const char *source, const char *destination)
 {
     if (!inside_root(guest, source) || !inside_root(guest, destination)) return -EXDEV;
+    char portable[PATH_MAX];
+    if (guest_portable_backing(guest, source, portable))
+        return guest_portable_create(guest, source, destination);
     char directory[PATH_MAX];
     int lock = lock_links(guest, directory);
     if (lock < 0) return lock;

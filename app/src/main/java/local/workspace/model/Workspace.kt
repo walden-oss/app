@@ -9,8 +9,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class RuntimeMode(private val caption: () -> String) {
-    Auto({ tr(R.string.text_auto) }), Chroot({ "Chroot" }), PRoot({ "PRoot" });
+    Auto({ tr(R.string.text_auto) }), Chroot({ "Chroot" }), PRoot({ "PRoot" }),
+    Experimental({ tr(R.string.workspace_runtime_experimental) });
+
     val label get() = caption()
+    val rootless get() = this == PRoot || this == Experimental
 }
 internal enum class DisplayPath(private val caption: () -> String) {
     DirectSurface({ tr(R.string.text_surfacecontrol_direct_output) }), Egl({ "EGL" }), Software({ tr(R.string.text_software_output) }), Headless({ tr(R.string.text_headless) }),
@@ -26,9 +29,10 @@ internal data class ExternalRootfs(val path: String, val user: String, val uid: 
 
 internal data class Distribution(val id: String, val name: String, val external: ExternalRootfs? = null,
     val release: GuestRelease? = external?.release, val preset: GuestPreset? = null,
-    val image: RootfsImage? = null, val storageId: String = id, val legacyLinks: Boolean = false) {
+    val image: RootfsImage? = null, val storageId: String = id, val legacyLinks: Boolean = false,
+    val architecture: GuestArchitecture? = null) {
     val chrootOnly get() = external != null
-    val prootOnly get() = legacyLinks
+    val prootOnly get() = legacyLinks || architecture?.emulator != null
     val hasPresetUser get() = preset != null
     fun runtime(requested: RuntimeMode) = when {
         chrootOnly -> RuntimeMode.Chroot
@@ -66,6 +70,7 @@ internal data class Settings(
     val mesaPackage: String = "",
     val devices: DevicePreferences = DevicePreferences(),
     val desktop: DesktopPreferences = DesktopPreferences(),
+    val redirectPrivilegedPorts: Boolean = false,
 ) {
     val dimensions: Pair<Int, Int>?
         get() = resolution.takeUnless { it == "native" }?.split('x')?.let { it[0].toInt() to it[1].toInt() }
@@ -121,6 +126,7 @@ internal data class Settings(
         put("mesaPackage", mesaPackage)
         put("devices", devices.encode())
         put("desktop", desktop.encode())
+        put("redirectPrivilegedPorts", redirectPrivilegedPorts)
     }
 
     companion object {
@@ -151,6 +157,7 @@ internal data class Settings(
                 androidKeys?.keys()?.asSequence()?.associate { it.toInt() to androidKeys.getInt(it) }.orEmpty(),
                 json.optString("mesaPackage"), DevicePreferences.decode(json.optJSONObject("devices")),
                 DesktopPreferences.decode(json.optJSONObject("desktop")),
+                json.optBoolean("redirectPrivilegedPorts"),
             ).validate()
         }
     }

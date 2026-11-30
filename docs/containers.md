@@ -11,7 +11,7 @@ Android treats root, accessibility and Shizuku grants for Walden separately.
 | --- | --- |
 | Download a distribution | Fetches an official Fedora, Alpine or Ubuntu ARM64 archive, checks its SHA-256 and installs the base system. |
 | Client presets | Installs a pinned base image followed by the chosen preset's packages and files. |
-| Import a local archive | Accepts an ARM64 root filesystem in tar or tar.gz format. |
+| Import a local archive | Accepts root filesystems in tar, tar.gz, tar.xz or tar.bz2 format. |
 | Link an existing rootfs | Registers an existing directory below `/data/local/` and a non-root account already in its `/etc/passwd`. Requires Chroot. |
 
 A minimal image starts from the built-in terminal. During import, Walden supplies DNS for images with an empty or session-dependent resolver file. Install the Linux packages
@@ -24,9 +24,11 @@ fallback also looks for a terminal such as `foot` and uses `fuzzel` as a launche
 - **Auto** uses PRoot until Walden has confirmed Chroot authorization. With
   that authorization, it can fall back to PRoot after a failed startup for
   a managed container that supports both modes.
-- **PRoot** uses Walden's Android application UID. Its administrator shell
-  uses an emulated Linux UID 0. The installed desktop preset currently
-  uses this runtime.
+- **PRoot** uses Termux PRoot under Walden's Android application UID.
+  Its administrator shell uses an emulated Linux UID 0. Walden provisions
+  presets using this runtime.
+- **Experimental** uses Walden's ELF loader and syscall translator. You can
+  switch to it in the container's Linux session settings.
 - **Chroot** uses Android root to set up the namespace. The regular session
   drops capabilities and uses a non-root Linux identity. The separate
   administrator shell runs with six package-management capabilities and
@@ -35,6 +37,17 @@ fallback also looks for a terminal such as `foot` and uses `fuzzel` as a launche
 Settings are global by default. On a container row, swipe
 toward the leading edge or tap the action menu to open container settings.
 These overrides follow the container even after a reset.
+
+**Settings → Linux session → PRoot binary** lets you check the Termux ARM64
+repository, install an update, or import a compatible executable or Debian
+package. Tap the installed version to use it for subsequent PRoot sessions.
+Walden keeps the built-in version available. Alternate builds must work with
+the loader and libraries bundled in the APK.
+
+**Settings → Linux session → QEMU user-mode** accepts a statically linked
+ARM64 Linux QEMU executable for x86-64, i686, ARMv7, or RISC-V 64. Import
+a rootfs archive for that architecture. Walden detects it from the guest
+shell and uses the built-in PRoot for the emulated session.
 
 The workspace badge runs checks for the shell, PTY, shared memory and
 configured launch actions. Open its dialog to inspect results or rerun checks.

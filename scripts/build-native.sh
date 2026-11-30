@@ -21,12 +21,13 @@ stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 native="$repo/app/src/main/cpp/rootless"
 "$compiler" -std=c17 -Wall -Wextra -Werror -O2 -fPIE -pie -Wl,-z,relro,-z,now \
-    "$native/supervisor.c" "$native/syscalls.c" "$native/path.c" "$native/exec.c" "$native/proc.c" "$native/links.c" "$native/ipc.c" "$native/queues.c" \
+    "$native/supervisor.c" "$native/syscalls.c" "$native/path.c" "$native/exec.c" "$native/proc.c" "$native/links.c" \
+    "$native/portable_links.c" "$native/ipc.c" "$native/queues.c" \
     -o "$out/libwalden_rootless.so"
 "$compiler" -std=c17 -Wall -Wextra -Werror -O2 -fPIE -ffreestanding -fno-stack-protector -nostdlib \
     -Wl,--no-dynamic-linker,-e,_start -pie "$native/loader.c" -o "$out/libwalden_elf.so"
-rm -f -- "$out/libworkspace_proot.so" "$out/libworkspace_proot_loader.so" "$out/libworkspace_talloc.so" \
-    "$out/libandroid-shmem.so" "$out/libandroid-support.so" "$out/libffi.so"
+rm -f -- "$out/libandroid-support.so" "$out/libffi.so"
+bash "$repo/scripts/build-proot.sh" "$compiler" "$out" "$3" "$stage"
 
 fetch_source() {
     curl -fsSL --retry 2 "$1" -o "$stage/$2"

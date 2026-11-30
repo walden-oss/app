@@ -242,9 +242,15 @@ private fun SettingsDetail(
         when (section) {
             SettingSection.Display -> DisplaySettings(settings, save)
             SettingSection.Input -> InputSettings(settings, save, distribution == null) { onDetail(SettingDetail.Keyboard) }
-            SettingSection.Linux -> LinuxSettings(settings, runtime, distribution,
-                state.drivers.installed.firstOrNull { it.id == settings.mesaPackage }?.label, save) {
-                onDetail(SettingDetail.Mesa)
+            SettingSection.Linux -> {
+                LinuxSettings(settings, runtime, distribution,
+                    state.drivers.installed.firstOrNull { it.id == settings.mesaPackage }?.label, save) {
+                    onDetail(SettingDetail.Mesa)
+                }
+                if (distribution == null) {
+                    PRootSettings(state.prootBinaries, controller)
+                    QemuSettings(state.qemu, controller)
+                }
             }
             SettingSection.Devices -> DeviceSettings(settings.devices, state.shizuku, state.shizukuAuthorized,
                 controller.usb, controller::shizuku, runtime, distribution == null) {
@@ -532,18 +538,23 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
     var action by remember { mutableStateOf<GuestAction?>(null) }
     val preset = distribution?.preset
     SettingsPanel(tr(R.string.text_container_runtime)) {
-        if (distribution?.let { it.chrootOnly || it.prootOnly } == true) Text(runtime.label)
+        if (distribution?.chrootOnly == true) Text(runtime.label)
         else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (mode in RuntimeMode.entries) {
-                FilterChip(mode == settings.runtime, onClick = { save(settings.copy(runtime = mode)) },
+            for (mode in RuntimeMode.entries.filter { distribution?.prootOnly != true || it == RuntimeMode.PRoot }) {
+                FilterChip(mode == runtime, onClick = { save(settings.copy(runtime = mode)) },
                     label = { Text(mode.label) })
             }
         }
-        Text(when (runtime) {
+        Text(if (distribution?.architecture?.emulator != null) tr(R.string.qemu_builtin_required) else when (runtime) {
             RuntimeMode.Auto -> tr(R.string.text_starts_with_chroot_and_falls_back_to_proot)
             RuntimeMode.Chroot -> tr(R.string.text_starts_an_isolated_mount_namespace_with_authorized_root)
             RuntimeMode.PRoot -> tr(R.string.text_runs_with_the_android_app_s_credentials)
+            RuntimeMode.Experimental -> tr(R.string.workspace_runtime_experimental_description)
         }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (runtime == RuntimeMode.Auto || runtime == RuntimeMode.PRoot) {
+            ToggleRow(tr(R.string.proot_redirect_ports), tr(R.string.proot_redirect_ports_detail),
+                settings.redirectPrivilegedPorts) { save(settings.copy(redirectPrivilegedPorts = it)) }
+        }
     }
     if (preset != null) {
         val actions = preset.launchActions.filter { it.kind == GuestActionKind.Wayland }
@@ -594,7 +605,7 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
     SettingsPanel(tr(R.string.text_graphics_driver)) {
         SettingAction(tr(R.string.text_mesa_driver_file), driverLabel
             ?: settings.panvkIcd.ifEmpty { tr(R.string.text_existing_guest_driver) }, onClick = drivers)
-        val ahbAvailable = runtime != RuntimeMode.PRoot && settings.mesaPackage.isEmpty() &&
+        val ahbAvailable = !runtime.rootless && settings.mesaPackage.isEmpty() &&
             settings.panvkIcd.isNotEmpty() && settings.display != DisplayPath.Headless
         if (ahbAvailable) ToggleRow(tr(R.string.text_direct_ahb_output), tr(R.string.text_enable_for_compatible_panvk_wsi_swapchains), settings.desktopAhb) {
             save(settings.copy(desktopAhb = it))

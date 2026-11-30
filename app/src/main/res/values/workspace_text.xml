@@ -422,4 +422,27 @@
     <string name="system_device_status">Wi-Fi, Bluetooth, battery and USB</string>
     <string name="system_wifi_permission_missing">SSID details require precise location permission</string>
     <string name="system_wifi_authorize">Authorize Wi-Fi details</string>
+    <string name="proot_binary">PRoot binary</string>
+    <string name="proot_builtin">Built-in</string>
+    <string name="proot_official">Termux update</string>
+    <string name="proot_custom">Custom</string>
+    <string name="proot_check_update">Check for Termux updates</string>
+    <string name="proot_install_release">Install %1$s</string>
+    <string name="proot_import_binary">Import binary</string>
+    <string name="proot_import_notice">Select an Android ARM64 Termux PRoot executable or package from a source you trust. Walden runs it with the app’s permissions to check compatibility.</string>
+    <string name="proot_release_missing">PRoot is missing from the Termux package index.</string>
+    <string name="proot_http_error">Termux repository returned HTTP %1$d.</string>
+    <string name="proot_invalid_package">The PRoot package could not be verified or read.</string>
+    <string name="proot_invalid_binary">This file is not a compatible Android ARM64 PRoot executable.</string>
+    <string name="proot_missing_features">This binary lacks the Termux PRoot options required by Walden.</string>
+    <string name="proot_invalid_signature">The Termux repository signature could not be verified.</string>
+    <string name="proot_redirect_ports">Redirect privileged ports</string>
+    <string name="proot_redirect_ports_detail">Adds 2,000 to guest service ports below 1,024</string>
+    <string name="qemu_title">QEMU user-mode</string>
+    <string name="qemu_guest_arch">Guest architecture</string>
+    <string name="qemu_import">Import static emulator</string>
+    <string name="qemu_invalid_binary">Select a trusted statically linked ARM64 Linux QEMU executable.</string>
+    <string name="qemu_wrong_target">This QEMU executable does not emulate %1$s.</string>
+    <string name="qemu_builtin_required">This architecture uses the built-in PRoot with QEMU.</string>
+    <string name="qemu_missing">Import a QEMU emulator for %1$s from Linux session settings.</string>
 </resources>

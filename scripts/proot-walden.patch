@@ -1,0 +1,791 @@
+--- a/src/extension/link2symlink/link2symlink.c
++++ b/src/extension/link2symlink/link2symlink.c
+@@ -5,6 +5,7 @@
+ #include <string.h>    /* str*, strrchr, strcat, strcpy, strncpy, strncmp */
+ #include <sys/types.h> /* lstat(2), */
+ #include <sys/stat.h>  /* lstat(2), */
++#include <sys/syscall.h>
+ #include <sys/ptrace.h>/* PTRACE_SYSCALL, */
+ #include <errno.h>     /* E*, */
+ #include <limits.h>    /* PATH_MAX, */
+@@ -22,6 +23,7 @@
+ #include "syscall/syscall.h"
+ #include "syscall/sysnum.h"
+ #include "path/path.h"
++#include "path/temp.h"
+ #include "path/f2fs-bug.h"
+ #include "arch.h"
+ #include "attribute.h"
+@@ -253,6 +255,31 @@
+ 	return (dir_fd < 0) ? lstat(path, statl) : fstatat(dir_fd, name, statl, AT_SYMLINK_NOFOLLOW);
+ }
+ 
++/* Walden's private store lives directly under the guest root. Keep
++ * outer links absolute in the guest and the backing link relative. */
++static bool portable_l2s(void)
++{
++	return get_l2s_directory() && l2s_directory_length >= sizeof("/.walden-l2s") - 1
++	    && strcmp(l2s_directory + l2s_directory_length - (sizeof("/.walden-l2s") - 1), "/.walden-l2s") == 0;
++}
++
++static int symlink_to_l2s(const char *target, const char *path)
++{
++	if (portable_l2s()
++	    && strncmp(target, l2s_directory, l2s_directory_length) == 0
++	    && target[l2s_directory_length] == '/') {
++		char guest[PATH_MAX];
++		int size = snprintf(guest, sizeof(guest), "/.walden-l2s%s",
++				    target + l2s_directory_length);
++		if (size < 0 || size >= sizeof(guest)) {
++			errno = ENAMETOOLONG;
++			return -1;
++		}
++		return symlink(guest, path);
++	}
++	return symlink(target, path);
++}
++
+ static int l2s_symlink(const char *target, const char *path)
+ {
+ 	const char *name;
+@@ -261,7 +288,13 @@
+ 	if (l2s_entry(path, &dir_fd, &name) < 0)
+ 		return -1;
+ 
+-	return (dir_fd < 0) ? symlink(target, path) : symlinkat(target, dir_fd, name);
++	if (dir_fd < 0)
++		return symlink_to_l2s(target, path);
++	if (portable_l2s()
++	    && strncmp(target, l2s_directory, l2s_directory_length) == 0
++	    && target[l2s_directory_length] == '/')
++		target += l2s_directory_length + 1;
++	return symlinkat(target, dir_fd, name);
+ }
+ 
+ static int l2s_unlink(const char *path)
+@@ -300,6 +333,78 @@
+  * Copy the contents of the @symlink into @value (nul terminated).
+  * This function returns -errno if an error occured, otherwise 0.
+  */
++/* Older Walden archives used a stable data inode and a separate
++ * count. Read them in place so choosing PRoot doesn't migrate a filesystem. */
++static const char legacy_prefix[] = "/.walden-links/";
++
++static bool legacy_leaf(const char *value)
++{
++    size_t prefix = sizeof(legacy_prefix) - 1;
++    if (strncmp(value, legacy_prefix, prefix) || strlen(value + prefix) != 11 ||
++        strcmp(value + prefix + 6, "/data"))
++        return false;
++    for (int i = 0; i < 6; ++i)
++        if (!isalnum((unsigned char)value[prefix + i]))
++            return false;
++    return true;
++}
++
++static size_t root_length(void)
++{
++    return portable_l2s() ? l2s_directory_length - (sizeof("/.walden-l2s") - 1) : 0;
++}
++
++static const char *legacy_guest_path(const char *host)
++{
++    size_t length = root_length();
++    return length && !strncmp(host, l2s_directory, length) && legacy_leaf(host + length)
++        ? host + length : NULL;
++}
++
++static int legacy_count(const char *host, int change)
++{
++    const char *guest = legacy_guest_path(host);
++    if (guest == NULL)
++        return -EINVAL;
++    char directory[PATH_MAX];
++    size_t length = root_length() + sizeof(legacy_prefix) - 2;
++    memcpy(directory, host, length);
++    directory[length] = '\0';
++    int fd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    if (fd < 0)
++        return -errno;
++    char name[7] = {};
++    memcpy(name, guest + sizeof(legacy_prefix) - 1, 6);
++    int item = openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    close(fd);
++    if (item < 0)
++        return -errno;
++    struct stat info;
++    if (fstatat(item, "data", &info, AT_SYMLINK_NOFOLLOW) < 0 || !S_ISREG(info.st_mode)) {
++        close(item);
++        return -ENOENT;
++    }
++    int refs = openat(item, "refs", (change ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC);
++    close(item);
++    if (refs < 0)
++        return -errno;
++    unsigned int count;
++    int result = -EIO;
++    if (pread(refs, &count, sizeof(count), 0) == sizeof(count) && count <= 999999999) {
++        if (change > 0 && count == 999999999)
++            result = -EMLINK;
++        else if (change == 0 || (change < 0 && count == 0))
++            result = (int)count;
++        else {
++            count += change;
++            if (pwrite(refs, &count, sizeof(count), 0) == sizeof(count))
++                result = (int)count;
++        }
++    }
++    close(refs);
++    return result;
++}
++
+ static int my_readlink(const char symlink[PATH_MAX], char value[PATH_MAX])
+ {
+ 	const char *name;
+@@ -318,6 +423,31 @@
+ 		return -ENAMETOOLONG;
+ 	value[size] = '\0';
+ 
++	size_t root = root_length();
++	if (root && legacy_leaf(value)) {
++		size_t length = strlen(value);
++		if (root + length >= PATH_MAX)
++			return -ENAMETOOLONG;
++		memmove(value + root, value, length + 1);
++		memcpy(value, l2s_directory, root);
++	} else if (portable_l2s()) {
++		static const char prefix[] = "/.walden-l2s/";
++		const char *leaf = NULL;
++		if (strncmp(value, prefix, sizeof(prefix) - 1) == 0)
++			leaf = value + sizeof(prefix) - 1;
++		else if (dir_fd >= 0 && value[0] != '/')
++			leaf = value;
++		if (leaf != NULL && strncmp(leaf, PREFIX, sizeof(PREFIX) - 1) == 0
++		    && strchr(leaf, '/') == NULL) {
++			size_t length = strlen(leaf);
++			if (l2s_directory_length + 1 + length >= PATH_MAX)
++				return -ENAMETOOLONG;
++			memmove(value + l2s_directory_length + 1, leaf, length + 1);
++			memcpy(value, l2s_directory, l2s_directory_length);
++			value[l2s_directory_length] = '/';
++		}
++	}
++
+ 	return 0;
+ }
+ 
+@@ -360,6 +490,9 @@
+ 	size_t i;
+ 	int count;
+ 
++	int old_count = legacy_count(host_path, 0);
++	if (old_count >= 0)
++		return old_count;
+ 	name = strrchr(host_path, '/');
+ 	if (name == NULL)
+ 		return -1;
+@@ -438,6 +571,8 @@
+ 	if (status < 0)
+ 		return status;
+ 
++	if (legacy_count(intermediate, 0) >= 0)
++		return 0;
+ 	name = strrchr(intermediate, '/');
+ 	if (name == NULL)
+ 		return -EINVAL;
+@@ -463,6 +598,10 @@
+ 	if (status < 0)
+ 		return status;
+ 
++	if (legacy_count(intermediate, 0) >= 0) {
++		strcpy(final, intermediate);
++		return 0;
++	}
+ 	return my_readlink(intermediate, final);
+ }
+ 
+@@ -656,7 +795,7 @@
+ 	name = strrchr(referee, '/');
+ 	name = (name == NULL ? referee : name + 1);
+ 
+-	if (strncmp(name, PREFIX, strlen(PREFIX)) != 0)
++	if (strncmp(name, PREFIX, strlen(PREFIX)) != 0 && !legacy_leaf(referee))
+ 		return;
+ 
+ 	/* Both a faked hard link and its intermediate point to a name
+@@ -766,6 +905,20 @@
+ 	set_sysnum(tracee, PR_void);
+ 
+ 	return 0;
++}
++
++static int link_legacy_backing(Tracee *tracee, const char *host, Reg target)
++{
++	const char *guest = legacy_guest_path(host);
++	if (guest == NULL)
++		return -EINVAL;
++	int status = legacy_count(host, 1);
++	if (status < 0)
++		return status;
++	status = link_symbolic_link(tracee, guest, target);
++	if (status < 0)
++		(void)legacy_count(host, -1);
++	return status;
+ }
+ 
+ /**
+@@ -810,6 +963,8 @@
+ 		if (size < 0)
+ 			return size;
+ 
++		if (legacy_count(intermediate, 0) >= 0)
++			return link_legacy_backing(tracee, intermediate, link_target_sysarg);
+ 		name = strrchr(intermediate, '/');
+ 		if (name == NULL)
+ 			name = intermediate;
+@@ -826,6 +981,8 @@
+ 			 * absolute one, out of the guest rootfs.  */
+ 			return link_symbolic_link(tracee, intermediate, link_target_sysarg);
+ 		}
++	} else if (legacy_count(original, 0) >= 0) {
++		return link_legacy_backing(tracee, original, link_target_sysarg);
+ 	} else if (is_l2s_file(original) && find_intermediate(original, intermediate) == 0) {
+ 		/* linkat(AT_SYMLINK_FOLLOW) -- what ln(1) does on Termux
+ 		 * -- is handed the file a faked hard link stands for:
+@@ -918,7 +1075,7 @@
+ 		status = notify_extensions(tracee, LINK2SYMLINK_RENAME, (intptr_t) original, (intptr_t) final);
+ 
+ 		/* Symlink the original path to the intermediate one.  */
+-		if (status >= 0 && symlink(intermediate, original) < 0)
++		if (status >= 0 && symlink_to_l2s(intermediate, original) < 0)
+ 			status = -errno;
+ 
+ 		/* Otherwise put the file back where it was, unless its name
+@@ -963,7 +1120,7 @@
+ 
+ 	/* Perform symlink() operation within PRoot.  */
+ 	status = read_path(tracee, final, peek_reg(tracee, CURRENT, link_target_sysarg));
+-	if (status >= 0 && symlink(intermediate, final) < 0)
++	if (status >= 0 && symlink_to_l2s(intermediate, final) < 0)
+ 		status = -errno;
+ 	if (status < 0) {
+ 		(void) decrement_intermediate_count(tracee, original, intermediate);
+@@ -990,6 +1147,10 @@
+ 	int status;
+ 	int link_count;
+ 
++	if (legacy_guest_path(intermediate) != NULL) {
++		status = legacy_count(intermediate, -1);
++		return status < 0 ? status : 0;
++	}
+ 	/* Read intermediate link - if this fails then
+ 	 * this link2symlink is broken and we silently
+ 	 * skip as we were removing it anyway.  */
+@@ -1648,6 +1809,82 @@
+ 		remember_opened_link(extension, translated_path);
+ }
+ 
++/* Keep an unpublished inode in the private session directory so that
++ * Android's hard-link restrictions cannot turn publication into a copy. */
++static const char *temporary_directory;
++static unsigned long next_temporary;
++
++static int prepare_tmpfile(Tracee *tracee, Reg path, Reg flags)
++{
++	word_t requested = peek_reg(tracee, CURRENT, flags);
++	if ((requested & O_TMPFILE) != O_TMPFILE)
++		return 0;
++	if (!(requested & (O_WRONLY | O_RDWR)))
++		return -EINVAL;
++	char directory[PATH_MAX];
++	int result = read_path(tracee, directory, peek_reg(tracee, CURRENT, path));
++	if (result < 0)
++		return result;
++	struct stat destination, storage;
++	if (stat(directory, &destination) < 0)
++		return -errno;
++	if (!S_ISDIR(destination.st_mode))
++		return -ENOTDIR;
++	if (access(directory, W_OK | X_OK) < 0)
++		return -errno;
++	if (temporary_directory == NULL)
++		temporary_directory = create_temp_directory(talloc_autofree_context(), "walden-anonymous");
++	if (temporary_directory == NULL)
++		return -EIO;
++	if (stat(temporary_directory, &storage) < 0)
++		return -errno;
++	if (destination.st_dev != storage.st_dev)
++		return 0;
++	char file[PATH_MAX];
++	result = snprintf(file, sizeof(file), "%s/%s%lu", temporary_directory,
++			  requested & O_EXCL ? "private-" : "", ++next_temporary);
++	if (result < 0 || result >= sizeof(file))
++		return -ENAMETOOLONG;
++	poke_reg(tracee, flags, (requested & ~O_TMPFILE) | O_CREAT | O_EXCL | O_NOFOLLOW);
++	return set_sysarg_path(tracee, file, path);
++}
++
++static int publish_tmpfile(Tracee *tracee)
++{
++	if (temporary_directory == NULL)
++		return 0;
++	word_t flags = peek_reg(tracee, ORIGINAL, SYSARG_5);
++	char descriptor[PATH_MAX], source[PATH_MAX], target[PATH_MAX];
++	ssize_t result = read_string(tracee, descriptor, peek_reg(tracee, CURRENT, SYSARG_2), PATH_MAX);
++	if (result < 0)
++		return result;
++	if (result >= PATH_MAX)
++		return -ENAMETOOLONG;
++	if (descriptor[0] == '\0' && (flags & AT_EMPTY_PATH)) {
++		int fd = (int)peek_reg(tracee, ORIGINAL, SYSARG_1);
++		snprintf(descriptor, sizeof(descriptor), "/proc/%d/fd/%d", tracee->pid, fd);
++	} else if (!(flags & AT_SYMLINK_FOLLOW) ||
++		   (strncmp(descriptor, "/proc/", 6) != 0 || strstr(descriptor, "/fd/") == NULL)) {
++		return 0;
++	}
++	ssize_t length = readlink(descriptor, source, sizeof(source) - 1);
++	if (length < 0 || length >= sizeof(source) - 1)
++		return 0;
++	source[length] = '\0';
++	size_t prefix = strlen(temporary_directory);
++	if (strncmp(source, temporary_directory, prefix) || source[prefix] != '/')
++		return 0;
++	const char *name = source + prefix + 1;
++	if (!*name || strspn(name, "0123456789") != strlen(name))
++		return -ENOENT;
++	result = read_path(tracee, target, peek_reg(tracee, CURRENT, SYSARG_4));
++	if (result < 0)
++		return result;
++	if (syscall(SYS_renameat2, AT_FDCWD, source, AT_FDCWD, target, RENAME_NOREPLACE) < 0)
++		return -errno;
++	return 1;
++}
++
+ /**
+  * Handler for linkat(..., "/proc/X/fd/Y", ..., AT_SYMLINK_FOLLOW)
+  *
+@@ -1700,14 +1937,6 @@
+ 	if (source_fd < 0) {
+ 		return 0;
+ 	}
+-
+-	/* Point of no return, below we no longer are allowed to "return 0",
+-	 * any errors will be propagated to caller
+-	 *
+-	 * Delete target file (we'll be replacing it).
+-	 * Ignore result of unlink, file could or could not exist,
+-	 * we'll report failure of open though  */
+-	unlink(target_path);
+ 
+ 	/* Open target file for writing  */
+ 	int target_fd = open(target_path, O_WRONLY|O_CREAT|O_EXCL, stats.st_mode & 0777);
+@@ -1765,6 +1994,8 @@
+ 	case INITIALIZATION: {
+ 		/* List of syscalls handled by this extensions.  */
+ 		static FilteredSysnum filtered_sysnums[] = {
++			{ PR_open,		0 },
++			{ PR_openat,		0 },
+ 			{ PR_link,		FILTER_SYSEXIT },
+ 			{ PR_linkat,		FILTER_SYSEXIT },
+ 			{ PR_unlink,		FILTER_SYSEXIT },
+@@ -1811,6 +2042,10 @@
+ 			return 0;
+ 
+ 		switch (get_sysnum(tracee, ORIGINAL)) {
++		case PR_open:
++			return prepare_tmpfile(tracee, SYSARG_1, SYSARG_2);
++		case PR_openat:
++			return prepare_tmpfile(tracee, SYSARG_2, SYSARG_3);
+ 		case PR_rename:
+ 			/*int rename(const char *oldpath, const char *newpath);
+ 			 *If newpath is a psuedo hard link decrement the link count
+@@ -1891,6 +2126,14 @@
+ 			break;
+ 
+ 		case PR_linkat:
++			status = publish_tmpfile(tracee);
++			if (status < 0)
++				return status;
++			if (status > 0) {
++				set_sysnum(tracee, PR_void);
++				poke_reg(tracee, SYSARG_RESULT, 0);
++				return 0;
++			}
+ 			/*
+ 			 * Handle linkat(..., "/proc/X/fd/Y", ..., AT_SYMLINK_FOLLOW)
+ 			 */
+--- a/src/path/proc.c
++++ b/src/path/proc.c
+@@ -24,12 +24,29 @@
+ #include <string.h>  /* strcmp(3), */
+ #include <stdlib.h>  /* atoi(3), strtol(3), */
+ #include <errno.h>   /* E*, */
++#include <limits.h>
+ #include <assert.h>  /* assert(3), */
+ 
+ #include "path/proc.h"
+ #include "tracee/tracee.h"
+ #include "path/path.h"
+ #include "path/binding.h"
++
++/* Keep guest PID lookups tied to PRoot's own tracee set. */
++bool walden_proc_visible(const Tracee *tracee, const char *path)
++{
++	const char prefix[] = "/proc/";
++	if (getenv("WALDEN_SCOPED_PROC") == NULL ||
++	    strncmp(path, prefix, sizeof(prefix) - 1) != 0)
++		return true;
++	const char *identifier = path + sizeof(prefix) - 1;
++	if (*identifier < '0' || *identifier > '9')
++		return true;
++	char *end;
++	unsigned long pid = strtoul(identifier, &end, 10);
++	return pid > 0 && pid <= INT_MAX && (*end == '\0' || *end == '/')
++		&& get_tracee(tracee, (pid_t)pid, false) != NULL;
++}
+ 
+ /**
+  * This function emulates the @result of readlink("@base/@component")
+--- a/src/path/proc.h
++++ b/src/path/proc.h
+@@ -36,6 +36,8 @@
+ } Action;
+ 
+ 
++extern bool walden_proc_visible(const Tracee *tracee, const char *path);
++
+ extern Action readlink_proc(const Tracee *tracee, char result[PATH_MAX], const char path[PATH_MAX],
+ 			const char component[NAME_MAX],	Comparison comparison);
+ 
+--- a/src/path/canon.c
++++ b/src/path/canon.c
+@@ -261,6 +261,8 @@
+ 		 * symlink.  For this latter case, we check that the
+ 		 * symlink points to a directory once it is
+ 		 * canonicalized, at the end of this loop.  */
++		if (tracee->glue_type == 0 && !walden_proc_visible(tracee, scratch_path))
++			return -ENOENT;
+ 		status = substitute_binding_stat(tracee, finality, recursion_level, scratch_path, host_path);
+ 		if (status < 0)
+ 			return status;
+--- a/src/extension/hidden_files/hidden_files.c
++++ b/src/extension/hidden_files/hidden_files.c
+@@ -15,6 +15,8 @@
+ #include "tracee/mem.h"
+ #include "syscall/chain.h"
+ #include "path/path.h"
++#include "path/proc.h"
++#include <stdio.h>
+ 
+ /* Change the HIDDEN_PREFIX to change which files are hidden */
+ #define HIDDEN_PREFIX ".proot"
+@@ -94,7 +96,8 @@
+         if (status < 0) {
+            return 0;
+         }
+-        if(!belongs_to_guestfs(tracee, path))
++        bool proc = strcmp(path, "/proc") == 0;
++        if (!proc && !belongs_to_guestfs(tracee, path))
+            return 0;
+ 
+         /* retrieve the data from getdents */
+@@ -128,7 +131,13 @@
+             }
+ 
+             /* if the name does not matche a given prefix */
+-            if (!hasprefix(HIDDEN_PREFIX, name)) {
++            bool visible = !hasprefix(HIDDEN_PREFIX, name);
++            if (proc && name[0] >= '0' && name[0] <= '9') {
++                char entry[PATH_MAX];
++                int size = snprintf(entry, sizeof(entry), "/proc/%s", name);
++                visible = size >= 0 && size < sizeof(entry) && walden_proc_visible(tracee, entry);
++            }
++            if (visible) {
+ 
+                 /* copy the information */
+                 mybcopy(orig + offset, copy + nleft, reclen);
+--- a/src/extension/ashmem_memfd/ashmem_memfd.c
++++ b/src/extension/ashmem_memfd/ashmem_memfd.c
+@@ -1,3 +1,4 @@
++#include <string.h>
+ #if defined(__ANDROID__) || defined(__BIONIC__)
+ 
+ #include <stdlib.h>
+--- a/src/extension/fake_id0/config.h
++++ b/src/extension/fake_id0/config.h
+@@ -15,6 +15,8 @@
+ 	gid_t sgid;
+ 	gid_t fsgid;
+ 
++	int group_count;
++	gid_t *groups;
+ 	mode_t umask;
+ 
+ 	/* Whether the process effectively holds CAP_SETUID/CAP_SETGID under
+--- a/src/extension/fake_id0/fake_id0.c
++++ b/src/extension/fake_id0/fake_id0.c
+@@ -618,6 +618,54 @@
+ 	return 0;
+ }
+ 
++/* Supplemental guest IDs exclude Android's app permission groups.
++ * Group changes affect the emulated process credentials. */
++static int guest_groups(Tracee *tracee, Config *config, Sysnum sysnum)
++{
++	bool set = sysnum == PR_setgroups || sysnum == PR_setgroups32;
++	int count = (int) peek_reg(tracee, ORIGINAL, SYSARG_1);
++	word_t address = peek_reg(tracee, ORIGINAL, SYSARG_2);
++	bool narrow = false;
++#if defined(ARCH_X86_64) || defined(ARCH_ARM64)
++	narrow = get_abi(tracee) == ABI_2 && (sysnum == PR_getgroups || sysnum == PR_setgroups);
++#endif
++	if (count < 0 || (set && count > 65536))
++		return -EINVAL;
++	if (!set) {
++		if (count != 0 && count < config->group_count)
++			return -EINVAL;
++		for (int i = 0; count != 0 && i < config->group_count; ++i) {
++			if (narrow)
++				poke_uint16(tracee, address + i * 2, config->groups[i] > UINT16_MAX ? 65534 : config->groups[i]);
++			else
++				poke_uint32(tracee, address + i * 4, config->groups[i]);
++			if (errno != 0)
++				return -errno;
++		}
++		poke_reg(tracee, SYSARG_RESULT, config->group_count);
++		return 0;
++	}
++	if (config->euid != 0 && !config->caps_active)
++		return -EPERM;
++	gid_t *groups = count ? talloc_array(config, gid_t, count) : NULL;
++	if (count && groups == NULL)
++		return -ENOMEM;
++	for (int i = 0; i < count; ++i) {
++		groups[i] = narrow ? peek_uint16(tracee, address + i * 2) :
++				     peek_uint32(tracee, address + i * 4);
++		if (errno != 0) {
++			int error = errno;
++			talloc_free(groups);
++			return -error;
++		}
++	}
++	TALLOC_FREE(config->groups);
++	config->groups = groups;
++	config->group_count = count;
++	poke_reg(tracee, SYSARG_RESULT, 0);
++	return 0;
++}
++
+ /**
+  * Adjust current @tracee's syscall parameters according to @config.
+  * This function always returns 0.
+@@ -909,14 +957,8 @@
+ 	case PR_setgroups32:
+ 	case PR_getgroups:
+ 	case PR_getgroups32:
+-		/* TODO */
+-#ifdef USERLAND
+-	/* TODO: need to actually emulate these */
+-	//On Android, the system is returning gids that our rootfs knows nothing about
+-	//which is generating errors
+-	set_sysnum(tracee, PR_void);
+-	return 0;
+-#endif
++		set_sysnum(tracee, PR_void);
++		return 0;
+ 
+ 	default:
+ 		return 0;
+@@ -1099,21 +1141,16 @@
+ 		config->umask = (mode_t) peek_reg(tracee, MODIFIED, SYSARG_1); 
+ 		return 0;
+ 
++#endif
++
+ 	case PR_setgroups:
+ 	case PR_setgroups32:
+ 	case PR_getgroups:
+ 	case PR_getgroups32:
+-		/*TODO: need to really emulate*/
+-		poke_reg(tracee, SYSARG_RESULT, 0);
+-		return 0;
+-#endif
++		return guest_groups(tracee, config, sysnum);
+ 
+ 	case PR_setdomainname:
+ 	case PR_sethostname:
+-#ifndef USERLAND
+-	case PR_setgroups:
+-	case PR_setgroups32:
+-#endif
+ 	case PR_mknod:
+ 	case PR_mknodat:
+ 	case PR_capset:
+@@ -1348,7 +1385,7 @@
+ 		if (errno != 0)
+ 			gid = getgid();
+ 
+-		extension->config = talloc(extension, Config);
++		extension->config = talloc_zero(extension, Config);
+ 		if (extension->config == NULL)
+ 			return -1;
+ 
+@@ -1395,6 +1432,12 @@
+ 			return -1;
+ 
+ 		memcpy(extension->config, parent->config, sizeof(Config));
++		Config *child = extension->config;
++		if (child->group_count != 0) {
++			child->groups = talloc_memdup(child, child->groups, child->group_count * sizeof(gid_t));
++			if (child->groups == NULL)
++				return -ENOMEM;
++		}
+ #ifdef USERLAND
+ 		/* This one belongs to the parent's current syscall.  */
+ 		((Config *) extension->config)->pending_path = NULL;
+--- a/src/extension/sysvipc/sysvipc.c
++++ b/src/extension/sysvipc/sysvipc.c
+@@ -261,6 +261,7 @@
+ 		case WSTATE_ENTERED_PPOLL:
+ 			assert(config->wait_state != WSTATE_NOT_WAITING);
+ 			config->wait_state = WSTATE_NOT_WAITING;
++			bool semaphore = config->wait_reason == WR_WAIT_SEMOP;
+ 			switch (config->wait_reason) {
+ 			case WR_NOT_WAITING:
+ 				assert(!"Unexpected wait_reason=WR_NOT_WAITING in SYSCALL_EXIT_START/WSTATE_ENTERED_PPOLL");
+@@ -275,7 +276,7 @@
+ 			if (ppoll_status == -EFAULT || ppoll_status == -EINTR) {
+ 				return 1;
+ 			}
+-			return -EINTR;
++			return semaphore && ppoll_status == 0 ? -EAGAIN : -EINTR;
+ 		case WSTATE_SIGNALED_PPOLL:
+ 		case WSTATE_ENTERED_GETPID:
+ 		{
+--- a/src/extension/kompat/kompat.c
++++ b/src/extension/kompat/kompat.c
+@@ -401,8 +401,10 @@
+ 		};
+ 
+ 		flags = peek_reg(tracee, CURRENT, SYSARG_5);
+-		if ((flags & ~AT_SYMLINK_FOLLOW) != 0)
+-			return -EINVAL; /* Exposed by LTP.  */
++		if ((flags & ~(AT_SYMLINK_FOLLOW | AT_EMPTY_PATH)) != 0)
++			return -EINVAL; /* Exposed by LTP. */
++		if ((flags & AT_EMPTY_PATH) != 0)
++			return 0;
+ 
+ 		modify_syscall(tracee, config, &modif);
+ 		return 0;
+--- a/src/path/path.c
++++ b/src/path/path.c
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ /* -*- c-set-style: "K&R"; c-basic-offset: 8 -*-
+  *
+  * This file is part of PRoot.
+@@ -426,6 +427,18 @@
+ 	if (status < 0)
+ 		return status;
+ 
++	/* Each tracee sees the same guest mount setup. A bind on
++	 * /proc/self is otherwise resolved with PRoot's own PID once. */
++	if (getenv("WALDEN_SCOPED_PROC") != NULL &&
++	    strncmp(result, "/proc/", sizeof("/proc/") - 1) == 0) {
++		const char *pid = result + sizeof("/proc/") - 1;
++		const char *field = strrchr(pid, '/');
++		if (field != NULL && field > pid && *pid >= '0' && *pid <= '9' &&
++		    (!strcmp(field, "/mounts") || !strcmp(field, "/mountinfo") || !strcmp(field, "/mountstats"))) {
++			memmove(result + sizeof("/proc") - 1, field, strlen(field) + 1);
++		}
++	}
++
+ 	/* Final binding substitution to convert "result" into a host
+ 	 * path, since canonicalize() works from the guest
+ 	 * point-of-view.  */
+--- a/src/cli/proot.c
++++ b/src/cli/proot.c
+@@ -70,6 +70,12 @@
+ 	return 0;
+ }
+ 
++static int remove_session_qemu(char *path)
++{
++	(void)unlink(path);
++	return 0;
++}
++
+ static int handle_option_q(Tracee *tracee, const Cli *cli UNUSED, const char *value)
+ {
+ 	const char *ptr;
+@@ -138,8 +144,18 @@
+ 	} while (!last);
+ 	assert(i == nb_args);
+ 
+-	new_binding(tracee, "/", HOST_ROOTFS, true);
+-	new_binding(tracee, "/dev/null", "/etc/ld.so.preload", false);
++	if (getenv("PROOT_WALDEN_ISOLATED_QEMU") != NULL) {
++		if (getenv("PROOT_WALDEN_QEMU_COPY") != NULL) {
++			char *path = talloc_strdup(talloc_autofree_context(), tracee->qemu[0]);
++			if (path == NULL)
++				return -1;
++			talloc_set_destructor(path, remove_session_qemu);
++		}
++		new_binding(tracee, tracee->qemu[0], "/run/walden/qemu", true);
++	} else {
++		new_binding(tracee, "/", HOST_ROOTFS, true);
++		new_binding(tracee, "/dev/null", "/etc/ld.so.preload", false);
++	}
+ 
+ 	return 0;
+ }
+--- a/src/execve/enter.c
++++ b/src/execve/enter.c
+@@ -370,6 +370,7 @@
+ 	ArrayOfXPointers *envp;
+ 	char *argv0;
+ 	int status;
++	bool isolated = getenv("PROOT_WALDEN_ISOLATED_QEMU") != NULL;
+ 
+ 	/* Execution of host programs when QEMU is in use relies on
+ 	 * LD_ environment variables.  */
+@@ -388,9 +389,7 @@
+ 		size_t nb_qemu_args;
+ 		size_t i;
+ 
+-		if (getenv("PROOT_USE_LOADER_FOR_QEMU") == NULL) {
+-			tracee->skip_proot_loader = true;
+-		}
++		tracee->skip_proot_loader = !isolated && getenv("PROOT_USE_LOADER_FOR_QEMU") == NULL;
+ 
+ 		status = fetch_array_of_xpointers(tracee, &argv, SYSARG_2, 0);
+ 		if (status < 0)
+@@ -446,9 +445,11 @@
+ 
+ 		strcpy(host_path, tracee->qemu[0]);
+ 
+-		if (tracee->skip_proot_loader) {
++		if (isolated)
++			strcpy(user_path, "/run/walden/qemu");
++		else if (tracee->skip_proot_loader)
+ 			strcpy(user_path, host_path);
+-		} else {
++		else {
+ 			strcpy(user_path, HOST_ROOTFS);
+ 			strcat(user_path, host_path);
+ 		}
+@@ -457,9 +458,11 @@
+ 	/* Provide information to the host dynamic linker to find host
+ 	 * libraries (remember the guest root file-system contains
+ 	 * libraries for the guest architecture only).  */
+-	status = rebuild_host_ldso_paths(tracee, host_path, envp);
+-	if (status < 0)
+-		return status;
++	if (!isolated) {
++		status = rebuild_host_ldso_paths(tracee, host_path, envp);
++		if (status < 0)
++			return status;
++	}
+ 
+ 	status = push_array_of_xpointers(envp, SYSARG_3);
+ 	if (status < 0)

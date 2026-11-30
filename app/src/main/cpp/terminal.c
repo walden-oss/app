@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -116,6 +117,7 @@ int main(int argc, char **argv)
             if (dup2(slave, fd) < 0) _exit(126);
         }
         close(slave);
+        (void)syscall(SYS_close_range, 3U, ~0U, 0);
         execv(argv[1], argv + 1);
         perror(argv[1]);
         _exit(127);

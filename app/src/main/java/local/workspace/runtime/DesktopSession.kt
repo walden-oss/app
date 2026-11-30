@@ -27,7 +27,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     private val requestedRuntime = distribution.runtime(settings.runtime).let {
         if (it == RuntimeMode.Auto && !rootConfirmed) RuntimeMode.PRoot else it
     }
-    val useAhb = requestedRuntime != RuntimeMode.PRoot && driver == null && settings.panvkIcd.isNotEmpty() && settings.desktopAhb && settings.display != DisplayPath.Headless
+    val useAhb = !requestedRuntime.rootless && driver == null && settings.panvkIcd.isNotEmpty() && settings.desktopAhb && settings.display != DisplayPath.Headless
     val socket = File(storage, if (useAhb) "piperella-wayland-0" else "wayland-0")
     val ahbSocket = if (useAhb) File(storage, "ahb") else null
     val wantsMali = if (driver != null) driver.gpu == MesaGpu.PanVk else settings.panvkIcd.isNotEmpty() || preset?.mali == true

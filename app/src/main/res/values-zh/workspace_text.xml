@@ -422,4 +422,27 @@
     <string name="system_device_status">Wi-Fi、蓝牙、电池和 USB</string>
     <string name="system_wifi_permission_missing">显示 SSID 需要精确位置权限</string>
     <string name="system_wifi_authorize">授权 Wi-Fi 详情</string>
+    <string name="proot_binary">PRoot 二进制</string>
+    <string name="proot_builtin">内置版本</string>
+    <string name="proot_official">Termux 更新</string>
+    <string name="proot_custom">自定义版本</string>
+    <string name="proot_check_update">检查 Termux 更新</string>
+    <string name="proot_install_release">安装 %1$s</string>
+    <string name="proot_import_binary">导入二进制</string>
+    <string name="proot_import_notice">请选择来自可信来源的 Android ARM64 Termux PRoot 可执行文件或软件包。Walden 会以应用权限运行它来验证兼容性。</string>
+    <string name="proot_release_missing">Termux 软件包索引中没有 PRoot。</string>
+    <string name="proot_http_error">Termux 仓库返回了 HTTP %1$d。</string>
+    <string name="proot_invalid_package">无法校验或读取 PRoot 软件包。</string>
+    <string name="proot_invalid_binary">该文件不是兼容的 Android ARM64 PRoot 可执行文件。</string>
+    <string name="proot_missing_features">这个二进制缺少 Walden 所需的 Termux PRoot 选项。</string>
+    <string name="proot_invalid_signature">无法验证 Termux 软件包仓库的签名。</string>
+    <string name="proot_redirect_ports">重映射特权端口</string>
+    <string name="proot_redirect_ports_detail">将低于 1024 的客户端服务端口加上 2000</string>
+    <string name="qemu_title">QEMU 用户态仿真</string>
+    <string name="qemu_guest_arch">客户端架构</string>
+    <string name="qemu_import">导入静态模拟器</string>
+    <string name="qemu_invalid_binary">请选择可信的 ARM64 Linux QEMU 静态链接可执行文件。</string>
+    <string name="qemu_wrong_target">此 QEMU 可执行文件无法模拟 %1$s。</string>
+    <string name="qemu_builtin_required">此架构使用内置 PRoot 和 QEMU。</string>
+    <string name="qemu_missing">请在 Linux 会话设置中导入 %1$s 的 QEMU 模拟器。</string>
 </resources>

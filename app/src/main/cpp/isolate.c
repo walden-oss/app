@@ -278,7 +278,7 @@ static void expose_system_metadata(int root)
     int source = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (source < 0) fail("open proc metadata");
     int target = directory_at(root, "proc");
-    static const char *const files[] = {"cpuinfo", "meminfo", "stat", "uptime"};
+    static const char *const files[] = {"cpuinfo", "meminfo", "stat", "loadavg", "uptime"};
     for (size_t index = 0; index < sizeof(files) / sizeof(files[0]); ++index)
         bind_file(source, target, files[index], 0, read_only_file);
     close(target);

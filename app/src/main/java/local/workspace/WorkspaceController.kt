@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.AtomicFile
 import local.workspace.bridge.ShizukuAccess
+import local.workspace.bridge.procNames
 import local.workspace.driver.MesaDepot
 import local.workspace.driver.MesaGpu
 import local.workspace.driver.MesaInstall
@@ -59,8 +60,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val depot = MesaDepot(context.filesDir)
     private val chroot = ChrootEngine(context)
     private val engines = listOf(chroot, PRootEngine(context)).associateBy { it.mode }
-    private val access = ShizukuAccess(context) { value -> state.update { it.copy(shizuku = value) } }
     val state = MutableStateFlow(WorkspaceState())
+    private val access = ShizukuAccess(context) { value -> state.update { it.copy(shizuku = value) } }
     @Volatile private var handle: SessionHandle? = null
     @Volatile var mediaForeground = false
     private var session: Job? = null
@@ -70,7 +71,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         runCatching {
             val distributions = store.distributions()
             val selected = store.selected(distributions)
-            state.value = WorkspaceState(store.settings(selected), distributions, selected, logs = store.lastLog(),
+            state.value = WorkspaceState(store.settings(selected), distributions, selected, shizuku = state.value.shizuku, logs = store.lastLog(),
                 drivers = DriverState(installed = depot.installed()))
             if (selected?.release == null) detectRootfs()
         }.onFailure { message(it.localizedMessage) }
@@ -277,8 +278,13 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     append("启动 ${mode.label} · ${distribution.name}")
                     desktop?.deviceFailure?.let { append("设备桥接未启动 · $it") }
                     desktop?.driver?.let { append("Mesa · ${it.label} · ${it.target}") }
-                    val cpu = if (mode == RuntimeMode.PRoot) access.cpuTimes() else null
-                    val file = cpu?.let { File.createTempFile("cpu-", ".stat", context.cacheDir).apply { writeText(it) } }
+                    val sample = if (mode == RuntimeMode.PRoot) access.procSnapshot() else emptyMap()
+                    val proc = if (mode == RuntimeMode.PRoot) {
+                        java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "ws-proc-").toFile().apply {
+                            for (name in procNames) File(this, name).writeText(sample[name].orEmpty())
+                        }
+                    } else null
+                    if (proc != null && "stat" !in sample) append("Android CPU 统计等待 Shizuku 授权")
                     var updater: Job? = null
                     val process = try {
                         val needsSoftware = mode == RuntimeMode.PRoot && desktop?.gpuDevice?.let {
@@ -286,9 +292,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         } == true
                         if (needsSoftware) append("PRoot 使用 Mesa 软件渲染")
                         val args = desktop?.command(mode, softwareFallback = needsSoftware) ?: command
-                        engines.getValue(mode).start(request.copy(cpuSnapshot = file, command = args)).start()
+                        engines.getValue(mode).start(request.copy(procSnapshot = proc, command = args)).start()
                     } catch (error: Exception) {
-                        file?.delete()
+                        proc?.deleteRecursively()
                         append(error.localizedMessage ?: "启动失败")
                         continue
                     }
@@ -297,19 +303,26 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         handle = current
                         try {
                             if (!state.value.running) current.close()
-                            if (file != null) updater = scope.launch(Dispatchers.IO) {
-                                val atomic = AtomicFile(file)
+                            if (proc != null) updater = scope.launch(Dispatchers.IO) {
+                                var previous = sample
                                 while (true) {
-                                    delay(500)
-                                    val text = access.cpuTimes() ?: break
-                                    val output = atomic.startWrite()
-                                    try {
-                                        output.write(text.toByteArray())
-                                        atomic.finishWrite(output)
-                                    } catch (error: Exception) {
-                                        atomic.failWrite(output)
-                                        break
+                                    delay(750)
+                                    val current = access.procSnapshot()
+                                    for (name in procNames) {
+                                        val text = current[name]
+                                        if (text == previous[name]) continue
+                                        val atomic = AtomicFile(File(proc, name))
+                                        val output = atomic.startWrite()
+                                        try {
+                                            output.write(text.orEmpty().toByteArray())
+                                            atomic.finishWrite(output)
+                                        } catch (error: Exception) {
+                                            atomic.failWrite(output)
+                                            throw error
+                                        }
                                     }
+                                    if ("stat" in current && "stat" !in previous) append("Shizuku CPU 统计已接入")
+                                    previous = current
                                 }
                             }
                             process.inputStream.bufferedReader().useLines { lines ->
@@ -322,7 +335,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                             handle = null
                             updater?.cancel()
                             updater?.join()
-                            file?.let { AtomicFile(it).delete() }
+                            proc?.deleteRecursively()
                         }
                     }
                     if (!process.isAlive) {

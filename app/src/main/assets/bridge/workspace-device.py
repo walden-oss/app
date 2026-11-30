@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import os
+import select
 import shutil
 import signal
 import socket
@@ -80,10 +81,13 @@ def camera_node(front):
     if not gst:
         raise RuntimeError("Camera node needs GStreamer fdsrc, jpegparse, jpegdec and pipewiresink")
     with connect("camera " + ("front" if front else "back") + " mjpeg") as sock:
-        return subprocess.call([gst, "-q", "fdsrc", f"fd={sock.fileno()}", "do-timestamp=true",
-            "!", "jpegparse", "!", "jpegdec", "!", "videoconvert", "!", "pipewiresink", "mode=provide",
-            "stream-properties=props,media.class=Video/Source,media.role=Camera,node.name=workspace_camera,"
-            "node.description=Workspace Android Camera"], pass_fds=(sock.fileno(),))
+        os.set_inheritable(sock.fileno(), True)
+        os.execv(gst, [gst, "-q", "fdsrc", f"fd={sock.fileno()}", "do-timestamp=true",
+            "!", "image/jpeg,framerate=10/1", "!", "jpegparse",
+            "!", "queue", "max-size-buffers=2", "max-size-time=0", "max-size-bytes=0", "leaky=downstream",
+            "!", "jpegdec", "!", "videoconvert", "!", "pipewiresink", "mode=provide",
+            'stream-properties="props,media.class=(string)Video/Source,media.role=(string)Camera,'
+            'node.name=(string)workspace_camera,node.description=(string)Workspace_Android_Camera;"'])
 
 
 def initialize_noctalia(env):
@@ -105,23 +109,81 @@ def initialize_noctalia(env):
 
 
 def initialize_audio(env, settings):
+    core = shutil.which("pipewire")
+    if not core:
+        print("Workspace: media bridge needs PipeWire", file=sys.stderr)
+        return
+    config = next((path for path in (Path("/etc/pipewire/pipewire.conf"),
+                                    Path("/usr/share/pipewire/pipewire.conf")) if path.is_file()), None)
+    if config is None:
+        print("Workspace: PipeWire server configuration is missing", file=sys.stderr)
+        return
+    with tempfile.TemporaryDirectory(prefix="workspace-pipewire-", dir=env["XDG_RUNTIME_DIR"]) as directory:
+        config_dir = Path(directory)
+        shutil.copyfile(config, config_dir / "pipewire.conf")
+        dropins = config_dir / "pipewire.conf.d"
+        dropins.mkdir()
+        # The minimal guest /proc makes PipeWire classify all peers as sandboxed.
+        # This socket lives inside the session's own runtime directory.
+        (dropins / "99-workspace.conf").write_text(
+            "module.access.args = { access.legacy = false access.socket = { "
+            "workspace-pipewire = unrestricted workspace-pipewire-manager = unrestricted } }\n")
+        daemon = subprocess.Popen([core, "-P", "{ module.rt = false }"],
+                                  env=dict(env, PIPEWIRE_CONFIG_DIR=directory, PIPEWIRE_CORE="workspace-pipewire"))
+        manager = None
+        try:
+            for _ in range(20):
+                if (Path(env["XDG_RUNTIME_DIR"]) / "workspace-pipewire").is_socket():
+                    break
+                time.sleep(.1)
+            else:
+                raise RuntimeError("Workspace PipeWire socket did not start")
+            if manager_path := shutil.which("wireplumber"):
+                policy = config_dir / "wireplumber.conf.d"
+                policy.mkdir()
+                (policy / "99-workspace.conf").write_text(
+                    "wireplumber.profiles = { main = { hardware.audio = disabled "
+                    "hardware.bluetooth = disabled hardware.video-capture = disabled "
+                    "script.client.access-flatpak = disabled } }\n")
+                manager = subprocess.Popen([manager_path], env=dict(env, DISABLE_RTKIT="1",
+                    XDG_STATE_HOME=directory,
+                    WIREPLUMBER_CONFIG_DIR=f"{directory}:/etc/wireplumber:/usr/share/wireplumber"))
+            if settings["speaker"] or settings["microphone"]:
+                initialize_pulse(env, settings)
+            else:
+                daemon.wait()
+        finally:
+            if manager is not None:
+                manager.terminate()
+                manager.wait()
+            daemon.terminate()
+            daemon.wait()
+
+
+def initialize_pulse(env, settings):
     pactl = shutil.which("pactl")
-    if not pactl:
+    pulse = shutil.which("pipewire-pulse")
+    if not pactl or not pulse:
         print("Workspace: PipeWire bridge needs pactl (pulseaudio-utils) and pipewire-pulse", file=sys.stderr)
         return
-    for _ in range(25):
-        if subprocess.run([pactl, "info"], env=env,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3).returncode == 0:
-            break
-        time.sleep(.4)
-    else:
-        print("Workspace: pipewire-pulse is unavailable", file=sys.stderr)
-        return
+    runtime = Path(env["XDG_RUNTIME_DIR"])
+    daemon = subprocess.Popen([pulse], env=dict(env, DISABLE_RTKIT="1"))
+    processes = []
+    active = []
+    try:
+        for _ in range(25):
+            try:
+                if subprocess.run([pactl, "info"], env=env, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=1).returncode == 0:
+                    break
+            except subprocess.TimeoutExpired:
+                pass
+            time.sleep(.2)
+        else:
+            print("Workspace: pipewire-pulse is unavailable", file=sys.stderr)
+            return
 
-    with tempfile.TemporaryDirectory(prefix="workspace-audio-", dir=env["XDG_RUNTIME_DIR"]) as directory:
-        active = []
-        processes = []
-        try:
+        with tempfile.TemporaryDirectory(prefix="workspace-audio-", dir=runtime) as directory:
             for enabled, module, role, channels in (
                 (settings["speaker"], "module-pipe-sink", "speaker", "2"),
                 (settings["microphone"], "module-pipe-source", "microphone", "1"),
@@ -129,26 +191,60 @@ def initialize_audio(env, settings):
                 if not enabled:
                     continue
                 path = Path(directory) / role
-                os.mkfifo(path, 0o600)
                 name = "workspace_" + role
                 key = "sink_name" if role == "speaker" else "source_name"
                 module_id = subprocess.check_output([pactl, "load-module", module, f"file={path}",
                     f"{key}={name}", "format=s16le", "rate=48000", f"channels={channels}"], env=env,
                     text=True, timeout=5).strip()
                 active.append(module_id)
+                print(f"Workspace: registered {name} as PipeWire {key.removesuffix('_name')}", flush=True)
                 processes.append(subprocess.Popen([sys.executable, __file__, "fifo", role, str(path)], env=env))
+                subprocess.run([pactl, f"set-default-{key.removesuffix('_name')}", name],
+                               env=env, check=True, timeout=3)
             while all(process.poll() is None for process in processes):
                 time.sleep(.5)
-        finally:
-            for process in processes:
-                process.terminate()
-            for module_id in active:
+    finally:
+        for process in processes:
+            process.terminate()
+        for process in processes:
+            process.wait()
+        for module_id in active:
+            try:
                 subprocess.run([pactl, "unload-module", module_id], env=env, check=False, timeout=3)
+            except subprocess.SubprocessError:
+                pass
+        daemon.terminate()
+        daemon.wait()
+
+
+def microphone_running():
+    result = subprocess.run(["pactl", "-f", "json", "list", "sources"],
+                            capture_output=True, check=True, timeout=2)
+    return any(item["name"] == "workspace_microphone" and item["state"] == "RUNNING"
+               for item in json.loads(result.stdout))
+
+
+def forward_microphone(stream):
+    if not microphone_running():
+        return
+    with connect("microphone") as sock:
+        deadline = time.monotonic() + .35
+        while data := sock.recv(4096):
+            data = memoryview(data)
+            while data:
+                if not select.select([], [stream], [], .35)[1]:
+                    return
+                data = data[stream.write(data):]
+            if time.monotonic() >= deadline:
+                if not microphone_running():
+                    return
+                deadline = time.monotonic() + .35
 
 
 def forward_fifo(role, path):
     # The FIFO is opened once. Reconnect against the same PipeWire node after pauses.
-    with open(path, "rb" if role == "speaker" else "wb", buffering=0) as stream:
+    # Opening RDWR keeps an idle pipe from blocking startup or reporting EOF.
+    with os.fdopen(os.open(path, os.O_RDWR), "r+b", buffering=0) as stream:
         while True:
             try:
                 if role == "speaker":
@@ -157,11 +253,11 @@ def forward_fifo(role, path):
                         return
                     with connect(role) as sock:
                         sock.sendall(first)
-                        while data := stream.read(3840):
+                        while select.select([stream], [], [], .35)[0] and (data := stream.read(3840)):
                             sock.sendall(data)
                 else:
-                    transfer(role, None, stream)
-            except (OSError, RuntimeError):
+                    forward_microphone(stream)
+            except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
                 pass
             time.sleep(.5)
 
@@ -226,7 +322,7 @@ def monitor_clipboard():
         marker.unlink(missing_ok=True)
 
 
-def prepare(noctalia, speaker, microphone, clipboard):
+def prepare(noctalia, clipboard):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     for _ in range(80):
         # Use the nested compositor, not the Android compositor connection.
@@ -235,20 +331,21 @@ def prepare(noctalia, speaker, microphone, clipboard):
             env = os.environ.copy()
             env["WAYLAND_DISPLAY"] = match.name.split(".")[1]
             env["NIRI_SOCKET"] = str(match)
-            sync = subprocess.Popen([sys.executable, __file__, "clipboard-monitor"], env=env) if clipboard else None
+            tasks = []
+            if clipboard:
+                tasks.append(subprocess.Popen([sys.executable, __file__, "clipboard-monitor"], env=env))
             try:
                 if noctalia:
                     try:
                         initialize_noctalia(env)
                     except (OSError, subprocess.SubprocessError) as exc:
                         print(f"Workspace: Noctalia integration failed: {exc}", file=sys.stderr)
-                if speaker or microphone:
-                    initialize_audio(env, {"speaker": speaker, "microphone": microphone})
-                if sync:
-                    sync.wait()
+                for task in tasks:
+                    task.wait()
             finally:
-                if sync and sync.poll() is None:
-                    sync.terminate()
+                for task in tasks:
+                    if task.poll() is None:
+                        task.terminate()
             return
         time.sleep(.25)
 
@@ -269,9 +366,11 @@ def main():
     usb.add_argument("consumer", nargs=argparse.REMAINDER)
     worker = commands.add_parser("prepare")
     worker.add_argument("--noctalia", action="store_true")
-    worker.add_argument("--speaker", action="store_true")
-    worker.add_argument("--microphone", action="store_true")
     worker.add_argument("--clipboard", action="store_true")
+    audio = commands.add_parser("audio")
+    audio.add_argument("--speaker", action="store_true")
+    audio.add_argument("--microphone", action="store_true")
+    audio.add_argument("--camera", action="store_true")
     fifo = commands.add_parser("fifo")
     fifo.add_argument("role", choices=("speaker", "microphone"))
     fifo.add_argument("path")
@@ -287,7 +386,7 @@ def main():
         transfer("camera " + ("front" if args.front else "back") + (" mjpeg" if args.video else " jpeg"),
                  None, sys.stdout.buffer)
     elif args.command == "camera-node":
-        raise SystemExit(camera_node(args.front))
+        camera_node(args.front)
     elif args.command == "usb":
         command = args.consumer[1:] if args.consumer[:1] == ["--"] else args.consumer
         raise SystemExit(use_usb(command))
@@ -301,7 +400,10 @@ def main():
         def stop(_signum, _frame):
             raise SystemExit(0)
         signal.signal(signal.SIGTERM, stop)
-        prepare(args.noctalia, args.speaker, args.microphone, args.clipboard)
+        if args.command == "audio":
+            initialize_audio(os.environ.copy(), {"speaker": args.speaker, "microphone": args.microphone})
+        else:
+            prepare(args.noctalia, args.clipboard)
 
 
 if __name__ == "__main__":

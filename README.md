@@ -51,9 +51,14 @@ LFDev 上游 ICD 使用普通 Wayland 输出，沿用现有客体的 EGL/Zink �
 「设置 › 设备桥接」管理当前发行版的权限和可用设备。Chroot 和 PRoot
 均可连接会话的 Unix socket，Android 应用直接提供设备服务。
 Wi‑Fi、蓝牙和 USB 状态同步到 `/tmp/workspace-host/status.json`。
-Noctalia 5 可用时自动注册并启用只读 Android 状态插件。插件服务可通过
+启用桌面面板接入后，Workspace 在会话内提供只读的 NetworkManager 和 BlueZ
+D‑Bus 接口。Noctalia 5 的原生网络面板显示当前 Wi‑Fi，蓝牙面板显示已配对和
+连接的设备。Android 管理网络切换、配对和无线开关。蓝牙设备列表需要
+Android 的「附近设备」权限，Wi‑Fi 名称不可读取时显示为 Android Wi‑Fi。
+Noctalia 5 还会自动注册只读 Android 状态插件。插件服务可通过
 `noctalia msg plugin workspace/android-status:status all refresh` 刷新，
 自带 `workspace/android-status:network` 状态栏组件。
+[Noctalia 控制中心](https://docs.noctalia.dev/noctalia/v5.5.0/control-center/)
 [Noctalia 插件 IPC](https://docs.noctalia.dev/noctalia/ipc/plugins/)
 
 客体端工具是 `python3 /tmp/workspace-host/workspace-device.py`。
@@ -67,10 +72,17 @@ Noctalia 5 可用时自动注册并启用只读 Android 状态插件。插件服
 | `camera-node [--front]` | 通过 GStreamer 将相机流提供为 PipeWire 视频源 |
 | `usb -- 程序 …` | 向支持外部描述符的程序提供已选且授权的 USB 设备，描述符见 `WORKSPACE_USB_FD` |
 
-扬声器和麦克风启用后，可通过客体的 `pactl` 和 `pipewire-pulse` 注册音频
-设备。相机节点需要 GStreamer 的 JPEG 解码和 PipeWire 插件。
+扬声器和麦克风可在设置中选择 Android 报告的路由。每个会话转发一个输出路由，
+并保留左右声道，内置扬声器阵列由 Android 作为一个设备管理。常规音频应用使用
+会话的 PipeWire、WirePlumber 和 `pipewire-pulse`，注册节点需要 `pactl`。
+相机节点需要 GStreamer 的 JPEG 解码和 PipeWire 插件。
 剪贴板同步使用客体的 `wl-copy`、`wl-paste` 和 Python 3，在 Android 窗口
 有焦点时双向传输纯文本，每次最多 256 KiB，并跳过标记为敏感的数据。
+
+PRoot 的「设置 › 设备桥接 › PRoot 系统统计」可连接 Shizuku。授权后，
+Workspace 每 750 ms 更新客体中的 `/proc/stat`、`meminfo`、`loadavg`
+和 `uptime`。客体依然使用普通 Android 应用 UID。Chroot 直接挂载相应的
+只读统计文件。无线 ADB 或 root 启动的 Shizuku 可提供固件允许其读取的文件。
 
 ## 架构
 

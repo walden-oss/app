@@ -74,3 +74,19 @@ wayland-scanner private-code "$dmabuf" "$stage/linux-dmabuf.c"
     -o "$out/libworkspace_wayland.so"
 mkdir -p "$3"
 python3 "$repo/scripts/generate-keymap.py" > "$3/workspace-us.xkb"
+
+curl -fsSL --retry 2 'https://files.pythonhosted.org/packages/4c/5b/ce64b8788c10a8bd313c8638b28be5dccdd5c2daf14839f23aff37e0b39d/dbus_fast-5.2.0.tar.gz' -o "$stage/dbus-fast.tar.gz"
+printf '%s  %s\n' a4a5dddc04b1ade5eb7650d791e2f6fb7c1334595593473914e78a2526ecddda "$stage/dbus-fast.tar.gz" | sha256sum -c -
+tar -xzf "$stage/dbus-fast.tar.gz" -C "$stage" dbus_fast-5.2.0/src/dbus_fast dbus_fast-5.2.0/LICENSE
+python3 - "$stage/dbus_fast-5.2.0" "$3/dbus-fast.zip" <<'PY'
+from pathlib import Path
+from sys import argv
+from zipfile import ZIP_DEFLATED, ZipFile
+
+root = Path(argv[1])
+source = root / "src"
+with ZipFile(argv[2], "w", ZIP_DEFLATED, strict_timestamps=False) as binary:
+    for file in sorted((source / "dbus_fast").rglob("*.py")):
+        binary.write(file, file.relative_to(source))
+    binary.write(root / "LICENSE", "dbus_fast/LICENSE")
+PY

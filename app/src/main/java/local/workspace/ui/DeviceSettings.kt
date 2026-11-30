@@ -2,23 +2,33 @@ package local.workspace.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import local.workspace.bridge.AudioRoutes
 import local.workspace.model.DevicePreferences
 
 @Composable
-internal fun DeviceSettings(preferences: DevicePreferences, save: (DevicePreferences) -> Unit) {
+internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, connectShizuku: () -> Unit,
+    save: (DevicePreferences) -> Unit) {
     val context = LocalContext.current
     val current by rememberUpdatedState(preferences)
     val update by rememberUpdatedState(save)
@@ -44,7 +54,7 @@ internal fun DeviceSettings(preferences: DevicePreferences, save: (DevicePrefere
             save(preferences.copy(status = it))
         }
         HorizontalDivider()
-        ToggleRow("接入 Noctalia 5", "启用 Android Wi‑Fi and Bluetooth 插件，保留原有状态栏布局", preferences.noctalia) {
+        ToggleRow("接入桌面网络和蓝牙面板", "用只读 D‑Bus 状态接入 Noctalia 的原生界面", preferences.noctalia) {
             save(preferences.copy(noctalia = it))
         }
         if (!bluetoothAllowed) TextButton(onClick = { bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) }) {
@@ -55,11 +65,13 @@ internal fun DeviceSettings(preferences: DevicePreferences, save: (DevicePrefere
         ToggleRow("扬声器", "Android 音频输出。启用后可在客体选择 Workspace PipeWire 输出", preferences.speaker) {
             save(preferences.copy(speaker = it))
         }
+        if (preferences.speaker) AudioRouteChoices(true, preferences.audioOutput) { save(preferences.copy(audioOutput = it)) }
         HorizontalDivider()
         ToggleRow("麦克风", "桌面在前台时可用，启用后客体可选择 Workspace PipeWire 输入", preferences.microphone) {
             if (!it) save(preferences.copy(microphone = false))
             else microphone.launch(Manifest.permission.RECORD_AUDIO)
         }
+        if (preferences.microphone) AudioRouteChoices(false, preferences.audioInput) { save(preferences.copy(audioInput = it)) }
         HorizontalDivider()
         ToggleRow("相机", "通过会话 IPC 捕获 JPEG 或 MJPEG", preferences.camera) {
             if (!it) save(preferences.copy(camera = false))
@@ -68,10 +80,40 @@ internal fun DeviceSettings(preferences: DevicePreferences, save: (DevicePrefere
         Text("更改在下次启动桌面时生效。", style = MaterialTheme.typography.bodySmall)
         if (denied.isNotEmpty()) Text(denied, color = MaterialTheme.colorScheme.error)
     }
+    SettingsPanel("PRoot 系统统计") {
+        Text(shizuku, style = MaterialTheme.typography.bodyMedium)
+        Text("授权 Shizuku 读取 Android CPU、内存与负载计数。", style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = connectShizuku) { Text("连接 Shizuku") }
+    }
     UsbDeviceSettings(preferences.usbDevice) { save(preferences.copy(usbDevice = it)) }
     SettingsPanel("共享剪贴板") {
         ToggleRow("同步纯文本", "桌面在前台时双向同步 Android 与 Niri，过滤受保护内容", preferences.clipboard) {
             save(preferences.copy(clipboard = it))
         }
     }
+}
+
+@Composable
+private fun AudioRouteChoices(output: Boolean, selected: Int, select: (Int) -> Unit) {
+    val context = LocalContext.current
+    var devices by remember { mutableStateOf(emptyList<AudioDeviceInfo>()) }
+    DisposableEffect(context, output) {
+        val audio = context.getSystemService(AudioManager::class.java)
+        fun refresh() { devices = if (output) AudioRoutes.outputs(context) else AudioRoutes.inputs(context) }
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = refresh()
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = refresh()
+        }
+        refresh()
+        audio.registerAudioDeviceCallback(callback, android.os.Handler(android.os.Looper.getMainLooper()))
+        onDispose { audio.unregisterAudioDeviceCallback(callback) }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected == 0, { select(0) }, label = { Text("Android 默认") })
+        for (device in devices) FilterChip(device.id == selected, { select(device.id) },
+            label = { Text(AudioRoutes.label(device)) })
+    }
+    if (selected != 0 && devices.none { it.id == selected })
+        Text("所选音频路由已断开", color = MaterialTheme.colorScheme.error)
+    else if (output) Text("输出保留左、右声道，内置扬声器组由 Android 混音。", style = MaterialTheme.typography.bodySmall)
 }

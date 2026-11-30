@@ -30,6 +30,7 @@ internal class DeviceBridge(
     private val guestUid: Int, private val foreground: () -> Boolean,
 ) : AutoCloseable {
     private val state = AndroidDeviceState(context)
+    private val audio = AndroidAudio(context)
     private val camera by lazy { AndroidCamera(context) }
     private val clipboard by lazy { AndroidClipboard(context) }
     private val usb by lazy { context.getSystemService(UsbManager::class.java) }
@@ -44,18 +45,25 @@ internal class DeviceBridge(
     init {
         check(directory.mkdir())
         Os.chmod(directory.path, 493)
-        val assets = if (preferences.status && preferences.noctalia) listOf("workspace-device.py",
-            "noctalia/android-status/plugin.toml", "noctalia/android-status/network.luau", "noctalia/android-status/status.luau")
-        else listOf("workspace-device.py")
+        val assets = buildList {
+            add("bridge/workspace-device.py")
+            if (preferences.status && preferences.noctalia) {
+                add("bridge/workspace-network.py")
+                add("dbus-fast.zip")
+                add("bridge/noctalia/android-status/plugin.toml")
+                add("bridge/noctalia/android-status/network.luau")
+                add("bridge/noctalia/android-status/status.luau")
+            }
+        }
         for (asset in assets) {
-            val file = File(directory, asset)
+            val file = File(directory, asset.removePrefix("bridge/"))
             var parent = checkNotNull(file.parentFile)
             parent.mkdirs()
             while (parent != directory) {
                 Os.chmod(parent.path, 493)
                 parent = checkNotNull(parent.parentFile)
             }
-            context.assets.open("bridge/$asset").use { input -> file.outputStream().use { input.copyTo(it) } }
+            context.assets.open(asset).use { input -> file.outputStream().use { input.copyTo(it) } }
             Os.chmod(file.path, 420)
         }
         val endpoint = File(directory, "device")
@@ -151,8 +159,8 @@ internal class DeviceBridge(
                 client.soTimeout = 350
                 val available = { allowed(kind) }
                 when (kind) {
-                    "speaker" -> AndroidAudio.play(input, available)
-                    "microphone" -> AndroidAudio.capture(output, available)
+                    "speaker" -> audio.play(input, preferences.audioOutput, available)
+                    "microphone" -> audio.capture(output, preferences.audioInput, available)
                     "camera" -> camera.stream(output, command.contains(" front"), command.endsWith(" jpeg"), available)
                 }
             } finally {

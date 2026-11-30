@@ -132,7 +132,9 @@ private fun SettingsDetail(
             SettingSection.Input -> InputSettings(settings, save, keyboard)
             SettingSection.Linux -> LinuxSettings(settings, save)
             SettingSection.Drivers -> DriverSettings(state, controller)
-            SettingSection.Devices -> DeviceSettings(settings.devices) { save(settings.copy(devices = it)) }
+            SettingSection.Devices -> DeviceSettings(settings.devices, state.shizuku, controller::shizuku) {
+                save(settings.copy(devices = it))
+            }
             SettingSection.Diagnostics -> DiagnosticSettings(settings, save, debug)
         }
     }

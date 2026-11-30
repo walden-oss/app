@@ -14,7 +14,7 @@ internal data class SessionRequest(
     val distribution: Distribution,
     val rootfs: File,
     val command: List<String> = listOf("/bin/sh", "-i"),
-    val cpuSnapshot: File? = null,
+    val procSnapshot: File? = null,
     val desktop: DesktopSession? = null,
 )
 
@@ -93,7 +93,9 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
         for (node in listOf("null", "zero", "random", "urandom", "tty", "ptmx", "pts")) {
             arguments += listOf("-b", "/dev/$node")
         }
-        request.cpuSnapshot?.let { arguments += listOf("-b", "${it.path}:/proc/stat") }
+        request.procSnapshot?.listFiles()?.forEach { file ->
+            arguments += listOf("-b", "${file.path}:/proc/${file.name}")
+        }
         request.desktop?.let { arguments += listOf("-b", "${it.storage.path}:/tmp") }
         request.desktop?.takeIf { desktop -> desktop.gpuDevice?.let { File(it).canWrite() } == true }
             ?.stagePRootDriver()

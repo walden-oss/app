@@ -33,8 +33,14 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     private val external = distribution.external
     val guestUid = external?.uid ?: Process.myUid()
     val keymap = context.assets.open("workspace-us.xkb").bufferedReader().use { it.readText() }
-    private val deviceBridge = if (with(settings.devices) { status || speaker || microphone || camera || clipboard || usbDevice.isNotEmpty() })
-        runCatching { DeviceBridge(context, File(storage, "workspace-host"), settings.devices, guestUid, foreground) }
+    private val requestedRuntime = distribution.runtime(settings.runtime)
+    @Volatile private var speakerEnabled = settings.devices.speaker.enabledFor(
+        if (requestedRuntime == RuntimeMode.Auto) RuntimeMode.Chroot else requestedRuntime)
+    private val deviceBridge = if (with(settings.devices) {
+        status || speakerEnabled || microphone || camera || clipboard || usbDevice.isNotEmpty()
+    }) runCatching {
+        DeviceBridge(context, File(storage, "workspace-host"), settings.devices, guestUid, foreground) { speakerEnabled }
+    }
     else null
     val hasDevices = deviceBridge?.isSuccess == true
     val deviceFailure get() = deviceBridge?.exceptionOrNull()?.localizedMessage
@@ -62,6 +68,8 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     }
 
     fun command(mode: RuntimeMode, softwareFallback: Boolean = false): List<String> = buildList {
+        val playAudio = settings.devices.speaker.enabledFor(mode)
+        speakerEnabled = playAudio
         val runtime = if (mode == RuntimeMode.Chroot) "/tmp/workspace-runtime" else "/tmp"
         add("/usr/bin/env")
         add("HOME=${external?.home ?: settings.guestHome}")
@@ -105,7 +113,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             }
             add("WORKSPACE_BRIDGE_OPTIONS=${arguments.joinToString(" ")}")
             val mediaOptions = buildList {
-                if (settings.devices.speaker) add("--speaker")
+                if (playAudio) add("--speaker")
                 if (settings.devices.microphone) add("--microphone")
                 if (settings.devices.camera) add("--camera")
             }

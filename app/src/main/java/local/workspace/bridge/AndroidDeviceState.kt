@@ -80,6 +80,7 @@ internal class AndroidDeviceState(private val context: Context) {
         }
         val audio = JSONObject().put("outputs", audioRoutes(AudioRoutes.outputs(context)))
             .put("inputs", audioRoutes(AudioRoutes.inputs(context)))
+            .put("defaultMediaOutputs", JSONArray(AudioRoutes.defaultMediaOutputs(context).map { it.id }))
         return JSONObject().put("schema", 1).put("wifi", wireless).put("bluetooth", bluetooth).put("usb", usb).put("audio", audio)
     }
 

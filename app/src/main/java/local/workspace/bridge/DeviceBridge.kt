@@ -8,6 +8,7 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.Process
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
@@ -27,7 +28,7 @@ import kotlin.concurrent.thread
 
 internal class DeviceBridge(
     context: Context, val directory: File, private val preferences: DevicePreferences,
-    private val guestUid: Int, private val foreground: () -> Boolean,
+    private val guestUid: Int, private val foreground: () -> Boolean, private val speakerEnabled: () -> Boolean,
 ) : AutoCloseable {
     private val state = AndroidDeviceState(context)
     private val audio = AndroidAudio(context)
@@ -89,7 +90,7 @@ internal class DeviceBridge(
         }
     }
 
-    private fun snapshot() = state.snapshot().put("bridge", preferences.encode())
+    private fun snapshot() = state.snapshot().put("bridge", preferences.encode().put("speaker", speakerEnabled()))
 
     private fun publish() {
         if (closed.get()) return
@@ -140,6 +141,12 @@ internal class DeviceBridge(
                 val connection = checkNotNull(manager.openDevice(device)) { "Android could not open the USB device" }
                 try {
                     ParcelFileDescriptor.fromFd(connection.fileDescriptor).use { fd ->
+                        // Android's USB connection may have already read the descriptors.
+                        try {
+                            Os.lseek(fd.fileDescriptor, 0, OsConstants.SEEK_SET)
+                        } catch (error: ErrnoException) {
+                            if (error.errno != OsConstants.ESPIPE) throw error
+                        }
                         client.setFileDescriptorsForSend(arrayOf(fd.fileDescriptor))
                         output.write("OK\n".toByteArray())
                     }
@@ -175,7 +182,7 @@ internal class DeviceBridge(
     }
 
     private fun allowed(kind: String): Boolean = !closed.get() && foreground() && when (kind) {
-        "speaker" -> preferences.speaker
+        "speaker" -> speakerEnabled()
         "microphone" -> preferences.microphone && state.has(Manifest.permission.RECORD_AUDIO)
         "camera" -> preferences.camera && state.has(Manifest.permission.CAMERA)
         else -> false

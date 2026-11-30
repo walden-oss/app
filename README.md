@@ -72,10 +72,13 @@ Noctalia 5 还会自动注册只读 Android 状态插件。插件服务可通过
 | `camera-node [--front]` | 通过 GStreamer 将相机流提供为 PipeWire 视频源 |
 | `usb -- 程序 …` | 向支持外部描述符的程序提供已选且授权的 USB 设备，描述符见 `WORKSPACE_USB_FD` |
 
-扬声器和麦克风可在设置中选择 Android 报告的路由。每个会话转发一个输出路由，
+扬声器默认使用「自动」，在 Chroot 启用，PRoot 可在设置中手动启用。
+扬声器和麦克风可选择 Android 报告的路由。默认输出跟随 Android 的媒体路由，
 并保留左右声道，内置扬声器阵列由 Android 作为一个设备管理。常规音频应用使用
 会话的 PipeWire、WirePlumber 和 `pipewire-pulse`，注册节点需要 `pactl`。
 相机节点需要 GStreamer 的 JPEG 解码和 PipeWire 插件。
+USB 桥接只传递 Android 为所选设备授权的 usbfs 描述符。存储设备的
+文件访问由支持 usbfs 描述符的客体工具处理。
 剪贴板同步使用客体的 `wl-copy`、`wl-paste` 和 Python 3，在 Android 窗口
 有焦点时双向传输纯文本，每次最多 256 KiB，并跳过标记为敏感的数据。
 

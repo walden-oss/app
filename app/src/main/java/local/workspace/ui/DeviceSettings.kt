@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import local.workspace.bridge.AudioRoutes
 import local.workspace.model.DevicePreferences
+import local.workspace.model.SpeakerMode
 
 @Composable
 internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, connectShizuku: () -> Unit,
@@ -62,10 +63,16 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, con
         }
     }
     SettingsPanel("音频与相机") {
-        ToggleRow("扬声器", "Android 音频输出。启用后可在客体选择 Workspace PipeWire 输出", preferences.speaker) {
-            save(preferences.copy(speaker = it))
+        Text("扬声器", style = MaterialTheme.typography.titleSmall)
+        Text("自动模式在 Chroot 启用音频输出。PRoot 可手动开启。", style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (mode in SpeakerMode.entries) {
+                FilterChip(preferences.speaker == mode, { save(preferences.copy(speaker = mode)) },
+                    label = { Text(mode.label) })
+            }
         }
-        if (preferences.speaker) AudioRouteChoices(true, preferences.audioOutput) { save(preferences.copy(audioOutput = it)) }
+        if (preferences.speaker != SpeakerMode.Disabled)
+            AudioRouteChoices(true, preferences.audioOutput) { save(preferences.copy(audioOutput = it)) }
         HorizontalDivider()
         ToggleRow("麦克风", "桌面在前台时可用，启用后客体可选择 Workspace PipeWire 输入", preferences.microphone) {
             if (!it) save(preferences.copy(microphone = false))
@@ -97,9 +104,13 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, con
 private fun AudioRouteChoices(output: Boolean, selected: Int, select: (Int) -> Unit) {
     val context = LocalContext.current
     var devices by remember { mutableStateOf(emptyList<AudioDeviceInfo>()) }
+    var defaultMedia by remember { mutableStateOf(emptyList<AudioDeviceInfo>()) }
     DisposableEffect(context, output) {
         val audio = context.getSystemService(AudioManager::class.java)
-        fun refresh() { devices = if (output) AudioRoutes.outputs(context) else AudioRoutes.inputs(context) }
+        fun refresh() {
+            devices = if (output) AudioRoutes.outputs(context) else AudioRoutes.inputs(context)
+            if (output) defaultMedia = AudioRoutes.defaultMediaOutputs(context)
+        }
         val callback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = refresh()
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = refresh()
@@ -115,5 +126,10 @@ private fun AudioRouteChoices(output: Boolean, selected: Int, select: (Int) -> U
     }
     if (selected != 0 && devices.none { it.id == selected })
         Text("所选音频路由已断开", color = MaterialTheme.colorScheme.error)
-    else if (output) Text("输出保留左、右声道，内置扬声器组由 Android 混音。", style = MaterialTheme.typography.bodySmall)
+    else if (output) {
+        if (selected == 0 && defaultMedia.isNotEmpty())
+            Text("当前系统媒体路由 · ${defaultMedia.joinToString("、", transform = AudioRoutes::label)}",
+                style = MaterialTheme.typography.bodySmall)
+        Text("输出保留左、右声道，内置扬声器组由 Android 混音。", style = MaterialTheme.typography.bodySmall)
+    }
 }

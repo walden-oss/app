@@ -16,8 +16,14 @@ import java.io.InputStream
 import java.io.OutputStream
 
 internal object AudioRoutes {
+    val mediaAttributes: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+
     fun outputs(context: Context) = devices(context, AudioManager.GET_DEVICES_OUTPUTS)
     fun inputs(context: Context) = devices(context, AudioManager.GET_DEVICES_INPUTS)
+    fun defaultMediaOutputs(context: Context): List<AudioDeviceInfo> =
+        runCatching { context.getSystemService(AudioManager::class.java).getAudioDevicesForAttributes(mediaAttributes) }
+            .getOrDefault(emptyList())
 
     private fun devices(context: Context, flags: Int) =
         context.getSystemService(AudioManager::class.java).getDevices(flags).sortedBy { it.id }
@@ -43,8 +49,7 @@ internal class AndroidAudio(private val context: Context) {
         var count = input.readNBytes(buffer, 0, buffer.size)
         if (count < 4 || !allowed()) return
         val track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setAudioAttributes(AudioRoutes.mediaAttributes)
             .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setChannelMask(channels)
                 .setEncoding(FORMAT).build())
             .setBufferSizeInBytes(maxOf(capacity, QUANTUM * 4))

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -33,13 +34,19 @@ import local.workspace.store.RootfsSource
 internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceController, close: () -> Unit) {
     var source by rememberSaveable { mutableStateOf(RootfsSource.Fedora) }
     var selectedVersion by remember(source) { mutableStateOf<String?>(null) }
+    var presetMode by rememberSaveable { mutableStateOf(false) }
+    var presetId by rememberSaveable { mutableStateOf<String?>(null) }
+    val catalog = controller.guestPresets
+    val presets = catalog.getOrDefault(emptyList())
+    val preset = if (presetMode) presets.firstOrNull { it.id == presetId } ?: presets.firstOrNull() else null
     val listing = state.rootfs
     val versions = listing.releases[source].orEmpty()
-    val selected = versions.firstOrNull { it.version == selectedVersion } ?: versions.firstOrNull()
+    val selected = if (presetMode) preset?.rootfs else
+        versions.firstOrNull { it.version == selectedVersion } ?: versions.firstOrNull()
     val downloading = listing.downloading
-    LaunchedEffect(source) {
+    LaunchedEffect(source, presetMode) {
         controller.clearRootfsDownloadError()
-        controller.rootfsCatalog(source)
+        if (!presetMode) controller.rootfsCatalog(source)
     }
     AlertDialog(
         onDismissRequest = { if (downloading == null) close() },
@@ -47,12 +54,22 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (downloading == null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(!presetMode, onClick = { presetMode = false },
+                            label = { Text(tr(R.string.text_distribution)) })
+                        FilterChip(presetMode, onClick = { presetMode = true },
+                            label = { Text(tr(R.string.workspace_guest_preset)) })
+                    }
+                    if (presetMode) {
+                        CatalogSelect(tr(R.string.workspace_guest_preset), preset, presets, { it.name }) { presetId = it.id }
+                        preset?.let { Text("PRoot · ${it.packages.joinToString(", ")}", style = MaterialTheme.typography.bodySmall) }
+                        catalog.exceptionOrNull()?.localizedMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         CatalogSelect(tr(R.string.text_distribution), source, RootfsSource.entries, { it.label }) { source = it }
                         CatalogSelect(tr(R.string.text_version), selected, versions, { it.version }) { selectedVersion = it.version }
                     }
-                    if (source in listing.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    listing.errors[source]?.let { error ->
+                    if (!presetMode && source in listing.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    listing.errors[source]?.takeUnless { presetMode }?.let { error ->
                         Row {
                             Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
                             IconButton(onClick = { controller.rootfsCatalog(source, refresh = true) }) {
@@ -61,18 +78,19 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
                         }
                     }
                     listing.downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Text(tr(R.string.text_arm64_minimal_root_filesystem), style = MaterialTheme.typography.bodySmall)
+                    if (!presetMode) Text(tr(R.string.text_arm64_minimal_root_filesystem), style = MaterialTheme.typography.bodySmall)
                 } else {
-                    Text(downloading.name)
+                    Text(preset?.name ?: downloading.name)
                     val progress = listing.progress
                     if (progress == null || progress >= 1f) LinearProgressIndicator(Modifier.fillMaxWidth())
                     else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    Text(if (progress == 1f) tr(R.string.text_verifying_and_unpacking) else tr(R.string.text_downloading))
+                    Text(listing.provisioning?.let { tr(R.string.workspace_guest_preset_provisioning, it) }
+                        ?: if (progress == 1f) tr(R.string.text_verifying_and_unpacking) else tr(R.string.text_downloading))
                 }
             }
         },
         confirmButton = {
-            if (downloading == null) TextButton(onClick = { selected?.let(controller::downloadRootfs) },
+            if (downloading == null) TextButton(onClick = { selected?.let { controller.downloadRootfs(it, preset) } },
                 enabled = selected != null && !state.importing && !state.running) { Text(tr(R.string.text_download_and_install)) }
         },
         dismissButton = {

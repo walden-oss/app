@@ -78,6 +78,7 @@ internal class DesktopInputPort {
 internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onToolbarToggle: () -> Unit,
     onReady: () -> Unit, onEnd: (String) -> Unit) {
     val settings = session.settings
+    val guestSize = desktopGeometry(settings).resolve(settings)
     if (settings.display == DisplayPath.Headless) {
         val view = LocalView.current
         DisposableEffect(session) {
@@ -89,7 +90,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                     else onReady()
                 }
             }
-            val (width, height) = settings.dimensions ?: (1920 to 1280)
+            val (width, height) = guestSize
             thread(name = "workspace-headless") {
                 val result = host.run(null, session.socket.path, "", width, height, 0, 0, settings.refreshHz,
                     settings.frameCapHz, settings.buffers, false, true, session.keymap, settings.statisticsSeconds, session.guestUid)
@@ -105,7 +106,6 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
     OutputWindow(settings)
     val keyboard = LocalHardwareInputRouter.current
     val options = settings.desktop
-    val guestSize = desktopGeometry(settings).resolve(settings)
     val ratio = guestSize.first.toFloat() / guestSize.second
     val surfaceSize = if (options.preserveAspect) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()
     val insets = if (options.avoidCutout) Modifier.windowInsetsPadding(WindowInsets.displayCutout) else Modifier

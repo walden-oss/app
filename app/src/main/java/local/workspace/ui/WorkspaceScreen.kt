@@ -91,6 +91,8 @@ import local.workspace.model.DesktopBackAction
 import local.workspace.model.Distribution
 import local.workspace.model.RuntimeMode
 import local.workspace.model.ToolbarEdge
+import local.workspace.preset.GuestAction
+import local.workspace.preset.GuestActionKind
 import local.workspace.runtime.DesktopSession
 import local.workspace.terminal.TerminalHistory
 import local.workspace.terminal.TerminalPane
@@ -298,8 +300,8 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                             item { Text(page.label, style = MaterialTheme.typography.headlineLarge) }
                             item {
                                 when (page) {
-                                    Page.Home -> Home(state, controller, { navigate(Page.Containers) }, {
-                                        desktop = controller.prepareDesktop()
+                                    Page.Home -> Home(state, controller, { navigate(Page.Containers) }, { action ->
+                                        desktop = controller.prepareDesktop(action = action)
                                     }) { destination ->
                                         navigate(Page.Settings)
                                         section = destination
@@ -360,7 +362,7 @@ private fun ExtraKeys(input: DesktopInputPort, edge: ToolbarEdge, opacity: Float
 }
 
 @Composable
-private fun Home(state: WorkspaceState, controller: WorkspaceController, onContainers: () -> Unit, onDesktop: () -> Unit,
+private fun Home(state: WorkspaceState, controller: WorkspaceController, onContainers: () -> Unit, onDesktop: (GuestAction?) -> Unit,
     onSettings: (SettingSection) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         WorkspaceHero(state.selected?.name ?: tr(R.string.text_run_linux),
@@ -375,8 +377,18 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
                     Text(tr(R.string.text_ready), style = MaterialTheme.typography.labelLarge)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = onDesktop) { Text(tr(R.string.text_start_niri_desktop)) }
-                    FilledTonalButton(onClick = { controller.start() }) { Text(tr(R.string.text_open_terminal)) }
+                    val actions = state.selected.preset?.actions
+                    if (actions == null) {
+                        Button(onClick = { onDesktop(null) }) { Text(tr(R.string.text_start_niri_desktop)) }
+                        FilledTonalButton(onClick = { controller.start() }) { Text(tr(R.string.text_open_terminal)) }
+                    } else actions.forEachIndexed { index, action ->
+                        val launch = {
+                            if (action.kind == GuestActionKind.Wayland) onDesktop(action)
+                            else controller.start(action = action)
+                        }
+                        if (index == 0) Button(onClick = launch) { Text(action.label) }
+                        else FilledTonalButton(onClick = launch) { Text(action.label) }
+                    }
                     if (state.selected.runtime(state.settings.runtime) != RuntimeMode.PRoot)
                         FilledTonalButton(onClick = { controller.start(admin = true) }) {
                             Text(tr(R.string.workspace_admin_terminal))
@@ -450,7 +462,7 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         SettingsPanel(tr(R.string.text_distribution)) {
             for (distribution in state.distributions) {
-                val selected = distribution == state.selected
+                val selected = distribution.id == state.selected?.id
                 Surface(onClick = { controller.select(distribution) }, modifier = Modifier.fillMaxWidth(),
                     color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                     shape = RoundedCornerShape(14.dp)) {

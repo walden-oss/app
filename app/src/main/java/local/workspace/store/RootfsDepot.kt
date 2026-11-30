@@ -13,12 +13,20 @@ internal enum class RootfsSource(val id: String, val label: String, val host: St
     Fedora("fedora", "Fedora", "registry.fedoraproject.org"),
     Alpine("alpine", "Alpine", "dl-cdn.alpinelinux.org"),
     Ubuntu("ubuntu", "Ubuntu", "cdimage.ubuntu.com"),
+
+    ;
+
+    val hosts get() = if (this == Fedora) setOf(host, "cdn.registry.fedoraproject.org") else setOf(host)
 }
 
 internal data class RootfsRelease(
-    val source: RootfsSource, val version: String, val url: String, val digest: String, val size: Long?,
+    val distroId: String, val label: String, val version: String, val url: String, val digest: String, val size: Long?,
+    val hosts: Set<String>,
 ) {
-    val name get() = "${source.label} $version"
+    constructor(source: RootfsSource, version: String, url: String, digest: String, size: Long?) :
+        this(source.id, source.label, version, url, digest, size, source.hosts)
+
+    val name get() = "$label $version"
 }
 
 internal class RootfsDepot(private val cache: File) {
@@ -33,7 +41,7 @@ internal class RootfsDepot(private val cache: File) {
         val temporary = File.createTempFile("rootfs-", ".tar.gz", cache)
         try {
             val digest = MessageDigest.getInstance("SHA-256")
-            val bytes = connection(release.source, release.url) { input, length ->
+            val bytes = connection(release.hosts, release.label, release.url) { input, length ->
                 val total = release.size ?: length.takeIf { it > 0 }
                 require(total == null || total in 1..downloadLimit) { tr(R.string.workspace_rootfs_archive_limit) }
                 var count = 0L
@@ -144,19 +152,17 @@ internal class RootfsDepot(private val cache: File) {
         small(source, url, accept).toString(Charsets.UTF_8)
 
     private fun small(source: RootfsSource, url: String, accept: String?) =
-        connection(source, url, accept) { input, _ ->
+        connection(source.hosts, source.label, url, accept) { input, _ ->
             input.readNBytes(1024 * 1024 + 1).also {
                 require(it.size <= 1024 * 1024) { tr(R.string.workspace_rootfs_catalog_error) }
             }
         }
 
-    private fun <T> connection(source: RootfsSource, url: String, accept: String? = null,
+    private fun <T> connection(hosts: Set<String>, label: String, url: String, accept: String? = null,
                                read: (InputStream, Long) -> T): T {
         var uri = URI(url)
         repeat(5) {
-            val allowedHost = uri.host == source.host ||
-                (source == RootfsSource.Fedora && uri.host == "cdn.registry.fedoraproject.org")
-            require(uri.scheme == "https" && allowedHost && uri.userInfo == null && uri.port in setOf(-1, 443)) {
+            require(uri.scheme == "https" && uri.host in hosts && uri.userInfo == null && uri.port in setOf(-1, 443)) {
                 tr(R.string.workspace_rootfs_host)
             }
             val connection = uri.toURL().openConnection() as HttpsURLConnection
@@ -169,7 +175,7 @@ internal class RootfsDepot(private val cache: File) {
                 when (val code = connection.responseCode) {
                     301, 302, 303, 307, 308 -> uri = uri.resolve(checkNotNull(connection.getHeaderField("Location")))
                     200 -> return connection.inputStream.use { read(it, connection.contentLengthLong) }
-                    else -> error(tr(R.string.workspace_rootfs_http, source.label, code))
+                    else -> error(tr(R.string.workspace_rootfs_http, label, code))
                 }
             } finally {
                 connection.disconnect()

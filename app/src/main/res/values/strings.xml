@@ -73,4 +73,9 @@
     <string name="appearance_use_font">Use font</string>
     <string name="appearance_font_installed">Installed</string>
     <string name="font_size_mib">%1$s MiB</string>
+    <string name="workspace_guest_preset">Guest preset</string>
+    <string name="workspace_guest_preset_provisioning">Configuring guest · %1$s</string>
+    <string name="workspace_guest_refresh_rate">Guest refresh target</string>
+    <string name="workspace_android_active_refresh_rate">Android display · %1$d Hz</string>
+    <string name="workspace_chroot_timeout">Chroot did not become ready in time.</string>
 </resources>

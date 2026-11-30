@@ -22,6 +22,7 @@ internal data class SessionRequest(
     val desktop: DesktopSession? = null,
     val admin: Boolean = false,
     val systemBus: SystemBusBridge? = null,
+    val workingDirectory: String = "/",
 )
 
 internal interface GuestEngine {
@@ -92,12 +93,20 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
 
 internal class PRootEngine(private val context: Context) : GuestEngine {
     override val mode = RuntimeMode.PRoot
-    override fun start(request: SessionRequest): ProcessBuilder {
+    override fun start(request: SessionRequest): ProcessBuilder = build(request, interactive = true)
+
+    fun provision(request: SessionRequest): ProcessBuilder = build(request, interactive = false)
+
+    private fun build(request: SessionRequest, interactive: Boolean): ProcessBuilder {
         require(!request.admin)
         require(!request.distribution.chrootOnly) { tr(R.string.text_this_root_filesystem_supports_chroot_only) }
         val bin = File(context.applicationInfo.nativeLibraryDir)
-        val arguments = mutableListOf(File(bin, "libworkspace_pty.so").path, "--framed", File(bin, "libworkspace_proot.so").path,
-            "--kill-on-exit", "-0", "-r", request.rootfs.path, "-w", "/")
+        val arguments = buildList {
+            if (interactive) addAll(listOf(File(bin, "libworkspace_pty.so").path, "--framed"))
+            addAll(listOf(File(bin, "libworkspace_proot.so").path, "--kill-on-exit"))
+            if (request.distribution.prootOnly) addAll(listOf("--link2symlink", "--sysvipc"))
+            addAll(listOf("-0", "-r", request.rootfs.path, "-w", request.workingDirectory))
+        }.toMutableList()
         // PRoot uses the application's Android credentials for PTY access.
         for (node in listOf("null", "zero", "random", "urandom", "tty", "ptmx", "pts")) {
             arguments += listOf("-b", "/dev/$node")

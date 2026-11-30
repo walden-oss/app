@@ -23,6 +23,26 @@ Android 上的 Linux 工作台。打开应用进入首页，导入发行版并�
 Alpine 客体准备桌面时应安装 `niri`、`dbus`、`wayland-libs-server`、
 `mesa-egl` 和 `mesa-dri-gallium`。可安装 `foot` 作为桌面终端。
 
+### 客体预设
+
+在容器下载窗口选择「客体预设」。目前的内置索引在
+[`app/src/main/assets/presets/index.json`](app/src/main/assets/presets/index.json)，
+包含 Fedora 45 + Niri。索引和每个清单都声明 `schema: 1`。
+
+| 字段 | 用途 |
+| --- | --- |
+| `rootfs` | 指定客体发行版 ID、版本、`aarch64`、HTTPS 归档、字节数和 SHA-256。镜像可以是 tar 或 tar.gz。若下载会重定向，可声明 `redirectHosts`。 |
+| `prepare` | 在客体内执行安装前命令，例如刷新软件仓库。 |
+| `packageInstall`、`packages` | 将软件包名依次追加到客体安装命令的参数末尾。 |
+| `files` | 将 `text` 或 `presets/files/` 下的 `asset` 写入客体绝对路径 `path`。覆盖须显式设置 `replace: true`。 |
+| `setup`、`verify`、`cleanup` | 按顺序执行客体初始化脚本、验收命令和清理命令。 |
+| `actions` | 声明首页按钮的 `id`、`label`、`kind` 和命令。`terminal` 使用内置终端，`wayland` 走应用的 Wayland 输出，可使用 `dbusSession`。 |
+
+命令均用 `argv` 数组，可附带 `environment` 和 `workingDirectory`，也可在
+`files` 部署脚本后由 `setup` 调用。例如，可在软件包列表和 Niri 的 KDL
+文件中声明 Noctalia。安装全部成功后容器才出现在列表里。
+当前索引随 APK 一起发布，安装使用 PRoot 的硬链接兼容层，预设容器因此固定使用 PRoot。
+
 ### Fedora 快速路径
 
 软件会话通过 Wayland SHM 连接 Android。已配置的 AHB 会话可继续使用 PanVK ICD 与 Mesa EGL vendor。

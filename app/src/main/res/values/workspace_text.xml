@@ -74,7 +74,7 @@
     <string name="text_chroot_only_1_2">Chroot only · %1$s · %2$s</string>
     <string name="text_capture_while_the_desktop_is_in_the_foreground">Capture while the desktop is in the foreground</string>
     <string name="text_runs_with_the_android_app_s_credentials">Runs with the Android app\'s credentials.</string>
-    <string name="text_starts_with_chroot_and_falls_back_to_proot">Starts with Chroot and falls back to PRoot.</string>
+    <string name="text_starts_with_chroot_and_falls_back_to_proot">Uses PRoot until Chroot access is confirmed.</string>
     <string name="text_prefer_scan_codes">Prefer scan codes</string>
     <string name="text_session_log">Session log</string>
     <string name="text_session_log_exported">Session log exported</string>

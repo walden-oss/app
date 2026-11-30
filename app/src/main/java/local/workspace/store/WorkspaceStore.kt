@@ -11,6 +11,7 @@ import local.workspace.model.Distribution
 import local.workspace.model.ExternalRootfs
 import local.workspace.model.GuestRelease
 import local.workspace.model.Settings
+import local.workspace.preset.GuestPreset
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.json.JSONArray
 import org.json.JSONObject
@@ -204,7 +205,8 @@ internal class WorkspaceStore(files: File) {
                     GuestRelease.decode(source.optJSONObject("release")))
             }
             val release = if (external != null) external.release else GuestRelease.read(File(it, "rootfs"))
-            Distribution(it.name, info.getString("name"), external, release)
+            Distribution(it.name, info.getString("name"), external, release,
+                info.optJSONObject("preset")?.let(GuestPreset::decode))
         }
         .sortedBy { it.name.lowercase() }
 
@@ -253,11 +255,14 @@ internal class WorkspaceStore(files: File) {
         return entry
     }
 
-    fun import(name: String, archive: InputStream, expected: RootfsSource? = null,
-               nameservers: List<String> = emptyList()): Distribution {
+    fun import(name: String, archive: InputStream, expected: String? = null,
+               nameservers: List<String> = emptyList(), preset: GuestPreset? = null,
+               provision: (Distribution, File) -> Unit = { _, _ -> }): Distribution {
         require(name.isNotBlank() && name.length <= 80) { tr(R.string.text_distribution_name_must_be_1_to_80_characters) }
         val id = UUID.randomUUID().toString()
         val stage = Files.createTempDirectory(distros.toPath(), ".import-")
+        val installed = distros.toPath().resolve(id)
+        var published = false
         try {
             val root = Files.createDirectory(stage.resolve("rootfs"))
             extract(archive, root)
@@ -270,15 +275,28 @@ internal class WorkspaceStore(files: File) {
                 Files.exists(root.resolve(it), NOFOLLOW_LINKS)
             }) { tr(R.string.text_archive_does_not_contain_a_linux_shell) }
             val release = GuestRelease.read(root.toFile())
-            require(expected == null || release?.id == expected.id) { "Downloaded archive does not match its distribution" }
+            require(expected == null || release?.id == expected) { "Downloaded archive does not match its distribution" }
             if (nameservers.isNotEmpty()) configureDns(root, nameservers)
             installGuestIdentity(root)
-            Files.write(stage.resolve("metadata.json"), JSONObject().put("name", name.trim()).toString().toByteArray())
-            Files.move(stage, distros.toPath().resolve(id), ATOMIC_MOVE)
-            return Distribution(id, name.trim(), release = release)
+            val distribution = Distribution(id, name.trim(), release = release, preset = preset)
+            val metadata = JSONObject().put("name", distribution.name).put("preset", preset?.encode())
+            if (preset != null) {
+                // PRoot's emulated hard links embed the absolute path of the rootfs.
+                Files.move(stage, installed, ATOMIC_MOVE)
+                provision(distribution, installed.resolve("rootfs").toFile())
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                AtomicFile(installed.resolve("metadata.json").toFile()).write(metadata.toString())
+            } else {
+                Files.write(stage.resolve("metadata.json"), metadata.toString().toByteArray())
+                Files.move(stage, installed, ATOMIC_MOVE)
+            }
+            published = true
+            return distribution
         } finally {
-            if (Files.exists(stage, NOFOLLOW_LINKS)) {
-                Files.walk(stage).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+            for (directory in listOfNotNull(stage, installed.takeUnless { published })) {
+                if (Files.exists(directory, NOFOLLOW_LINKS)) {
+                    Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+                }
             }
         }
     }

@@ -74,7 +74,7 @@
     <string name="text_chroot_only_1_2">仅 Chroot · %1$s · %2$s</string>
     <string name="text_capture_while_the_desktop_is_in_the_foreground">仅在桌面前台采集</string>
     <string name="text_runs_with_the_android_app_s_credentials">以 Android 应用身份运行，无需 Root。</string>
-    <string name="text_starts_with_chroot_and_falls_back_to_proot">优先使用 Chroot，无法启动时回落到 PRoot。</string>
+    <string name="text_starts_with_chroot_and_falls_back_to_proot">确认 Chroot 权限前使用 PRoot。</string>
     <string name="text_prefer_scan_codes">优先使用扫描码</string>
     <string name="text_session_log">会话日志</string>
     <string name="text_session_log_exported">会话日志已导出</string>

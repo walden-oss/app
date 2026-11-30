@@ -72,4 +72,9 @@
     <string name="appearance_use_font">使用字体</string>
     <string name="appearance_font_installed">已安装</string>
     <string name="font_size_mib">%1$s MiB</string>
+    <string name="workspace_guest_preset">客体预设</string>
+    <string name="workspace_guest_preset_provisioning">正在配置客体 · %1$s</string>
+    <string name="workspace_guest_refresh_rate">客体目标刷新率</string>
+    <string name="workspace_android_active_refresh_rate">Android 当前刷新率 · %1$d Hz</string>
+    <string name="workspace_chroot_timeout">Chroot 启动超时。</string>
 </resources>

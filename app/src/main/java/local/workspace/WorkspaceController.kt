@@ -7,7 +7,10 @@ import android.util.AtomicFile
 import local.workspace.bridge.ShizukuAccess
 import local.workspace.bridge.SystemBusBridge
 import local.workspace.bridge.UsbAccess
-import local.workspace.bridge.procNames
+import local.workspace.preset.GuestPreset
+import local.workspace.preset.GuestAction
+import local.workspace.preset.GuestActionKind
+import local.workspace.preset.PresetInstaller
 import local.workspace.driver.MesaDepot
 import local.workspace.driver.MesaGpu
 import local.workspace.driver.MesaInstall
@@ -82,6 +85,7 @@ internal data class RootfsState(
     val downloading: RootfsRelease? = null,
     val progress: Float? = null,
     val downloadError: String? = null,
+    val provisioning: String? = null,
 )
 
 internal data class DriverState(
@@ -105,7 +109,13 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val onlinePalettes = OnlinePaletteDepot()
     private val rootfsDepot = RootfsDepot(context.cacheDir)
     private val chroot = ChrootEngine(context)
-    private val engines = listOf(chroot, PRootEngine(context)).associateBy { it.mode }
+    private val proot = PRootEngine(context)
+    private val engines = listOf(chroot, proot).associateBy { it.mode }
+    private val installer = PresetInstaller(context, proot)
+    val guestPresets by lazy {
+        runCatching { context.assets.open("presets/index.json").bufferedReader().use { GuestPreset.index(it.readText()) } }
+    }
+    @Volatile private var rootConfirmed = false
     val state = MutableStateFlow(WorkspaceState())
     private val access = ShizukuAccess(context) { value, authorized ->
         state.update { it.copy(shizuku = value, shizukuAuthorized = authorized) }
@@ -145,7 +155,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    fun downloadRootfs(release: RootfsRelease) {
+    fun downloadRootfs(release: RootfsRelease, preset: GuestPreset? = null) {
         if (state.value.importing || state.value.running) return
         state.update { it.copy(importing = true, rootfs = it.rootfs.copy(
             downloading = release, progress = null, downloadError = null)) }
@@ -159,11 +169,17 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                             last = percent
                             state.update { it.copy(rootfs = it.rootfs.copy(progress = percent / 100f)) }
                         }
-                    }) { store.import(release.name, it, release.source, downloadNameservers()) }.also(store::select)
+                    }) { archive ->
+                        store.import(preset?.name ?: release.name, archive, release.distroId, downloadNameservers(), preset) {
+                            distribution, rootfs -> installer.install(distribution, rootfs) { step ->
+                                state.update { it.copy(rootfs = it.rootfs.copy(provisioning = step)) }
+                            }
+                        }
+                    }.also(store::select)
                 }
                 val settings = store.settings(installed)
                 state.update { it.copy(distributions = store.distributions(), selected = installed, settings = settings) }
-                message(tr(R.string.text_root_filesystem_downloaded, release.name))
+                message(tr(R.string.text_root_filesystem_downloaded, installed.name))
             } catch (error: kotlinx.coroutines.CancellationException) {
                 val distributions = store.distributions()
                 val selected = store.selected(distributions)
@@ -173,7 +189,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 state.update { it.copy(rootfs = it.rootfs.copy(
                     downloadError = error.localizedMessage ?: tr(R.string.workspace_rootfs_install_error))) }
             } finally {
-                state.update { it.copy(importing = false, rootfs = it.rootfs.copy(downloading = null, progress = null)) }
+                state.update { it.copy(importing = false, rootfs = it.rootfs.copy(downloading = null, progress = null, provisioning = null)) }
             }
         }
     }
@@ -520,11 +536,12 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    fun prepareDesktop(presetIndex: Int? = null): DesktopSession? {
+    fun prepareDesktop(presetIndex: Int? = null, action: GuestAction? = null): DesktopSession? {
         val distribution = state.value.selected ?: return null
         if (session?.isActive == true) return null
         val settings = state.value.settings
         return runCatching {
+            require(action == null || (action.kind == GuestActionKind.Wayland && action in distribution.preset?.actions.orEmpty()))
             val preset = presetIndex?.let { ProbePreset(settings.retainedProbeProfiles[it]) }
             val driver = settings.mesaPackage.takeIf { preset == null && it.isNotEmpty() }?.let {
                 val installed = requireNotNull(depot.find(it)) { tr(R.string.text_cached_mesa_driver_is_unavailable_download_it_again_or_choose_a_g) }
@@ -532,16 +549,23 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     if (matching == null) message(tr(R.string.driver_guest_incompatible))
                 }
             }
-            DesktopSession(context, preset?.applyTo(settings) ?: settings, distribution, preset, driver) { mediaForeground }
+            DesktopSession(context, preset?.applyTo(settings) ?: settings, distribution, preset, driver, rootConfirmed, action) {
+                mediaForeground
+            }
         }
             .onFailure { message(it.localizedMessage) }.getOrNull()
     }
 
     fun startDesktop(desktop: DesktopSession) = start(desktop = desktop)
 
-    fun start(command: List<String> = listOf("/bin/sh", "-i"), desktop: DesktopSession? = null, admin: Boolean = false) {
+    fun start(desktop: DesktopSession? = null, admin: Boolean = false, action: GuestAction? = null) {
         val distribution = state.value.selected ?: return
-        if (session?.isActive == true || command.isEmpty()) return
+        if (session?.isActive == true || (admin && distribution.prootOnly)) return
+        if (action != null && (action.kind != GuestActionKind.Terminal || action !in distribution.preset?.actions.orEmpty())) return
+        val terminalCommand = action?.command.takeIf { !admin && desktop == null }
+        val command = if (terminalCommand == null) listOf("/bin/sh", "-i") else {
+            listOf("/usr/bin/env") + terminalCommand.environment.map { (key, value) -> "$key=$value" } + terminalCommand.argv
+        }
         val requested = if (admin) RuntimeMode.Chroot else distribution.runtime(desktop?.settings?.runtime ?: state.value.settings.runtime)
         val devices = (desktop?.settings ?: state.value.settings).devices
         val syncStats = devices.syncStats
@@ -566,30 +590,43 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         .getOrNull()
                 }
                 val request = SessionRequest(distribution, store.rootfs(distribution), command, desktop = desktop,
-                    admin = admin, systemBus = systemBus)
-                val modes = if (requested == RuntimeMode.Auto) listOf(RuntimeMode.Chroot, RuntimeMode.PRoot) else listOf(requested)
+                    admin = admin, systemBus = systemBus, workingDirectory = terminalCommand?.workingDirectory ?: "/")
+                val modes = when (requested) {
+                    RuntimeMode.Auto -> if (rootConfirmed) listOf(RuntimeMode.Chroot, RuntimeMode.PRoot) else listOf(RuntimeMode.PRoot)
+                    else -> listOf(requested)
+                }
                 for (mode in modes) {
                     if (!state.value.running) break
                     systemBus?.rootAvailable = false
                     append(tr(R.string.text_starting_1_2, mode.label, distribution.name))
                     desktop?.deviceFailure?.let { append(tr(R.string.text_device_bridge_failed_to_start_1, it)) }
                     desktop?.driver?.let { append("Mesa · ${it.label} · ${it.target}") }
-                    val sample = if (mode == RuntimeMode.PRoot && syncStats) access.procSnapshot() else emptyMap()
-                    val proc = if (mode == RuntimeMode.PRoot && syncStats) {
-                        java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "ws-proc-").toFile().apply {
-                            for (name in procNames) File(this, name).writeText(sample[name].orEmpty())
+                    val sample = if (mode == RuntimeMode.PRoot && syncStats)
+                        runCatching(access::procSnapshot).getOrDefault(emptyMap()) else emptyMap()
+                    val proc = if (sample.isEmpty()) null else runCatching {
+                        val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "ws-proc-").toFile()
+                        try {
+                            for ((name, text) in sample) File(directory, name).writeText(text)
+                            directory
+                        } catch (error: Exception) {
+                            directory.deleteRecursively()
+                            throw error
                         }
-                    } else null
-                    if (proc != null && "stat" !in sample) append(tr(R.string.text_android_cpu_statistics_await_shizuku_authorization))
+                    }.onFailure { append(it.localizedMessage.orEmpty()) }.getOrNull()
+                    if (mode == RuntimeMode.PRoot && syncStats && (proc == null || "stat" !in sample)) {
+                        append(tr(R.string.text_android_cpu_statistics_await_shizuku_authorization))
+                    }
                     var updater: Job? = null
                     val process = try {
-                        val needsSoftware = mode == RuntimeMode.PRoot && desktop?.gpuDevice?.let {
-                            !File(it).let { device -> device.canRead() && device.canWrite() }
-                        } == true
+                        val needsSoftware = mode == RuntimeMode.PRoot && desktop != null &&
+                            (desktop.useAhb || desktop.gpuDevice?.let {
+                                !File(it).let { device -> device.canRead() && device.canWrite() }
+                            } == true)
                         if (needsSoftware) append(tr(R.string.text_proot_is_using_mesa_software_rendering))
                         val args = desktop?.command(mode, softwareFallback = needsSoftware) ?: command
                         engines.getValue(mode).start(request.copy(procSnapshot = proc, command = args)).start()
                     } catch (error: Exception) {
+                        if (mode == RuntimeMode.Chroot) rootConfirmed = false
                         proc?.deleteRecursively()
                         append(error.localizedMessage ?: tr(R.string.text_launch_failed))
                         continue
@@ -598,35 +635,42 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     SessionHandle(process).use { current ->
                         handle = current
                         terminal?.sendSize()
+                        val deadline = if (mode == RuntimeMode.Chroot) launch {
+                            delay(if (requested == RuntimeMode.Auto) 12000 else 30000)
+                            append(tr(R.string.workspace_chroot_timeout))
+                            current.close()
+                        } else null
                         try {
                             if (!state.value.running) current.close()
                             if (proc != null) updater = scope.launch(Dispatchers.IO) {
                                 var previous = sample
                                 while (true) {
                                     delay(750)
-                                    val current = access.procSnapshot()
-                                    for (name in procNames) {
-                                        val text = current[name]
-                                        if (text == previous[name]) continue
-                                        val atomic = AtomicFile(File(proc, name))
-                                        val output = atomic.startWrite()
-                                        try {
-                                            output.write(text.orEmpty().toByteArray())
-                                            atomic.finishWrite(output)
-                                        } catch (error: Exception) {
-                                            atomic.failWrite(output)
-                                            throw error
+                                    val current = runCatching(access::procSnapshot).getOrDefault(emptyMap())
+                                        .filterKeys { it in sample }
+                                    for ((name, text) in current) {
+                                        if (text != previous[name]) runCatching {
+                                            val file = AtomicFile(File(proc, name))
+                                            val output = file.startWrite()
+                                            try {
+                                                output.write(text.toByteArray())
+                                                file.finishWrite(output)
+                                            } catch (error: Exception) {
+                                                file.failWrite(output)
+                                                throw error
+                                            }
                                         }
                                     }
-                                    if ("stat" in current && "stat" !in previous) append(tr(R.string.text_shizuku_cpu_statistics_are_available))
-                                    previous = current
+                                    previous = previous + current
                                 }
                             }
                             if (terminal == null) {
                                 process.inputStream.bufferedReader().useLines { lines ->
                                     lines.forEach { line ->
                                         if (line == "WORKSPACE_READY chroot") {
+                                            deadline?.cancel()
                                             initialized = true
+                                            rootConfirmed = true
                                             systemBus?.rootAvailable = true
                                         }
                                         append(line)
@@ -653,7 +697,11 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                                         if (!initialized) {
                                             val scan = tail + text
                                             initialized = "WORKSPACE_READY chroot" in scan
-                                            if (initialized) systemBus?.rootAvailable = true
+                                            if (initialized) {
+                                                deadline?.cancel()
+                                                rootConfirmed = true
+                                                systemBus?.rootAvailable = true
+                                            }
                                             tail = scan.takeLast(24)
                                         }
                                         state.update { it.copy(logs = (it.logs + text).takeLast(WorkspaceStore.logLimit)) }
@@ -661,13 +709,15 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                                 }
                             }
                         } finally {
+                            deadline?.cancel()
                             handle = null
                             updater?.cancel()
                             updater?.join()
                             proc?.deleteRecursively()
                         }
                     }
-                    if (!process.isAlive) {
+                    if (mode == RuntimeMode.Chroot && !initialized) rootConfirmed = false
+                    if (!process.isAlive || process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
                         val code = process.waitFor()
                         exitCode = code
                         append(tr(R.string.text_1_exited_with_status_2, mode.label, code))

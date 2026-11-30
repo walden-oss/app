@@ -13,16 +13,20 @@ import local.workspace.model.Distribution
 import local.workspace.model.ProbePreset
 import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
+import local.workspace.preset.GuestAction
 import java.io.File
 import java.nio.file.Files
 import android.system.Os
 
 internal class DesktopSession(context: Context, val settings: Settings, distribution: Distribution,
-    private val preset: ProbePreset? = null, val driver: MesaInstall? = null,
+    private val preset: ProbePreset? = null, val driver: MesaInstall? = null, rootConfirmed: Boolean = false,
+    private val action: GuestAction? = null,
     foreground: () -> Boolean,
 ) : AutoCloseable {
     val storage: File = Files.createTempDirectory(context.cacheDir.toPath(), "ww-").toFile()
-    private val requestedRuntime = distribution.runtime(settings.runtime)
+    private val requestedRuntime = distribution.runtime(settings.runtime).let {
+        if (it == RuntimeMode.Auto && !rootConfirmed) RuntimeMode.PRoot else it
+    }
     val useAhb = requestedRuntime != RuntimeMode.PRoot && driver == null && settings.panvkIcd.isNotEmpty() && settings.desktopAhb && settings.display != DisplayPath.Headless
     val socket = File(storage, if (useAhb) "piperella-wayland-0" else "wayland-0")
     val ahbSocket = if (useAhb) File(storage, "ahb") else null
@@ -78,7 +82,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         add("/usr/bin/env")
         add("HOME=${external?.home ?: settings.guestHome}")
         add("XDG_SESSION_TYPE=wayland")
-        add("XDG_CURRENT_DESKTOP=niri")
+        if (action == null) add("XDG_CURRENT_DESKTOP=niri")
         add("QT_QPA_PLATFORM=wayland")
         add("NIRI_WINIT_REFRESH_MILLIHZ=${settings.refreshHz * 1000}")
         val icd = driver?.let { "${MesaInstall.guestDirectory}/driver.json" } ?: settings.panvkIcd
@@ -120,11 +124,19 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             }
             add("WORKSPACE_MEDIA_OPTIONS=${mediaOptions.joinToString(" ")}")
         }
-        if (preset == null) {
+        if (action != null) {
+            val launch = action.command
+            addAll(launch.environment.map { (key, value) -> "$key=$value" })
+            add("XDG_RUNTIME_DIR=$runtime")
+            add("WAYLAND_DISPLAY=${socket.name}")
+            addAll(listOf("/bin/sh", "-c", START_PRESET, "workspace-preset", launch.workingDirectory,
+                if (action.sessionBus) "dbus" else "", RUN_DESKTOP))
+            addAll(launch.argv)
+        } else if (preset == null) {
             add("XDG_RUNTIME_DIR=$runtime")
             add("WAYLAND_DISPLAY=${socket.name}")
             addAll(listOf("/bin/sh", "-c", START_NIRI, "workspace-niri", settings.niriProgram,
-                settings.niriConfig, if (external != null) "reuse" else "built-in", RUN_NIRI))
+                settings.niriConfig, if (external != null) "reuse" else "built-in", RUN_DESKTOP))
         } else {
             addAll(preset.environment().filterNot {
                 softwareFallback && it.substringBefore('=') in accelerationVariables
@@ -149,7 +161,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     }
 
     private companion object {
-        val RUN_NIRI = """
+        val RUN_DESKTOP = """
             if [ -n "${'$'}WORKSPACE_MEDIA_OPTIONS" ] && command -v python3 >/dev/null; then
                 export PIPEWIRE_REMOTE=workspace-pipewire
                 export PULSE_RUNTIME_PATH="${'$'}XDG_RUNTIME_DIR/workspace-pulse"
@@ -163,7 +175,18 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                     echo "Workspace device integration requires Python 3" >&2
                 fi
             fi
-            exec "${'$'}1" --config "${'$'}2"
+            exec "${'$'}@"
+        """.trimIndent()
+
+        val START_PRESET = """
+            cd "${'$'}1" || exit 1
+            bus="${'$'}2"
+            entry="${'$'}3"
+            shift 3
+            if [ "${'$'}bus" = dbus ] && command -v dbus-run-session >/dev/null; then
+                exec dbus-run-session -- /bin/sh -c "${'$'}entry" workspace-desktop "${'$'}@"
+            fi
+            exec /bin/sh -c "${'$'}entry" workspace-desktop "${'$'}@"
         """.trimIndent()
 
         val START_NIRI = """
@@ -208,10 +231,10 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                 fi
             fi
             if command -v dbus-run-session >/dev/null; then
-                exec dbus-run-session -- /bin/sh -c "${'$'}4" workspace-desktop "${'$'}1" "${'$'}config"
+                exec dbus-run-session -- /bin/sh -c "${'$'}4" workspace-desktop "${'$'}1" --config "${'$'}config"
             fi
             echo "dbus-run-session is unavailable" >&2
-            exec /bin/sh -c "${'$'}4" workspace-desktop "${'$'}1" "${'$'}config"
+            exec /bin/sh -c "${'$'}4" workspace-desktop "${'$'}1" --config "${'$'}config"
         """.trimIndent()
 
         val accelerationVariables = setOf("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "LIBGL_ALWAYS_SOFTWARE",

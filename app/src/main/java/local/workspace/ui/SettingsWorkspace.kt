@@ -190,7 +190,7 @@ private fun SettingsDetail(
         when (section) {
             SettingSection.Display -> DisplaySettings(settings, save)
             SettingSection.Input -> InputSettings(settings, save, distribution == null) { onDetail(SettingDetail.Keyboard) }
-            SettingSection.Linux -> LinuxSettings(settings, runtime, distribution?.chrootOnly == true,
+            SettingSection.Linux -> LinuxSettings(settings, runtime, distribution?.let { it.chrootOnly || it.prootOnly } == true,
                 state.drivers.installed.firstOrNull { it.id == settings.mesaPackage }?.label, save) {
                 onDetail(SettingDetail.Mesa)
             }
@@ -208,33 +208,35 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
     val supportsPip = LocalContext.current.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     var dialogue by rememberSaveable { mutableStateOf<DisplayDialog?>(null) }
     val geometry = desktopGeometry(settings)
-    val presets = listOf(1920 to 1280, 2560 to 1708)
-    val selectedDefault = settings.dimensions?.let(geometry::orient)
+    val presets = listOf(50, 75, 100)
     SettingsPanel(tr(R.string.text_desktop_output)) {
-        DisplayPreview(geometry.resolve(settings), settings.refreshHz, settings.dimensions == null)
+        DisplayPreview(geometry.resolve(settings), settings.refreshHz, settings.dimensions == null && settings.desktop.renderScale == 100)
         Text(tr(R.string.text_guest_resolution), style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(settings.dimensions == null, onClick = { save(settings.copy(resolution = "native")) },
-                label = { Text(tr(R.string.text_native)) })
-            for (size in presets) {
-                val oriented = geometry.orient(size)
-                FilterChip(selectedDefault == oriented,
-                    onClick = { save(settings.copy(resolution = "${oriented.first}x${oriented.second}")) },
-                    label = { Text(oriented.dimensionLabel()) })
+            for (percent in presets) {
+                val selected = settings.dimensions == null && settings.desktop.renderScale == percent
+                FilterChip(selected, onClick = { save(settings.copy(resolution = "native",
+                    desktop = settings.desktop.copy(renderScale = percent))) }, label = {
+                    Text(if (percent == 100) tr(R.string.text_native) else "$percent% · ${geometry.scaled(percent).dimensionLabel()}")
+                })
             }
-            FilterChip(selectedDefault != null && presets.none { geometry.orient(it) == selectedDefault },
+            FilterChip(settings.dimensions != null,
                 onClick = { dialogue = DisplayDialog.Resolution },
                 label = { Text(tr(R.string.text_custom)) })
         }
-        Text(tr(R.string.text_refresh_rate), style = MaterialTheme.typography.titleSmall)
+        Text(tr(R.string.workspace_guest_refresh_rate), style = MaterialTheme.typography.titleSmall)
+        geometry.activeRefreshHz?.let {
+            Text(tr(R.string.workspace_android_active_refresh_rate, it), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val rates = listOf(60, 90, 120, 144)
+            val rates = geometry.refreshRates
             for (rate in rates) {
                 FilterChip(settings.refreshHz == rate, onClick = { save(settings.copy(refreshHz = rate)) },
                     label = { Text("$rate Hz") })
             }
             FilterChip(settings.refreshHz !in rates, onClick = { dialogue = DisplayDialog.Refresh },
-                label = { Text(tr(R.string.text_custom)) })
+                label = { Text(if (settings.refreshHz in rates) tr(R.string.text_custom) else "${settings.refreshHz} Hz · ${tr(R.string.text_custom)}") })
         }
     }
     SettingsPanel(tr(R.string.text_display_behavior)) {
@@ -471,12 +473,12 @@ private fun AccessibilityKeyboardSetting() {
 private enum class LinuxDialog { Niri, Environment }
 
 @Composable
-private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, chrootOnly: Boolean,
+private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, fixedRuntime: Boolean,
     driverLabel: String?, save: (Settings) -> Unit, drivers: () -> Unit,
 ) {
     var dialogue by remember { mutableStateOf<LinuxDialog?>(null) }
     SettingsPanel(tr(R.string.text_container_runtime)) {
-        if (chrootOnly) Text(RuntimeMode.Chroot.label)
+        if (fixedRuntime) Text(runtime.label)
         else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (mode in RuntimeMode.entries) {
                 FilterChip(mode == settings.runtime, onClick = { save(settings.copy(runtime = mode)) },

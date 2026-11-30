@@ -9,7 +9,7 @@ Android 上的 Linux 工作台。打开应用进入首页，导入发行版并�
 1. 在「容器」导入 ARM64 rootfs 的 tar 或 tar.gz。桌面需要客体中有 Niri、D-Bus
    和 Noctalia。两种运行方式使用同一份文件系统，可以在设置中切换。
 2. 在「设置」选择客体家目录、Niri 程序和 KDL 配置。内置配置启动 Noctalia；
-   使用自己的 KDL 时，Noctalia 由该配置启动。
+   使用自己的 KDL 时，Noctalia 由该配置启动。可在设置中填写客体环境变量。
 3. 在首页点「启动 Niri 桌面」。屏幕上方提供结束会话操作；启动日志回到首页可读。
 
 ### Fedora 快速路径
@@ -22,7 +22,10 @@ Chroot 会话按此配置单独绑定 `/dev/mali0`。预设使用同机现有 Pa
 可选的 acquire fence 跨越 GPU 到 SurfaceControl；缓冲释放等待消费端栅栏。
 
 可独立配置分辨率、刷新率、帧率上限和缓冲数。支持对应补丁的 Niri 会读取
-Winit 刷新率、缓冲年龄和帧回调设置。帧率以当前设备的实测为准。
+Winit 刷新率、缓冲年龄和帧回调设置。内层 DMA heap 是可选项，Chroot 仅绑定
+`/dev/dma_heap/system`。PRoot 无 GPU 访问权限时使用 Mesa 软件渲染。
+Android 的 `WorkspaceWayland` 日志按配置间隔报告 SHM/AHB 帧数、被替换帧数和
+提交耗时，提交频率与最终上屏频率是独立指标。
 
 ## 架构
 
@@ -36,8 +39,9 @@ Winit 刷新率、缓冲年龄和帧回调设置。帧率以当前设备的实�
 - `display` 使用独立的 Wayland 宿主，包含 xdg-shell、输出和键鼠触控，
   提供 SHM 和 AHB 路径。Chroot 中需要跨 SELinux 域传输的共享内存
   由应用侧按会话分配。
-- 独立「调试」页支持 SurfaceControl、Android Vulkan、EGL 和软件输出诊断。
-  原有 Probe 配置可导入、导出并应用已有对应项的显示参数。
+- 独立「调试」页支持 SurfaceControl、Android Vulkan WSI、Vulkan AHB、
+  EGL 和软件输出诊断，另有无窗口的 Wayland 会话。可导入、导出原有
+  Probe 配置，从调试页启动其客体命令或 Android 诊断。原始配置字段保留。
 - `ui` 使用 Compose Material 3 Expressive、动态配色和 expressive motion。
   窄窗口使用底部导航，平板宽窗口使用侧边导航。
   [Material 3 Expressive](https://m3.material.io/blog/building-with-m3-expressive)
@@ -55,6 +59,9 @@ libxkbcommon0 xkb-data python3`。
 ```sh
 gradle :app:assembleDebug
 ```
+
+使用原 Probe 包名构建时传入 `-PworkspaceProbePackage=true`，覆盖更新需要沿用
+同一个签名证书。同包名构建可读取原 Probe 的配置记录。
 
 构建从 Termux 软件包镜像获取固定版本的 PRoot、Wayland 及依赖并验证 SHA-256。
 PRoot 是单独的可执行程序。

@@ -28,7 +28,8 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
             addAll(listOf(runner.path, context.packageName, request.distribution.id, Process.myUid().toString()))
             request.desktop?.let {
                 add("--desktop=${it.storage.name}")
-                if (it.settings.panvkIcd.isNotEmpty()) add("--mali")
+                if (it.wantsMali) add("--mali")
+                if (it.wantsDmaHeap) add("--dma-heap")
             }
             addAll(request.command)
         }
@@ -50,6 +51,12 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
         }
         request.cpuSnapshot?.let { arguments += listOf("-b", "${it.path}:/proc/stat") }
         request.desktop?.let { arguments += listOf("-b", "${it.storage.path}:/tmp") }
+        val mali = File("/dev/mali0")
+        if (request.desktop?.wantsMali == true && mali.canRead() && mali.canWrite())
+            arguments += listOf("-b", mali.path)
+        val heap = File("/dev/dma_heap/system")
+        if (request.desktop?.wantsDmaHeap == true && heap.canRead() && heap.canWrite())
+            arguments += listOf("-b", heap.path)
         return ProcessBuilder(arguments + request.command).redirectErrorStream(true).apply {
             environment().apply {
                 clear()

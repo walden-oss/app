@@ -74,7 +74,7 @@ static void bind_character(int host, int device, const char *name)
     close(source);
 }
 
-static void build_device_directory(int root, bool mali)
+static void build_device_directory(int root, bool mali, bool dma_heap)
 {
     tmp_mount(root, "dev", MS_NOSUID | MS_NOEXEC, "mode=0755,size=1m");
     int device = directory_at(root, "dev");
@@ -87,6 +87,14 @@ static void build_device_directory(int root, bool mali)
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
         bind_character(host_dev, device, names[i]);
     if (mali) bind_character(host_dev, device, "mali0");
+    if (dma_heap) {
+        if (mkdirat(device, "dma_heap", 0755)) fail("create DMA heap directory");
+        int source = directory_at(host_dev, "dma_heap");
+        int target = directory_at(device, "dma_heap");
+        bind_character(source, target, "system");
+        close(target);
+        close(source);
+    }
     close(host_dev);
     close(device);
 }
@@ -113,6 +121,7 @@ struct options {
     const char *desktop_path;
     uid_t uid;
     bool mali;
+    bool dma_heap;
     char **command;
 };
 
@@ -161,10 +170,12 @@ static void launch_guest(int container, const struct options *options, int gate,
     require(st.st_ino == bound.st_ino && st.st_dev == bound.st_dev && bound.st_uid == uid,
             "Rootfs changed during launch");
     close(source);
-    if (mount(NULL, path, NULL, MS_BIND | MS_REMOUNT | MS_NODEV | MS_NOSUID, NULL))
+    char mounted[48];
+    fd_path(root, &mounted);
+    if (mount(NULL, mounted, NULL, MS_BIND | MS_REMOUNT | MS_NODEV | MS_NOSUID, NULL))
         fail("restrict rootfs");
     if (fchdir(root)) fail("enter mounted rootfs");
-    build_device_directory(root, options->mali);
+    build_device_directory(root, options->mali, options->dma_heap);
     if (options->desktop_path) desktop_mount(root, options->desktop_path, uid);
     else tmp_mount(root, "tmp", MS_NOSUID | MS_NODEV, "mode=1777,size=256m");
     if (syscall(SYS_pivot_root, ".", ".") ||
@@ -307,6 +318,10 @@ int main(int argc, char **argv)
         options.desktop_path = desktop;
         if (first < argc && !strcmp(argv[first], "--mali")) {
             options.mali = true;
+            ++first;
+        }
+        if (options.mali && first < argc && !strcmp(argv[first], "--dma-heap")) {
+            options.dma_heap = true;
             ++first;
         }
     }

@@ -1,6 +1,7 @@
 package local.workspace.display
 
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.view.KeyEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -27,17 +28,20 @@ internal object NativeDisplay {
 @Composable
 internal fun OutputWindow(settings: Settings) {
     val window = (LocalContext.current as? Activity)?.window
-    DisposableEffect(window, settings.fullscreen, settings.displayModeId) {
+    DisposableEffect(window, settings.fullscreen, settings.displayModeId, settings.hdr) {
         val oldMode = window?.attributes?.preferredDisplayModeId
+        val oldColorMode = window?.colorMode
         if (window != null) window.attributes = window.attributes.apply {
             preferredDisplayModeId = settings.displayModeId
         }
+        if (settings.hdr) window?.colorMode = ActivityInfo.COLOR_MODE_HDR
         if (settings.fullscreen) window?.insetsController?.hide(WindowInsets.Type.systemBars())
         onDispose {
             if (settings.fullscreen) window?.insetsController?.show(WindowInsets.Type.systemBars())
             if (window != null && oldMode != null) window.attributes = window.attributes.apply {
                 preferredDisplayModeId = oldMode
             }
+            if (window != null && oldColorMode != null) window.colorMode = oldColorMode
         }
     }
 }

@@ -7,7 +7,8 @@ internal enum class RuntimeMode(val label: String) {
     Auto("自动"), Chroot("Chroot"), PRoot("PRoot")
 }
 internal enum class DisplayPath(val label: String) {
-    DirectSurface("SurfaceControl 直显"), Egl("EGL"), Software("软件输出"), Headless("无窗口"), Vulkan("Android Vulkan")
+    DirectSurface("SurfaceControl 直显"), Egl("EGL"), Software("软件输出"), Headless("无窗口"),
+    Vulkan("Android Vulkan WSI"), VulkanAhb("Android Vulkan AHB 直显"),
 }
 internal enum class TouchMode(val label: String) {
     Direct("触控"), Pointer("指针"), Disabled("关闭")
@@ -36,6 +37,9 @@ internal data class Settings(
     val startNoctalia: Boolean = true,
     val desktopAhb: Boolean = true,
     val niriProgram: String = "/usr/bin/niri",
+    val statisticsSeconds: Int = 2,
+    val nestedDmaHeap: Boolean = false,
+    val guestEnvironment: Map<String, String> = emptyMap(),
 ) {
     val dimensions: Pair<Int, Int>?
         get() = resolution.takeUnless { it == "native" }?.split('x')?.let { it[0].toInt() to it[1].toInt() }
@@ -48,6 +52,10 @@ internal data class Settings(
         require(refreshHz in 24..240 && frameCapHz in 0..240 && buffers in 2..8) { "刷新率或缓冲数量超出范围" }
         require(keyMap.entries.all { (from, to) -> from in 1..767 && to in 0..767 }) { "扫描码超出范围" }
         require(displayModeId >= 0 && benchmarkSeconds in 1..300) { "Android 显示模式或测试时长无效" }
+        require(statisticsSeconds in 0..60) { "帧统计间隔须为 0 至 60 秒" }
+        require(guestEnvironment.all { (name, value) ->
+            Regex("[A-Za-z_][A-Za-z_0-9]*").matches(name) && !value.contains('\u0000')
+        }) { "客体环境变量名称或内容无效" }
         require(guestHome.startsWith('/') && niriProgram.startsWith('/') && listOf(niriConfig, panvkIcd, mesaEglVendor).all {
             it.isEmpty() || it.startsWith('/')
         }) { "请使用客体内的绝对路径" }
@@ -78,6 +86,9 @@ internal data class Settings(
         put("startNoctalia", startNoctalia)
         put("desktopAhb", desktopAhb)
         put("niriProgram", niriProgram)
+        put("statisticsSeconds", statisticsSeconds)
+        put("nestedDmaHeap", nestedDmaHeap)
+        put("guestEnvironment", JSONObject(guestEnvironment))
     }
 
     companion object {
@@ -85,6 +96,7 @@ internal data class Settings(
             require(json.optInt("schema", 1) == 1) { "不支持此 Workspace 配置版本" }
             val keys = json.optJSONObject("keyMap")
             val profiles = json.optJSONArray("probeProfiles")
+            val env = json.optJSONObject("guestEnvironment")
             return Settings(
                 RuntimeMode.valueOf(json.optString("runtime", RuntimeMode.Auto.name)),
                 DisplayPath.valueOf(json.optString("display", DisplayPath.DirectSurface.name)),
@@ -100,6 +112,9 @@ internal data class Settings(
                 json.optBoolean("startNoctalia", true),
                 json.optBoolean("desktopAhb", true),
                 json.optString("niriProgram", "/usr/bin/niri"),
+                json.optInt("statisticsSeconds", 2),
+                json.optBoolean("nestedDmaHeap"),
+                env?.keys()?.asSequence()?.associateWith { env.getString(it) }.orEmpty(),
             ).validate()
         }
     }

@@ -167,7 +167,9 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                                 }
                                 Page.Containers -> Containers(state, controller)
                                 Page.Settings -> EditSettings(state.settings, controller)
-                                Page.Debug -> Debug(state, controller) { graphics = true }
+                                Page.Debug -> Debug(state, controller, { graphics = true }) { index ->
+                                    desktop = controller.prepareDesktop(index)
+                                }
                             }
                         }
                     }
@@ -249,7 +251,9 @@ private fun EditSettings(settings: Settings, controller: WorkspaceController) {
     var buffers by remember(settings) { mutableStateOf(settings.buffers.toString()) }
     var modeId by remember(settings) { mutableStateOf(settings.displayModeId.toString()) }
     var seconds by remember(settings) { mutableStateOf(settings.benchmarkSeconds.toString()) }
+    var statistics by remember(settings) { mutableStateOf(settings.statisticsSeconds.toString()) }
     var keys by remember(settings) { mutableStateOf(settings.keyMap.entries.joinToString("\n") { "${it.key}=${it.value}" }) }
+    var env by remember(settings) { mutableStateOf(settings.guestEnvironment.entries.joinToString("\n") { "${it.key}=${it.value}" }) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Choose("运行方式", draft.runtime, RuntimeMode.entries, { it.label }) { draft = draft.copy(runtime = it) }
         Choose("显示路径", draft.display, DisplayPath.entries, { it.label }) { draft = draft.copy(display = it) }
@@ -260,9 +264,10 @@ private fun EditSettings(settings: Settings, controller: WorkspaceController) {
         OutlinedTextField(buffers, { buffers = it }, label = { Text("请求缓冲数") }, singleLine = true)
         OutlinedTextField(modeId, { modeId = it }, label = { Text("Android 显示模式 ID，0 自动") }, singleLine = true)
         OutlinedTextField(seconds, { seconds = it }, label = { Text("探针时长（秒）") }, singleLine = true)
+        OutlinedTextField(statistics, { statistics = it }, label = { Text("帧统计间隔（秒），0 关闭") }, singleLine = true)
         Option("异步栅栏", draft.acquireFence) { draft = draft.copy(acquireFence = it) }
         Option("全屏", draft.fullscreen) { draft = draft.copy(fullscreen = it) }
-        Option("HDR 请求（预设）", draft.hdr) { draft = draft.copy(hdr = it) }
+        Option("请求 Android HDR 显示模式", draft.hdr) { draft = draft.copy(hdr = it) }
         Choose("触控模式", draft.touch, TouchMode.entries, { it.label }) { draft = draft.copy(touch = it) }
         OutlinedTextField(keys, { keys = it }, label = { Text("硬件扫描码映射") },
             supportingText = { Text("每行一个 原码=目标码，目标 0 用于忽略") })
@@ -274,6 +279,9 @@ private fun EditSettings(settings: Settings, controller: WorkspaceController) {
         OutlinedTextField(draft.panvkIcd, { draft = draft.copy(panvkIcd = it) }, label = { Text("PanVK ICD 文件") })
         OutlinedTextField(draft.mesaEglVendor, { draft = draft.copy(mesaEglVendor = it) }, label = { Text("Mesa EGL vendor 文件") })
         Option("Fedora 桌面使用 AHB 直显", draft.desktopAhb) { draft = draft.copy(desktopAhb = it) }
+        Option("内层 Wayland 使用 DMA heap", draft.nestedDmaHeap) { draft = draft.copy(nestedDmaHeap = it) }
+        OutlinedTextField(env, { env = it }, label = { Text("客体环境变量") },
+            supportingText = { Text("每行一个 NAME=VALUE") })
         Button(onClick = {
             runCatching {
                 val mapping = keys.lineSequence().filter(String::isNotBlank).associate {
@@ -281,8 +289,14 @@ private fun EditSettings(settings: Settings, controller: WorkspaceController) {
                     require(sides.size == 2) { "检查扫描码映射" }
                     sides[0].trim().toInt() to sides[1].trim().toInt()
                 }
+                val variables = env.lineSequence().filter(String::isNotBlank).associate {
+                    val sides = it.split('=', limit = 2)
+                    require(sides.size == 2) { "检查客体环境变量" }
+                    sides[0].trim() to sides[1]
+                }
                 draft.copy(refreshHz = refresh.toInt(), frameCapHz = cap.toInt(), buffers = buffers.toInt(),
-                    keyMap = mapping, displayModeId = modeId.toInt(), benchmarkSeconds = seconds.toInt())
+                    keyMap = mapping, displayModeId = modeId.toInt(), benchmarkSeconds = seconds.toInt(),
+                    statisticsSeconds = statistics.toInt(), guestEnvironment = variables)
             }.onSuccess(controller::save).onFailure { controller.message(it.localizedMessage) }
         }) { Text("保存设置") }
     }
@@ -313,7 +327,8 @@ private fun Option(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGraphics: () -> Unit) {
+private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGraphics: () -> Unit,
+    onGuestPreset: (Int) -> Unit) {
     val importConfig = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(controller::profiles)
     }
@@ -337,7 +352,16 @@ private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGrap
         val profiles = state.settings.retainedProbeProfiles
         if (profiles.isNotEmpty()) {
             Choose("导入的 Probe 配置", preset, profiles.indices.toList(), { ProbePreset(profiles[it]).label }) { preset = it }
-            FilledTonalButton(onClick = { controller.applyPreset(preset) }) { Text("应用可用的显示参数") }
+            val entry = ProbePreset(profiles[preset])
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledTonalButton(onClick = { controller.applyPreset(preset) }) { Text("应用配置") }
+                Button(onClick = {
+                    if (entry.isGuest) onGuestPreset(preset) else {
+                        controller.applyPreset(preset)
+                        onGraphics()
+                    }
+                }, enabled = !entry.isGuest || (state.selected != null && !state.running)) { Text("运行配置") }
+            }
         }
         Text("设备桥接", style = MaterialTheme.typography.titleMedium)
         Text(BridgeKind.entries.joinToString(" · ") { it.label })

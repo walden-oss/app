@@ -118,18 +118,26 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    fun prepareDesktop(): DesktopSession? {
+    fun prepareDesktop(presetIndex: Int? = null): DesktopSession? {
         if (state.value.selected == null || session?.isActive == true) return null
-        return runCatching { DesktopSession(context, state.value.settings) }
+        val settings = state.value.settings
+        return runCatching {
+            val preset = presetIndex?.let { ProbePreset(settings.retainedProbeProfiles[it]) }
+            DesktopSession(context, preset?.applyTo(settings) ?: settings, preset)
+        }
             .onFailure { message(it.localizedMessage) }.getOrNull()
     }
 
-    fun startDesktop(desktop: DesktopSession) = start(desktop.command(), desktop)
+    fun startDesktop(desktop: DesktopSession) {
+        runCatching { desktop.command() }
+            .onSuccess { start(it, desktop) }
+            .onFailure { message(it.localizedMessage) }
+    }
 
     fun start(command: List<String> = listOf("/bin/sh", "-i"), desktop: DesktopSession? = null) {
         val distribution = state.value.selected ?: return
         if (session?.isActive == true || command.isEmpty()) return
-        val requested = state.value.settings.runtime
+        val requested = desktop?.settings?.runtime ?: state.value.settings.runtime
         state.update { it.copy(running = true, status = null, logs = "") }
         session = scope.launch(Dispatchers.IO) {
             try {
@@ -142,7 +150,11 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     val file = cpu?.let { File.createTempFile("cpu-", ".stat", context.cacheDir).apply { writeText(it) } }
                     var updater: Job? = null
                     val process = try {
-                        engines.getValue(mode).start(request.copy(cpuSnapshot = file)).start()
+                        val needsSoftware = mode == RuntimeMode.PRoot && desktop?.wantsMali == true &&
+                            !File("/dev/mali0").let { it.canRead() && it.canWrite() }
+                        if (needsSoftware) append("PRoot 使用 Mesa 软件渲染")
+                        val args = if (needsSoftware) checkNotNull(desktop).command(softwareFallback = true) else command
+                        engines.getValue(mode).start(request.copy(cpuSnapshot = file, command = args)).start()
                     } catch (error: Exception) {
                         file?.delete()
                         append(error.localizedMessage ?: "启动失败")

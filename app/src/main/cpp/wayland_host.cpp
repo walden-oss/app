@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include <android/native_window_jni.h>
+#include <android/log.h>
 #include <jni.h>
 #include <wayland-server.h>
 #include "xdg-shell-server.h"
@@ -46,9 +47,10 @@ struct Input {
 struct WindowTarget {
     ANativeWindow* window;
     explicit WindowTarget(ANativeWindow* source, int width, int height) : window(source) {
-        ANativeWindow_setBuffersGeometry(source, width, height, WINDOW_FORMAT_RGBX_8888);
+        if (source) ANativeWindow_setBuffersGeometry(source, width, height, WINDOW_FORMAT_RGBX_8888);
     }
     bool present(wl_shm_buffer* source) {
+        if (!window) return true;
         ANativeWindow_Buffer output{};
         if (ANativeWindow_lock(window, &output, nullptr)) return false;
         const int width = wl_shm_buffer_get_width(source), height = wl_shm_buffer_get_height(source);
@@ -136,6 +138,7 @@ public:
     const int signal = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     wl_event_source* input_source = nullptr;
     wl_event_source* frame_source = nullptr;
+    wl_event_source* stats_source = nullptr;
     std::mutex mutex;
     std::deque<Input> events;
     std::vector<SeatDevice*> seats;
@@ -147,12 +150,16 @@ public:
     bool caps = false, pointer_inside = false;
     bool button_down = false;
     Clock::time_point next_frame{};
-    size_t submitted = 0;
+    size_t submitted = 0, interval_shm = 0, interval_ahb = 0, interval_skipped = 0;
+    double interval_milliseconds = 0;
+    Clock::time_point last_stats = Clock::now();
+    const int stats_seconds;
     std::unique_ptr<WaylandAhb> ahb;
     std::unique_ptr<WaylandMemory> memory;
 
-    Host(ANativeWindow* window, int w, int h, int refresh, int cap, bool full, std::string map) :
+    Host(ANativeWindow* window, int w, int h, int refresh, int cap, bool full, std::string map, int stats) :
         target(window, w, h), width(w), height(h), hz(refresh), fullscreen(full), keymap(std::move(map)),
+        stats_seconds(stats),
         frame_interval(std::chrono::nanoseconds(1000000000LL / (cap > 0 ? cap : refresh))) {}
     ~Host() {
         if (display) wl_display_destroy_clients(display);
@@ -160,6 +167,7 @@ public:
         memory.reset();
         if (input_source) wl_event_source_remove(input_source);
         if (frame_source) wl_event_source_remove(frame_source);
+        if (stats_source) wl_event_source_remove(stats_source);
         if (display) wl_display_destroy(display);
         if (signal >= 0) close(signal);
     }
@@ -169,6 +177,7 @@ public:
     void commit(Surface& surface);
     void forget(Surface& surface);
     void frame();
+    void stats();
     void input(Input input);
     void enqueue(Input input) {
         std::lock_guard lock(mutex);
@@ -426,7 +435,10 @@ void Host::commit(Surface& surface) {
     wl_list_init(&surface.pending_callbacks);
     if (surface.attached) {
         surface.attached = false;
-        surface.ready.release();
+        if (surface.ready.resource) {
+            ++interval_skipped;
+            surface.ready.release();
+        }
         if (surface.pending.resource && surface.toplevel && surface.acknowledged) {
             if (!shown) {
                 shown = &surface;
@@ -445,13 +457,19 @@ void Host::commit(Surface& surface) {
 void Host::frame() {
     if (!shown) return;
     if (auto* resource = shown->ready.resource) {
+        auto started = Clock::now();
         if (auto* buffer = wl_shm_buffer_get(resource)) {
-            submitted += target.present(buffer);
+            if (target.present(buffer)) {
+                ++submitted;
+                ++interval_shm;
+            }
             shown->ready.release();
         } else if (ahb && ahb->present(resource)) {
             ++submitted;
+            ++interval_ahb;
             shown->ready.set(nullptr);
         } else shown->ready.release();
+        interval_milliseconds += std::chrono::duration<double, std::milli>(Clock::now() - started).count();
     }
     finish_callbacks(shown->active_callbacks, true);
     const auto now = Clock::now();
@@ -459,11 +477,29 @@ void Host::frame() {
     wl_display_flush_clients(display);
 }
 
+void Host::stats() {
+    const auto now = Clock::now();
+    const auto seconds = std::chrono::duration<double>(now - last_stats).count();
+    const auto frames = interval_shm + interval_ahb;
+    if (frames || interval_skipped) __android_log_print(ANDROID_LOG_INFO, "WorkspaceWayland",
+        "%dx%d %.1f submitted/s, SHM=%zu AHB=%zu superseded=%zu, %.2f ms/submit",
+        width, height, frames / seconds, interval_shm, interval_ahb, interval_skipped,
+        frames ? interval_milliseconds / frames : 0);
+    last_stats = now;
+    interval_shm = interval_ahb = interval_skipped = 0;
+    interval_milliseconds = 0;
+    wl_event_source_timer_update(stats_source, stats_seconds * 1000);
+}
+
 void Host::input(Input event) {
     if (event.type == Input::Stop) { wl_display_terminate(display); return; }
     if (!shown) return;
     uint32_t tick = serial(), when = timestamp();
     auto x = wl_fixed_from_double(event.x), y = wl_fixed_from_double(event.y);
+    if (event.type == Input::Cancel) {
+        auto pressed = keys;
+        for (auto key : pressed) input({Input::Key, 1, static_cast<int>(key), 0, 0});
+    }
     if (event.type == Input::Key) {
         if (event.action == 0) {
             if (!keys.insert(event.code).second) return;
@@ -528,6 +564,11 @@ bool Host::start(int listener) {
     }, this);
     frame_source = wl_event_loop_add_timer(loop, [](void* data) { static_cast<Host*>(data)->frame(); return 0; }, this);
     if (!input_source || !frame_source) return false;
+    if (stats_seconds > 0) {
+        stats_source = wl_event_loop_add_timer(loop, [](void* data) { static_cast<Host*>(data)->stats(); return 0; }, this);
+        if (!stats_source) return false;
+        wl_event_source_timer_update(stats_source, stats_seconds * 1000);
+    }
     return wl_global_create(display, &wl_compositor_interface, 4, this, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
         bind(client, data, v, id, wl_compositor_interface, compositor_methods);
     }) && wl_global_create(display, &xdg_wm_base_interface, 1, this, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
@@ -562,13 +603,13 @@ Host* active = nullptr;
 extern "C" JNIEXPORT jstring JNICALL
 Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobject surface, jstring socket_path,
     jstring ahb_path, jint width, jint height, jint hz, jint cap, jint buffers, jboolean acquire, jboolean fullscreen,
-    jstring keymap)
+    jstring keymap, jint stats_seconds)
 {
     std::unique_ptr<ANativeWindow, decltype(&ANativeWindow_release)> window(
-        ANativeWindow_fromSurface(env, surface), ANativeWindow_release);
-    if (!window) return env->NewStringUTF("Android Surface 不可用");
-    if (width <= 0) width = ANativeWindow_getWidth(window.get());
-    if (height <= 0) height = ANativeWindow_getHeight(window.get());
+        surface ? ANativeWindow_fromSurface(env, surface) : nullptr, ANativeWindow_release);
+    if (surface && !window) return env->NewStringUTF("Android Surface 不可用");
+    if (width <= 0) width = window ? ANativeWindow_getWidth(window.get()) : 1920;
+    if (height <= 0) height = window ? ANativeWindow_getHeight(window.get()) : 1280;
     const char* map = env->GetStringUTFChars(keymap, nullptr);
     std::string text = map ? map : "";
     if (map) env->ReleaseStringUTFChars(keymap, map);
@@ -586,8 +627,8 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
         if (listener >= 0) close(listener);
         return env->NewStringUTF("无法创建 Wayland 套接字");
     }
-    ANativeWindow_setFrameRate(window.get(), static_cast<float>(hz), ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
-    Host host(window.get(), width, height, hz, cap, fullscreen, std::move(text));
+    if (window) ANativeWindow_setFrameRate(window.get(), static_cast<float>(hz), ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+    Host host(window.get(), width, height, hz, cap, fullscreen, std::move(text), stats_seconds);
     if (!host.start(listener)) return env->NewStringUTF("Wayland 监听初始化失败");
     std::string memory_socket(address.sun_path);
     memory_socket = memory_socket.substr(0, memory_socket.find_last_of('/') + 1) + "shm";

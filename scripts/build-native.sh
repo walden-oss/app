@@ -49,7 +49,7 @@ done
 
 cxx="$sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++"
 "$cxx" -std=c++20 -Wall -Wextra -Werror -O2 -shared -fPIC -static-libstdc++ \
-    "$repo/app/src/main/cpp/display.cpp" "$repo/app/src/main/cpp/vulkan_display.cpp" \
+    "$repo/app/src/main/cpp/display.cpp" "$repo/app/src/main/cpp/vulkan_display.cpp" "$repo/app/src/main/cpp/vulkan_ahb.cpp" \
     -landroid -lnativewindow -lEGL -lGLESv2 -lvulkan -ldl \
     -o "$out/libworkspace_display.so"
 "$compiler" -std=c17 -Wall -Wextra -Werror -O2 -pie \
@@ -67,7 +67,7 @@ wayland-scanner private-code "$dmabuf" "$stage/linux-dmabuf.c"
 "$cxx" -std=c++20 -Wall -Wextra -Werror -O2 -shared -fPIC -static-libstdc++ \
     -I"$from/include" -I"$stage" "$repo/app/src/main/cpp/wayland_host.cpp" "$repo/app/src/main/cpp/wayland_ahb.cpp" \
     "$repo/app/src/main/cpp/wayland_memory.cpp" \
-    "$stage/xdg-shell.o" "$stage/linux-dmabuf.o" -L"$out" -lwayland-server -landroid -lnativewindow -ldl \
+    "$stage/xdg-shell.o" "$stage/linux-dmabuf.o" -L"$out" -lwayland-server -landroid -lnativewindow -ldl -llog \
     -Wl,-rpath,'$ORIGIN' \
     -o "$out/libworkspace_wayland.so"
 mkdir -p "$3"

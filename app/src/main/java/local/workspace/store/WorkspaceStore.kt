@@ -1,6 +1,7 @@
 package local.workspace.store
 
 import android.system.Os
+import android.os.Process
 import android.util.AtomicFile
 import local.workspace.model.Distribution
 import local.workspace.model.Settings
@@ -18,10 +19,17 @@ import java.util.zip.GZIPInputStream
 
 internal class WorkspaceStore(files: File) {
     private val settingsFile = AtomicFile(File(files, "workspace.json"))
+    private val oldProfiles = File(files, "profiles.json")
     private val distros = File(files, "distros").apply { mkdirs() }
 
-    fun settings(): Settings = if (!settingsFile.baseFile.isFile) Settings()
-        else Settings.decode(JSONObject(settingsFile.readFully().toString(Charsets.UTF_8)))
+    fun settings(): Settings {
+        if (settingsFile.baseFile.isFile || File(settingsFile.baseFile.path + ".bak").isFile)
+            return Settings.decode(JSONObject(settingsFile.readFully().toString(Charsets.UTF_8)))
+        if (!oldProfiles.isFile || oldProfiles.length() > 524288) return Settings()
+        val profiles = JSONObject(oldProfiles.readText()).getJSONArray("profiles")
+        require(profiles.length() in 1..500)
+        return Settings(retainedProbeProfiles = List(profiles.length()) { profiles.getJSONObject(it).toString() })
+    }
 
     @Synchronized
     fun save(settings: Settings) {
@@ -60,6 +68,7 @@ internal class WorkspaceStore(files: File) {
             require(listOf("bin/sh", "usr/bin/sh", "bin/bash", "usr/bin/bash").any {
                 Files.exists(root.resolve(it), NOFOLLOW_LINKS)
             }) { "此归档未包含 Linux 根文件系统的 shell" }
+            installGuestIdentity(root)
             Files.write(stage.resolve("metadata.json"), JSONObject().put("name", name.trim()).toString().toByteArray())
             Files.move(stage, distros.toPath().resolve(id), ATOMIC_MOVE)
             return Distribution(id, name.trim())
@@ -67,6 +76,25 @@ internal class WorkspaceStore(files: File) {
             if (Files.exists(stage, NOFOLLOW_LINKS)) {
                 Files.walk(stage).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
             }
+        }
+    }
+
+    private fun installGuestIdentity(root: Path) {
+        val directory = root.resolve("etc")
+        if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) return
+        val uid = Process.myUid()
+        val account = "workspace-$uid"
+        val passwd = directory.resolve("passwd")
+        val group = directory.resolve("group")
+        if (Files.isRegularFile(passwd, NOFOLLOW_LINKS)) {
+            val entries = Files.readAllLines(passwd)
+            if (entries.none { it.split(':').getOrNull(2) == uid.toString() })
+                Files.write(passwd, entries + "$account:x:$uid:$uid:Workspace Guest:/root:/bin/sh")
+        }
+        if (Files.isRegularFile(group, NOFOLLOW_LINKS)) {
+            val entries = Files.readAllLines(group)
+            if (entries.none { it.split(':').getOrNull(2) == uid.toString() })
+                Files.write(group, entries + "$account:x:$uid:")
         }
     }
 

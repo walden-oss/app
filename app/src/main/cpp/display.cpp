@@ -117,11 +117,14 @@ class Direct final : public Renderer {
     Submit submit;
     ASurfaceControl* layer = nullptr;
     std::vector<std::shared_ptr<Slot>> slots;
+    std::unique_ptr<BufferWriter> writer;
     int width, height, surface_width, surface_height;
     bool async;
 public:
-    Direct(ANativeWindow* window, int w, int h, int count, bool use_fence) :
+    Direct(ANativeWindow* window, int w, int h, int count, bool use_fence,
+        std::unique_ptr<BufferWriter> producer = {}) :
         submit(reinterpret_cast<Submit>(dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setBufferWithRelease"))),
+        writer(std::move(producer)),
         width(w), height(h), surface_width(ANativeWindow_getWidth(window)),
         surface_height(ANativeWindow_getHeight(window)), async(use_fence) {
         if (!submit) return;
@@ -132,7 +135,8 @@ public:
             desc.height = h;
             desc.layers = 1;
             desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
-            desc.usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
+            desc.usage = writer ? writer->usage() :
+                AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
             if (AHardwareBuffer_allocate(&desc, &slot->buffer)) return;
             slots.push_back(std::move(slot));
         }
@@ -150,14 +154,18 @@ public:
         if (!layer) return -1;
         const auto& slot = slots[index % slots.size()];
         if (!slot->retired()) return 0;
-        AHardwareBuffer_Desc desc{};
-        AHardwareBuffer_describe(slot->buffer, &desc);
-        void* memory;
-        if (AHardwareBuffer_lock(slot->buffer, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, &memory))
-            return -1;
-        color_rows(memory, width, height, desc.stride, index);
         int fence = -1;
-        if (AHardwareBuffer_unlock(slot->buffer, async ? &fence : nullptr)) return -1;
+        if (writer) {
+            if (!writer->fill(slot->buffer, index, async, fence)) return -1;
+        } else {
+            AHardwareBuffer_Desc desc{};
+            AHardwareBuffer_describe(slot->buffer, &desc);
+            void* memory;
+            if (AHardwareBuffer_lock(slot->buffer, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, &memory))
+                return -1;
+            color_rows(memory, width, height, desc.stride, index);
+            if (AHardwareBuffer_unlock(slot->buffer, async ? &fence : nullptr)) return -1;
+        }
         int release = slot->release.exchange(-2, std::memory_order_acq_rel);
         if (release >= 0) close(release);
         auto* transaction = ASurfaceTransaction_create();
@@ -190,6 +198,7 @@ Java_local_workspace_display_NativeDisplay_run(JNIEnv* env, jobject, jobject sur
     else if (path == 1) renderer = std::make_unique<Egl>(window.get(), width, height);
     else if (path == 2) renderer = std::make_unique<Software>(window.get(), width, height);
     else if (path == 4) renderer = vulkan_renderer(window.get(), width, height, count);
+    else if (path == 5) renderer = std::make_unique<Direct>(window.get(), width, height, count, acquire, vulkan_buffer_writer());
     else return env->NewStringUTF("Headless");
     renderer->actual_extent(width, height);
     auto begin = Clock::now();

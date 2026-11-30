@@ -6,15 +6,18 @@
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/memfd.h>
+#include <linux/magic.h>
 #include <linux/seccomp.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 static int send_fd(int socket, int fd)
@@ -95,6 +98,15 @@ static int request_memfd(const char *path, unsigned int uid, uint32_t flags)
         getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 && peer.uid == uid &&
         send(client, &flags, sizeof(flags), MSG_NOSIGNAL) == sizeof(flags)) fd = shm_receive(client);
     close(client);
+    if (fd >= 0) {
+        struct stat metadata;
+        struct statfs area;
+        if (fstat(fd, &metadata) || fstatfs(fd, &area) || !S_ISREG(metadata.st_mode) ||
+            area.f_type != TMPFS_MAGIC || fcntl(fd, F_GET_SEALS) < 0) {
+            close(fd);
+            fd = -1;
+        }
+    }
     return fd;
 }
 

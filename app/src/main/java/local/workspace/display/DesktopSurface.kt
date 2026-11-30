@@ -8,17 +8,20 @@ import android.view.SurfaceView
 import androidx.annotation.Keep
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import local.workspace.model.TouchMode
+import local.workspace.model.DisplayPath
 import local.workspace.runtime.DesktopSession
 import kotlin.concurrent.thread
 
 private class DesktopSurface(private val onReady: () -> Unit) {
     init { System.loadLibrary("workspace_wayland") }
     @Keep fun ready() = onReady()
-    external fun run(surface: Surface, socket: String, ahb: String, width: Int, height: Int, hz: Int,
-        cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String): String
+    external fun run(surface: Surface?, socket: String, ahb: String, width: Int, height: Int, hz: Int,
+        cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int): String
     external fun event(type: Int, action: Int, code: Int, x: Double, y: Double)
 
     companion object {
@@ -35,10 +38,37 @@ private class DesktopSurface(private val onReady: () -> Unit) {
 @Composable
 internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: (String) -> Unit) {
     val settings = session.settings
+    if (settings.display == DisplayPath.Headless) {
+        val view = LocalView.current
+        DisposableEffect(session) {
+            val stopped = java.util.concurrent.atomic.AtomicBoolean()
+            lateinit var host: DesktopSurface
+            host = DesktopSurface {
+                view.post {
+                    if (stopped.get()) host.event(DesktopSurface.STOP, 0, 0, 0.0, 0.0)
+                    else onReady()
+                }
+            }
+            val (width, height) = settings.dimensions ?: (1920 to 1280)
+            thread(name = "workspace-headless") {
+                val result = host.run(null, session.socket.path, "", width, height, settings.refreshHz,
+                    settings.frameCapHz, settings.buffers, false, true, session.keymap, settings.statisticsSeconds)
+                view.post { if (!stopped.get()) onEnd(result) }
+            }
+            onDispose {
+                stopped.set(true)
+                host.event(DesktopSurface.STOP, 0, 0, 0.0, 0.0)
+            }
+        }
+        return
+    }
     OutputWindow(settings)
     AndroidView(factory = { context ->
         object : SurfaceView(context) {
             @Volatile private var disposed = false
+            private var running = false
+            private var guestWidth = 0
+            private var guestHeight = 0
             private val host: DesktopSurface = DesktopSurface {
                 post {
                     if (!disposed) onReady()
@@ -55,20 +85,25 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
                 requestFocus()
                 holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) {
-                        val (width, height) = settings.dimensions ?: (0 to 0)
                         disposed = false
+                    }
+                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                        if (running || width < 1 || height < 1) return
+                        val (renderWidth, renderHeight) = settings.dimensions ?: (width to height)
+                        guestWidth = renderWidth
+                        guestHeight = renderHeight
+                        running = true
                         thread(name = "workspace-wayland") {
                             val result = try {
                                 host.run(holder.surface, session.socket.path, session.ahbSocket?.path.orEmpty(),
-                                    width, height, settings.refreshHz, settings.frameCapHz, settings.buffers,
-                                    settings.acquireFence, true, session.keymap)
+                                    renderWidth, renderHeight, settings.refreshHz, settings.frameCapHz, settings.buffers,
+                                    settings.acquireFence, true, session.keymap, settings.statisticsSeconds)
                             } catch (error: Exception) {
                                 error.localizedMessage ?: "Wayland 会话失败"
                             }
                             post { onEnd(result) }
                         }
                     }
-                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
                     override fun surfaceDestroyed(holder: SurfaceHolder) {
                         disposed = true
                         hostStop()
@@ -85,8 +120,14 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
                 return true
             }
 
+            override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+                super.onWindowFocusChanged(hasWindowFocus)
+                if (!hasWindowFocus) host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
+            }
+
             private fun motion(event: MotionEvent, index: Int, type: Int, action: Int, code: Int = 0) {
-                val (w, h) = settings.dimensions ?: (width to height)
+                val w = guestWidth.coerceAtLeast(1)
+                val h = guestHeight.coerceAtLeast(1)
                 host.event(type, action, code,
                     event.getX(index).toDouble() * w / width.coerceAtLeast(1),
                     event.getY(index).toDouble() * h / height.coerceAtLeast(1))

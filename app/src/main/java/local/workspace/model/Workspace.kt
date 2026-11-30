@@ -26,9 +26,10 @@ internal data class ExternalRootfs(val path: String, val user: String, val uid: 
 
 internal data class Distribution(val id: String, val name: String, val external: ExternalRootfs? = null,
     val release: GuestRelease? = external?.release, val preset: GuestPreset? = null,
-    val image: RootfsImage? = null, val storageId: String = id) {
+    val image: RootfsImage? = null, val storageId: String = id, val legacyLinks: Boolean = false) {
     val chrootOnly get() = external != null
-    val prootOnly get() = preset != null
+    val prootOnly get() = legacyLinks
+    val hasPresetUser get() = preset != null
     fun runtime(requested: RuntimeMode) = when {
         chrootOnly -> RuntimeMode.Chroot
         prootOnly -> RuntimeMode.PRoot

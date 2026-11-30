@@ -2,7 +2,7 @@ package local.workspace.preset
 
 import android.content.Context
 import local.workspace.model.Distribution
-import local.workspace.runtime.PRootEngine
+import local.workspace.runtime.RootlessEngine
 import local.workspace.runtime.SessionHandle
 import local.workspace.runtime.SessionRequest
 import local.workspace.terminal.TerminalBuffer
@@ -10,7 +10,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-internal class PresetInstaller(private val context: Context, private val proot: PRootEngine) {
+internal class PresetInstaller(private val context: Context, private val proot: RootlessEngine) {
     @Volatile private var pty: SessionHandle? = null
 
     fun resize(rows: Int, columns: Int) {

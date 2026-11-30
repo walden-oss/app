@@ -19,38 +19,72 @@ mkdir -p "$out"
 
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-origin=${WORKSPACE_PACKAGE_MIRROR:-https://packages.termux.dev/apt/termux-main}
-fetch() {
-    curl -fsSL --retry 2 "$origin/$1" -o "$stage/package.deb"
-    printf '%s  %s\n' "$2" "$stage/package.deb" | sha256sum -c -
-    dpkg-deb -x "$stage/package.deb" "$stage/extracted"
+native="$repo/app/src/main/cpp/rootless"
+"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -fPIE -pie -Wl,-z,relro,-z,now \
+    "$native/supervisor.c" "$native/syscalls.c" "$native/path.c" "$native/exec.c" "$native/proc.c" "$native/links.c" "$native/ipc.c" "$native/queues.c" \
+    -o "$out/libwalden_rootless.so"
+"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -fPIE -ffreestanding -fno-stack-protector -nostdlib \
+    -Wl,--no-dynamic-linker,-e,_start -pie "$native/loader.c" -o "$out/libwalden_elf.so"
+rm -f -- "$out/libworkspace_proot.so" "$out/libworkspace_proot_loader.so" "$out/libworkspace_talloc.so" \
+    "$out/libandroid-shmem.so" "$out/libandroid-support.so" "$out/libffi.so"
+
+fetch_source() {
+    curl -fsSL --retry 2 "$1" -o "$stage/$2"
+    printf '%s  %s\n' "$3" "$stage/$2" | sha256sum -c -
 }
-fetch pool/main/p/proot/proot_5.1.107.102_aarch64.deb \
-    10a394b585c2fc2b2c8502544f4e5f1be581dc8bfff79e8ba62f16207423e030
-fetch pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb \
-    556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7
-fetch pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb \
-    0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
-fetch pool/main/libw/libwayland/libwayland_1.26.0_aarch64.deb \
-    f03ea02f7d523399514e2463c5459dab234b802bbda41a61c0340b4011dc773d
-fetch pool/main/libf/libffi/libffi_3.8.2_aarch64.deb \
-    24e32ef321a2c8969cece066422d94928b1062f8fb4ed44b2e3d55bd85903863
-fetch pool/main/liba/libandroid-support/libandroid-support_29-1_aarch64.deb \
-    f2f145d6135ad4843ac9670153be3e3944dc1e6f1736d46d2306c28f2b86f517
-from="$stage/extracted/data/data/com.termux/files/usr"
-install -m 755 "$from/bin/proot" "$out/libworkspace_proot.so"
-install -m 755 "$from/libexec/proot/loader" "$out/libworkspace_proot_loader.so"
-install -m 755 "$from/lib/libtalloc.so.2" "$out/libworkspace_talloc.so"
-install -m 755 "$from/lib/libandroid-shmem.so" "$out/libandroid-shmem.so"
-for library in libwayland-server.so libandroid-support.so libffi.so; do
-    install -m 755 "$from/lib/$library" "$out/$library"
-    patchelf --set-rpath '$ORIGIN' "$out/$library"
-done
-patchelf --set-soname libworkspace_talloc.so "$out/libworkspace_talloc.so"
-patchelf --replace-needed libtalloc.so.2 libworkspace_talloc.so "$out/libworkspace_proot.so"
-for binary in libworkspace_proot.so libworkspace_talloc.so libandroid-shmem.so; do
-    patchelf --set-rpath '$ORIGIN' "$out/$binary"
-done
+fetch_source 'https://github.com/libffi/libffi/releases/download/v3.8.0/libffi-3.8.0.tar.gz' libffi.tar.gz \
+    7da3e2d9a171eb0a038f592ecad3ff2bb2550f3496d87b3b29ad0cf4430c0db4
+fetch_source 'https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.26.0/downloads/wayland-1.26.0.tar.xz' wayland.tar.xz \
+    64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3
+tar -xzf "$stage/libffi.tar.gz" -C "$stage"
+tar -xJf "$stage/wayland.tar.xz" -C "$stage"
+ffi="$stage/libffi-3.8.0"
+wayland="$stage/wayland-1.26.0"
+toolchain=$(dirname "$compiler")
+(
+    cd "$ffi"
+    CC="$compiler" AR="$toolchain/llvm-ar" RANLIB="$toolchain/llvm-ranlib" CFLAGS="-O2 -fPIC" \
+        ./configure --host=aarch64-linux-android --disable-shared --enable-static --disable-docs \
+        --disable-multi-os-directory --prefix="$stage/ffi-installed" > "$stage/ffi-configure.log"
+    make -j2 install > "$stage/ffi-make.log"
+)
+cat > "$stage/config.h" <<'EOF'
+#define HAVE_SYS_PRCTL_H 1
+#define HAVE_ACCEPT4 1
+#define HAVE_MKOSTEMP 1
+#define HAVE_POSIX_FALLOCATE 1
+#define HAVE_PRCTL 1
+#define HAVE_MEMFD_CREATE 1
+#define HAVE_MREMAP 1
+#define HAVE_STRNDUP 1
+#define HAVE_GETTID 1
+#define HAVE_XUCRED_CR_PID 0
+#define HAVE_BROKEN_MSG_CMSG_CLOEXEC 0
+EOF
+sed -e 's/@WAYLAND_VERSION@/1.26.0/g' -e 's/@WAYLAND_VERSION_MAJOR@/1/g' \
+    -e 's/@WAYLAND_VERSION_MINOR@/26/g' -e 's/@WAYLAND_VERSION_MICRO@/0/g' \
+    "$wayland/src/wayland-version.h.in" > "$stage/wayland-version.h"
+cp -- "$stage/config.h" "$wayland/config.h"
+host_expat=()
+if [[ -n ${WORKSPACE_HOST_EXPAT:-} ]]; then
+    host_expat=(-I"$WORKSPACE_HOST_EXPAT/include" -L"$WORKSPACE_HOST_EXPAT/lib/$(cc -dumpmachine)")
+fi
+scanner="$stage/wayland-scanner"
+cc -O2 -I"$stage" -I"$wayland/src" "${host_expat[@]}" \
+    "$wayland/src/scanner.c" "$wayland/src/wayland-util.c" -lexpat -o "$scanner"
+core="$wayland/protocol/wayland.xml"
+"$scanner" server-header "$core" "$stage/wayland-server-protocol.h"
+"$scanner" server-header -c "$core" "$stage/wayland-server-protocol-core.h"
+"$scanner" public-code "$core" "$stage/wayland-protocol.c"
+"$compiler" -O2 -shared -fPIC -fvisibility=hidden -include "$stage/config.h" \
+    -I"$stage" -I"$wayland/src" -I"$stage/ffi-installed/include" \
+    "$wayland/src/connection.c" "$wayland/src/wayland-os.c" "$wayland/src/wayland-util.c" \
+    "$wayland/src/wayland-server.c" "$wayland/src/wayland-shm.c" "$wayland/src/event-loop.c" \
+    "$stage/wayland-protocol.c" "$stage/ffi-installed/lib/libffi.a" -lm \
+    -Wl,--exclude-libs,libffi.a,-soname,libwayland-server.so -o "$out/libwayland-server.so"
+mkdir -p "$3"
+install -m 644 "$ffi/LICENSE" "$3/libffi-LICENSE"
+install -m 644 "$wayland/COPYING" "$3/wayland-LICENSE"
 
 cxx="$sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++"
 "$cxx" -std=c++20 -Wall -Wextra -Werror -O2 -shared -fPIC -static-libstdc++ \
@@ -77,18 +111,18 @@ install -m 644 "$vterm/LICENSE" "$3/libvterm-LICENSE"
 protocols=${WORKSPACE_WAYLAND_PROTOCOLS:-/usr/share/wayland-protocols}
 xdg="$protocols/stable/xdg-shell/xdg-shell.xml"
 dmabuf=$(find "$protocols" -name linux-dmabuf-v1.xml -o -name linux-dmabuf-unstable-v1.xml | head -n 1)
-wayland-scanner server-header "$xdg" "$stage/xdg-shell-server.h"
-wayland-scanner private-code "$xdg" "$stage/xdg-shell.c"
+"$scanner" server-header "$xdg" "$stage/xdg-shell-server.h"
+"$scanner" private-code "$xdg" "$stage/xdg-shell.c"
 text_input="$protocols/unstable/text-input/text-input-unstable-v3.xml"
-wayland-scanner server-header "$text_input" "$stage/text-input-v3-server.h"
-wayland-scanner private-code "$text_input" "$stage/text-input-v3.c"
-wayland-scanner server-header "$dmabuf" "$stage/linux-dmabuf-server.h"
-wayland-scanner private-code "$dmabuf" "$stage/linux-dmabuf.c"
-"$compiler" -I"$from/include" -fPIC -c "$stage/xdg-shell.c" -o "$stage/xdg-shell.o"
-"$compiler" -I"$from/include" -fPIC -c "$stage/text-input-v3.c" -o "$stage/text-input-v3.o"
-"$compiler" -I"$from/include" -fPIC -c "$stage/linux-dmabuf.c" -o "$stage/linux-dmabuf.o"
+"$scanner" server-header "$text_input" "$stage/text-input-v3-server.h"
+"$scanner" private-code "$text_input" "$stage/text-input-v3.c"
+"$scanner" server-header "$dmabuf" "$stage/linux-dmabuf-server.h"
+"$scanner" private-code "$dmabuf" "$stage/linux-dmabuf.c"
+"$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/xdg-shell.c" -o "$stage/xdg-shell.o"
+"$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/text-input-v3.c" -o "$stage/text-input-v3.o"
+"$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/linux-dmabuf.c" -o "$stage/linux-dmabuf.o"
 "$cxx" -std=c++20 -Wall -Wextra -Werror -O2 -shared -fPIC -static-libstdc++ \
-    -I"$from/include" -I"$stage" "$repo/app/src/main/cpp/wayland_host.cpp" "$repo/app/src/main/cpp/wayland_ahb.cpp" \
+    -I"$wayland/src" -I"$stage" "$repo/app/src/main/cpp/wayland_host.cpp" "$repo/app/src/main/cpp/wayland_ahb.cpp" \
     "$repo/app/src/main/cpp/wayland_memory.cpp" \
     "$stage/xdg-shell.o" "$stage/text-input-v3.o" "$stage/linux-dmabuf.o" -L"$out" -lwayland-server -landroid -lnativewindow -ldl -llog \
     -Wl,-rpath,'$ORIGIN' \

@@ -94,7 +94,7 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
     }
 }
 
-internal class PRootEngine(private val context: Context) : GuestEngine {
+internal class RootlessEngine(private val context: Context) : GuestEngine {
     override val mode = RuntimeMode.PRoot
     override fun start(request: SessionRequest): ProcessBuilder = build(request, interactive = true)
 
@@ -104,64 +104,57 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
         require(!request.distribution.chrootOnly) { tr(R.string.text_this_root_filesystem_supports_chroot_only) }
         val bin = File(context.applicationInfo.nativeLibraryDir)
         val uid = Process.myUid()
+        val identity = if (request.ordinaryUser) uid else 0
         val arguments = buildList {
             if (interactive) addAll(listOf(File(bin, "libworkspace_pty.so").path, "--framed"))
-            addAll(listOf(File(bin, "libworkspace_proot.so").path, "--kill-on-exit", "--sysvipc"))
-            if (request.distribution.prootOnly) add("--link2symlink")
-            add(if (request.ordinaryUser) "--change-id=$uid:$uid" else "-0")
-            addAll(listOf("-r", request.rootfs.path, "-w", request.workingDirectory))
+            add(File(bin, "libwalden_rootless.so").path)
+            addAll(listOf("--root", request.rootfs.path, "--cwd", request.workingDirectory,
+                "--loader", File(bin, "libwalden_elf.so").path, "--temp", context.cacheDir.path,
+                "--uid", identity.toString(), "--gid", identity.toString()))
         }.toMutableList()
-        // PRoot uses the application's Android credentials for PTY access.
-        for (node in listOf("null", "zero", "random", "urandom", "tty", "ptmx", "pts")) {
-            arguments += listOf("-b", "/dev/$node")
+        fun mount(target: String, source: File) {
+            arguments += listOf("--mount", target, source.path)
+        }
+        for (node in listOf("null", "zero", "full", "random", "urandom", "tty", "ptmx", "pts")) {
+            val device = File("/dev", node)
+            if (runCatching { Os.lstat(device.path) }.isSuccess) mount(device.path, device)
         }
         val shm = File(request.rootfs.parentFile, "shm")
         val sharedMemory = shm.takeIf { it.isDirectory || it.mkdir() }
-        sharedMemory?.let { arguments += listOf("-b", "${it.path}:/dev/shm!") }
+        sharedMemory?.let { mount("/dev/shm", it) }
         arguments += mountTable(request.rootfs, sharedMemory)
-        if (File("/proc/cpuinfo").canRead()) arguments += listOf("-b", "/proc/cpuinfo")
-        if (File("/proc/self/fd").canRead()) {
-            arguments += listOf("-b", "/proc/self/fd:/dev/fd!", "-b", "/proc/self/fd:/proc/self/fd!")
-            for ((index, name) in listOf("stdin", "stdout", "stderr").withIndex()) {
-                arguments += listOf("-b", "/proc/self/fd/$index:/dev/$name!")
-            }
-        }
-        request.procSnapshot?.listFiles()?.forEach { file ->
-            arguments += listOf("-b", "${file.path}:/proc/${file.name}")
+        request.procSnapshot?.listFiles()?.filter(File::isFile)?.forEach { file ->
+            mount("/proc/${file.name}", file)
         }
         request.desktop?.let {
-            arguments += listOf("-b", "${it.storage.path}:/run/user/0!",
-                "-b", "${it.storage.path}/.X11-unix:/tmp/.X11-unix!")
-            if (it.hasDevices) arguments += listOf("-b", "${it.storage.path}/workspace-host:/tmp/workspace-host!")
+            mount("/run/user/0", it.storage)
+            mount("/tmp/.X11-unix", File(it.storage, ".X11-unix"))
+            if (it.hasDevices) mount("/tmp/workspace-host", File(it.storage, "workspace-host"))
         }
         request.systemBus?.let {
-            arguments += listOf("-b", "${it.directory.path}:${SystemBusBridge.guestDirectory}",
-                "-b", "${it.runtime.path}:/run/dbus")
+            mount(SystemBusBridge.guestDirectory, it.directory)
+            mount("/run/dbus", it.runtime)
         }
         request.desktop?.takeIf { desktop -> desktop.gpuDevice?.let { File(it).canWrite() } == true }
-            ?.stagePRootDriver()?.let { arguments += listOf("-b", "${it.path}:/tmp/workspace-driver!") }
-        val mali = File("/dev/mali0")
-        if (request.desktop?.wantsMali == true && mali.canRead() && mali.canWrite())
-            arguments += listOf("-b", mali.path)
-        val kgsl = File("/dev/kgsl-3d0")
-        if (request.desktop?.wantsKgsl == true && kgsl.canRead() && kgsl.canWrite())
-            arguments += listOf("-b", kgsl.path)
-        val heap = File("/dev/dma_heap/system")
-        if (request.desktop?.wantsDmaHeap == true && heap.canRead() && heap.canWrite())
-            arguments += listOf("-b", heap.path)
+            ?.stagePRootDriver()?.let { mount("/tmp/workspace-driver", it) }
+        fun mountDevice(path: String, enabled: Boolean) {
+            val device = File(path)
+            if (enabled && device.canRead() && device.canWrite()) mount(path, device)
+        }
+        mountDevice("/dev/mali0", request.desktop?.wantsMali == true)
+        mountDevice("/dev/kgsl-3d0", request.desktop?.wantsKgsl == true)
+        mountDevice("/dev/dma_heap/system", request.desktop?.wantsDmaHeap == true)
+        arguments += "--"
         return ProcessBuilder(arguments + (request.systemBus?.wrap(request.command) ?: request.command)).redirectErrorStream(true).apply {
             environment().apply {
                 clear()
-                put("PROOT_LOADER", File(bin, "libworkspace_proot_loader.so").path)
-                put("PROOT_TMP_DIR", context.cacheDir.path)
-                put("PROOT_NO_SECCOMP", "1")
                 put("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin")
                 put("HOME", if (request.ordinaryUser) "/home/workspace-$uid" else "/root")
                 put("USER", if (request.ordinaryUser) "workspace-$uid" else "root")
                 put("LOGNAME", getValue("USER"))
                 put("TERM", "xterm-256color")
                 put("LANG", "C.UTF-8")
-                put("container", "workspace-proot")
+                put("container", "walden-rootless")
             }
         }
     }
@@ -175,16 +168,16 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
         val table = AtomicFile(File(storage, "proc-mounts"))
         val info = AtomicFile(File(storage, "proc-mountinfo"))
         writeMountTable(table, mounts.joinToString("\n", postfix = "\n") { (name, target, _) ->
-            "$name $target proot rw,nosuid,nodev 0 0"
+            "$name $target walden-rootless rw,nosuid,nodev 0 0"
         })
         writeMountTable(info, mounts.mapIndexed { index, (name, target, source) ->
             val device = Os.stat(source.path).st_dev
             val major = (device shr 8 and 0xfff) or (device shr 32 and 0xfffff000)
             val minor = (device and 0xff) or (device shr 12 and 0xffffff00)
-            "${index + 1} ${if (index == 0) 0 else 1} $major:$minor / $target rw,nosuid,nodev - proot $name rw"
+            "${index + 1} ${if (index == 0) 0 else 1} $major:$minor / $target rw,nosuid,nodev - walden-rootless $name rw"
         }.joinToString("\n", postfix = "\n"))
-        return listOf("-b", "${table.baseFile.path}:/proc/mounts!",
-            "-b", "${table.baseFile.path}:/proc/self/mounts!", "-b", "${info.baseFile.path}:/proc/self/mountinfo!")
+        return listOf("--mount", "/proc/mounts", table.baseFile.path,
+            "--mount", "/proc/mountinfo", info.baseFile.path)
     }
 
     private fun writeMountTable(file: AtomicFile, contents: String) {

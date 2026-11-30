@@ -52,16 +52,15 @@ and explains where to work on the runtime, Wayland host and Android bridges.
 | [Writing a preset](docs/presets.md) | Manifest fields, launch actions and installation recovery |
 | [Display, graphics and input](docs/display-and-input.md) | Wayland, Mesa, keyboard mapping and render measurements |
 | [Device bridges](docs/device-bridges.md) | Audio, camera, USB, clipboard and Android status |
-| [Compatibility](docs/compatibility.md) | Verified commands, PRoot differences and device constraints |
+| [Compatibility](docs/compatibility.md) | Verified commands, runtime capabilities and device constraints |
 | [Test history](docs/release-audit.md) | Earlier device measurements and integration checks |
 
 ## Credits
 
 - [Termux:X11](https://github.com/termux/termux-x11) for input handling and
   Android display ideas.
-- [Termux PRoot](https://github.com/termux/proot) for the executable used by
-  Walden's rootless runtime. [PRoot-Distro](https://github.com/termux/proot-distro)
-  is a reference for distribution management and compatibility.
+- Rootless behavior and distribution management references.
+  [Termux PRoot](https://github.com/termux/proot), [PRoot-Distro](https://github.com/termux/proot-distro)
 - [LFDev's Mesa for Android Container](https://github.com/lfdevs/mesa-for-android-container)
   for Mesa builds that Walden's driver manager can install.
 - [Piperella](https://github.com/Piperella/Piperella-Wayland-Compositor) for

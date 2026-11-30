@@ -30,7 +30,7 @@ import local.workspace.runtime.ChrootEngine
 import local.workspace.runtime.DesktopSession
 import local.workspace.runtime.GuestReadiness
 import local.workspace.runtime.ReadinessReport
-import local.workspace.runtime.PRootEngine
+import local.workspace.runtime.RootlessEngine
 import local.workspace.runtime.SessionHandle
 import local.workspace.runtime.SessionRequest
 import local.workspace.store.WorkspaceStore
@@ -114,13 +114,13 @@ internal data class DriverCatalog(
 
 internal class WorkspaceController(private val context: Context) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val store = WorkspaceStore(context.filesDir)
+    private val store = WorkspaceStore(context.filesDir, File(context.applicationInfo.nativeLibraryDir))
     private val depot = MesaDepot(context.filesDir)
     private val fonts = FontDepot(context.filesDir)
     private val onlinePalettes = OnlinePaletteDepot()
     private val rootfsDepot = RootfsDepot()
     private val chroot = ChrootEngine(context)
-    private val proot = PRootEngine(context)
+    private val proot = RootlessEngine(context)
     private val engines = listOf(chroot, proot).associateBy { it.mode }
     private val installer = PresetInstaller(context, proot)
     private val guestReadiness = GuestReadiness(context.cacheDir)
@@ -707,7 +707,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             val result = try {
                 runInterruptible(Dispatchers.IO) {
                     store.ensurePresetUser(distribution)
-                    val request = SessionRequest(distribution, store.rootfs(distribution), ordinaryUser = distribution.prootOnly)
+                    val request = SessionRequest(distribution, store.rootfs(distribution), ordinaryUser = distribution.hasPresetUser)
                     val legacy = if (distribution.preset == null)
                         current.settings.niriProgram to current.settings.niriConfig else null
                     guestReadiness.inspect(engines.getValue(mode), request, distribution.preset?.launchActions.orEmpty(), legacy)
@@ -780,14 +780,16 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             var systemBus: SystemBusBridge? = null
             try {
                 store.ensurePresetUser(distribution)
-                if (devices.status && !admin) {
+                val startsRootless = requested == RuntimeMode.PRoot ||
+                    (requested == RuntimeMode.Auto && !rootConfirmed)
+                if (devices.status && (!admin || startsRootless)) {
                     systemBus = runCatching {
                         SystemBusBridge(context, distribution.external?.uid ?: android.os.Process.myUid(), access::radioSnapshot)
                     }
                         .onFailure { append(tr(R.string.text_device_bridge_failed_to_start_1, it.localizedMessage.orEmpty())) }
                         .getOrNull()
                 }
-                val ordinary = distribution.prootOnly && desktop == null && !admin
+                val ordinary = distribution.hasPresetUser && desktop == null && !admin
                 val workingDirectory = terminalCommand?.workingDirectory ?: when {
                     ordinary -> "/home/workspace-${android.os.Process.myUid()}"
                     admin -> "/root"

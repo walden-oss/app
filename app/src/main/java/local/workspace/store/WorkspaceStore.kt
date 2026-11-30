@@ -19,17 +19,16 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
-import java.nio.file.FileSystemException
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
 internal data class SessionLogEntry(val time: Long, val distribution: String, val text: String)
 
-internal class WorkspaceStore(files: File) {
+internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
     private val appearanceFile = AtomicFile(File(files, "appearance.json"))
     private val probeFile = AtomicFile(File(files, "probe-settings.json"))
     private val settingsFile = AtomicFile(File(files, "workspace.json"))
@@ -222,10 +221,12 @@ internal class WorkspaceStore(files: File) {
             }
             val storageId = info.optString("storageId", it.name)
             require(validId(storageId))
-            val release = if (external != null) external.release else GuestRelease.read(File(distros, "$storageId/rootfs"))
+            val root = File(distros, "$storageId/rootfs")
+            val release = if (external != null) external.release else GuestRelease.read(root)
+            val legacyLinks = external == null && Files.isDirectory(File(root, ".l2s").toPath(), NOFOLLOW_LINKS)
             Distribution(it.name, info.getString("name"), external, release,
                 info.optJSONObject("preset")?.let(GuestPreset::decode),
-                info.optJSONObject("image")?.let(RootfsImage::decode), storageId)
+                info.optJSONObject("image")?.let(RootfsImage::decode), storageId, legacyLinks)
         }
         .sortedBy { it.name.lowercase() }
 
@@ -418,7 +419,7 @@ internal class WorkspaceStore(files: File) {
     }
 
     fun ensurePresetUser(distribution: Distribution) {
-        if (!distribution.prootOnly) return
+        if (!distribution.hasPresetUser) return
         val root = rootfs(distribution).toPath()
         val temporary = root.resolve("tmp")
         if (Files.isDirectory(temporary, NOFOLLOW_LINKS)) Os.chmod(temporary.toString(), 0x3ff)
@@ -450,8 +451,13 @@ internal class WorkspaceStore(files: File) {
         }
         if (Files.isRegularFile(group, NOFOLLOW_LINKS)) {
             val entries = Files.readAllLines(group)
-            if (entries.none { it.split(':').getOrNull(2) == uid.toString() })
-                Files.write(group, entries + "$account:x:$uid:")
+            val ids = entries.mapNotNull { it.split(':').getOrNull(2)?.toIntOrNull() }.toSet()
+            val names = entries.map { it.substringBefore(':') }.toSet()
+            val additions = buildList {
+                if (uid !in ids && account !in names) add("$account:x:$uid:")
+                if (3003 !in ids && "android-inet" !in names) add("android-inet:x:3003:")
+            }
+            if (additions.isNotEmpty()) Files.write(group, entries + additions)
         }
     }
 
@@ -489,15 +495,48 @@ internal class WorkspaceStore(files: File) {
                 }
             }
         }
-        for ((destination, origin) in pendingLinks) {
-            safeParents(root, destination.parent)
-            safeParents(root, origin.parent)
-            require(Files.isRegularFile(origin, NOFOLLOW_LINKS)) { tr(R.string.text_invalid_hard_link_target) }
-            try {
-                Files.createLink(destination, origin)
-            } catch (_: FileSystemException) {
-                Files.copy(origin, destination, COPY_ATTRIBUTES)
+        restoreHardLinks(root, pendingLinks)
+    }
+
+    private fun restoreHardLinks(root: Path, pending: List<Pair<Path, Path>>) {
+        if (pending.isEmpty()) return
+        val links = pending.toMap()
+        require(links.size == pending.size) { tr(R.string.text_invalid_hard_link_target) }
+        val sources = links.mapValues { (_, origin) ->
+            var target = origin
+            val visited = mutableSetOf<Path>()
+            while (target in links) {
+                require(visited.add(target)) { tr(R.string.text_invalid_hard_link_target) }
+                target = links.getValue(target)
             }
+            safeParents(root, target.parent)
+            require(Files.isRegularFile(target, NOFOLLOW_LINKS)) { tr(R.string.text_invalid_hard_link_target) }
+            target
+        }
+        val helper = File(nativeDirectory, "libwalden_rootless.so")
+        val process = ProcessBuilder(helper.path, "--archive-links", root.toString())
+            .redirectErrorStream(true).start()
+        try {
+            val write = runCatching {
+                process.outputStream.buffered().use { output ->
+                    for ((destination, source) in sources) {
+                        require(!Files.exists(destination, NOFOLLOW_LINKS)) { tr(R.string.text_invalid_hard_link_target) }
+                        for (entry in listOf(source, destination)) {
+                            output.write(root.relativize(entry).toString().encodeToByteArray())
+                            output.write(0)
+                        }
+                    }
+                }
+            }
+            check(process.waitFor(90, TimeUnit.SECONDS)) { tr(R.string.text_invalid_hard_link_target) }
+            check(process.exitValue() == 0) {
+                process.inputStream.bufferedReader().use { it.readText().trim() }.ifEmpty {
+                    tr(R.string.text_invalid_hard_link_target)
+                }
+            }
+            write.getOrThrow()
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
         }
     }
 

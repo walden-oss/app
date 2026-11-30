@@ -5,7 +5,7 @@ Build on a Linux host with JDK 17, Gradle 9.4.1, Android SDK platform
 ARM64. The following commands install the Debian or Ubuntu host dependencies and build the APK.
 
 ```sh
-sudo apt-get install curl dpkg-dev patchelf patch libwayland-bin wayland-protocols libxkbcommon0 xkb-data python3
+sudo apt-get install build-essential curl libexpat1-dev patch wayland-protocols libxkbcommon0 xkb-data python3
 gradle :app:assembleDebug
 ```
 
@@ -34,9 +34,10 @@ The UI uses [Material 3 Expressive](https://m3.material.io/blog/building-with-m3
 The Chroot runner uses a private mount namespace, detaches the old root,
 and mounts a curated set of character devices. It limits process
 visibility and includes capability, seccomp and Landlock controls.
-Do not add raw block devices or Android system partitions to the guest
-mounts. PRoot runs under the Android application UID and uses a separate
-packaged executable.
+The rootless launcher runs under the Android application UID. Its ARM64 ELF
+loader and syscall translation live in `app/src/main/cpp/rootless`. Both
+runtimes expose selected character devices. Raw Android block devices and
+system partitions remain outside the guest.
 
 ## Third-party sources
 
@@ -50,17 +51,32 @@ and provide the corresponding source and build scripts. Third-party
 component notices retain their own terms.
 [FSF license compatibility](https://www.gnu.org/licenses/license-list.html#apache2)
 
-- [Termux PRoot v5.1.107.102](https://github.com/termux/proot/tree/v5.1.107.102)
-  and its [Termux build recipe](https://github.com/termux/termux-packages/tree/master/packages/proot).
-  Walden runs it as a separate executable.
-- [Termux package recipes](https://github.com/termux/termux-packages/tree/master/packages)
-  for libtalloc, libandroid-shmem, libwayland, libffi and libandroid-support.
-  The [Wayland source](https://gitlab.freedesktop.org/wayland/wayland)
-  and [protocol definitions](https://gitlab.freedesktop.org/wayland/wayland-protocols)
-  come from freedesktop.org.
+- Wayland 1.26.0 and libffi 3.8.0 build from their upstream source releases.
+  The build also generates C protocol bindings from the host's
+  wayland-protocols XML. [Wayland](https://wayland.freedesktop.org/releases.html),
+  [libffi](https://github.com/libffi/libffi/releases/tag/v3.8.0),
+  [Wayland Protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols)
 - [libvterm](https://www.leonerd.org.uk/code/libvterm/),
   [dbus-fast](https://github.com/Bluetooth-Devices/dbus-fast) and
   [msgpack-python](https://github.com/msgpack/msgpack-python).
   Their notices are included in the APK's assets.
 - [Shizuku's service icon](https://github.com/RikkaApps/Shizuku/blob/2650830c/manager/src/main/res/mipmap-xxhdpi/ic_launcher.png)
   identifies the Android service in the device settings.
+
+
+## Legacy graphics protocol
+
+The Wayland host is implemented in Walden. Its optional AHB route retains
+the wire name `piperella_dmabuf_acquire_v1`, the socket name
+`piperella-wayland-0`, and the environment variable `PIPERELLA_AHB_SOCKET`
+for legacy custom Mesa deployments. The preset importer also recognizes
+the old value `piperella-ahb`. These strings are compatibility identifiers.
+
+## Rootless syscall checks
+
+Build `tests/runtime/guest-syscalls.c` with the Android ARM64 NDK clang
+using `-ffreestanding -nostdlib -fno-stack-protector -Wl,--no-dynamic-linker -pie`.
+Place the executable in a temporary guest's `/tmp` and run it through
+Walden's rootless launcher. The test exits with a nonzero status on the
+first failure. It exercises anonymous file publication, Unix socket
+names and peer credentials, and the three System V IPC object types.

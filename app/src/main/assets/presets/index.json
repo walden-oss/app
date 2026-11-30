@@ -21,6 +21,7 @@
         "foot",
         "fuzzel",
         "dbus-daemon",
+        "python3",
         "mesa-dri-drivers",
         "dejavu-sans-fonts",
         "xkeyboard-config",

@@ -19,6 +19,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
+#include <sys/random.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -582,8 +583,13 @@ static int supervise(int container, const struct options *options)
     int groups = open("/sys/fs/cgroup", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (groups < 0) fail("session cgroup");
     char name[48];
-    snprintf(name, sizeof(name), "workspace.%d", getpid());
-    if (mkdirat(groups, name, 0700)) fail("create session cgroup");
+    for (;;) {
+        unsigned int nonce;
+        if (getrandom(&nonce, sizeof(nonce), 0) != sizeof(nonce)) fail("session cgroup identity");
+        snprintf(name, sizeof(name), "workspace.%d.%08x", getpid(), nonce);
+        if (mkdirat(groups, name, 0700) == 0) break;
+        if (errno != EEXIST) fail("create session cgroup");
+    }
     int group = directory_at(groups, name);
     int gate[2] = {-1, -1}, relay[2] = {-1, -1};
     int proc_gate[2] = {-1, -1};

@@ -44,14 +44,14 @@ Walden 在 Android 上运行 Linux 终端和 Wayland 应用。可以从最小镜
 | [编写预设](docs/presets.md) | 清单、启动动作与安装恢复 |
 | [显示、图形和输入](docs/display-and-input.md) | Wayland、Mesa、键位映射与帧率测量 |
 | [设备桥接](docs/device-bridges.md) | 音视频、USB、剪贴板和 Android 状态 |
-| [兼容性](docs/compatibility.md) | 实测命令、PRoot 差异与设备条件 |
+| [兼容性](docs/compatibility.md) | 实测命令、运行时能力与设备条件 |
 | [实机验证记录](docs/release-audit.md) | 已验证的图形及设备场景 |
 
 ## 致谢
 
 - [Termux:X11](https://github.com/termux/termux-x11) 为输入处理和 Android 显示提供了参考。
-- [Termux PRoot](https://github.com/termux/proot) 提供免 root 模式的可执行文件。
-  发行版管理和兼容性参考了 [PRoot-Distro](https://github.com/termux/proot-distro)。
+- 免 root 行为与发行版管理参考。
+  [Termux PRoot](https://github.com/termux/proot)、[PRoot-Distro](https://github.com/termux/proot-distro)
 - [LFDev 的 Mesa for Android Container](https://github.com/lfdevs/mesa-for-android-container)
   提供驱动管理器可下载的 Mesa 构建。
 - [Piperella](https://github.com/Piperella/Piperella-Wayland-Compositor)

@@ -39,10 +39,11 @@ import local.workspace.bridge.AudioRoutes
 import local.workspace.bridge.UsbAccess
 import local.workspace.model.DevicePreferences
 import local.workspace.model.SpeakerMode
+import local.workspace.model.RuntimeMode
 
 @Composable
 internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, authorized: Boolean,
-    usb: UsbAccess, connectShizuku: () -> Unit,
+    usb: UsbAccess, connectShizuku: () -> Unit, runtime: RuntimeMode,
     save: (DevicePreferences) -> Unit) {
     val context = LocalContext.current
     val current by rememberUpdatedState(preferences)
@@ -80,7 +81,7 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, aut
         ToggleRow(tr(R.string.text_noctalia_panels), "", preferences.noctalia) {
             save(preferences.copy(noctalia = it))
         }
-        ToggleRow(tr(R.string.text_proot_system_statistics), tr(R.string.text_cpu_memory_and_load), preferences.syncStats) {
+        if (runtime != RuntimeMode.Chroot) ToggleRow(tr(R.string.text_proot_system_statistics), tr(R.string.text_cpu_memory_and_load), preferences.syncStats) {
             save(preferences.copy(syncStats = it))
         }
         if (!bluetoothAllowed) TextButton(onClick = { bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) }) {

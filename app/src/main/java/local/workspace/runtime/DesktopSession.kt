@@ -22,7 +22,8 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     foreground: () -> Boolean,
 ) : AutoCloseable {
     val storage: File = Files.createTempDirectory(context.cacheDir.toPath(), "ww-").toFile()
-    val useAhb = driver == null && settings.panvkIcd.isNotEmpty() && settings.desktopAhb && settings.display != DisplayPath.Headless
+    private val requestedRuntime = distribution.runtime(settings.runtime)
+    val useAhb = requestedRuntime != RuntimeMode.PRoot && driver == null && settings.panvkIcd.isNotEmpty() && settings.desktopAhb && settings.display != DisplayPath.Headless
     val socket = File(storage, if (useAhb) "piperella-wayland-0" else "wayland-0")
     val ahbSocket = if (useAhb) File(storage, "ahb") else null
     val wantsMali = if (driver != null) driver.gpu == MesaGpu.PanVk else settings.panvkIcd.isNotEmpty() || preset?.mali == true
@@ -36,7 +37,6 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     private val external = distribution.external
     val guestUid = external?.uid ?: Process.myUid()
     val keymap = context.assets.open("workspace-us.xkb").bufferedReader().use { it.readText() }
-    private val requestedRuntime = distribution.runtime(settings.runtime)
     @Volatile private var speakerEnabled = settings.devices.speaker.enabledFor(
         if (requestedRuntime == RuntimeMode.Auto) RuntimeMode.Chroot else requestedRuntime)
     private val deviceBridge = if (with(settings.devices) {
@@ -186,7 +186,13 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
 
         val START_NIRI = """
             if [ -n "${'$'}WORKSPACE_DRIVER_TARGET" ]; then
-                if ! (
+                if [ "${'$'}WORKSPACE_DRIVER_TARGET" = linux_glibc ]; then
+                    if [ ! -e /lib/ld-linux-aarch64.so.1 ] && [ ! -e /lib64/ld-linux-aarch64.so.1 ] &&
+                       [ ! -e /usr/lib/ld-linux-aarch64.so.1 ]; then
+                        echo "Selected driver requires the AArch64 glibc loader" >&2
+                        exit 78
+                    fi
+                elif ! (
                     . /etc/os-release || exit 1
                     case "${'$'}ID" in
                         alpine) minor="${'$'}{VERSION_ID#*.}"; target="alpine_${'$'}{VERSION_ID%%.*}.${'$'}{minor%%.*}" ;;
@@ -199,7 +205,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                     esac
                     [ "${'$'}target" = "${'$'}WORKSPACE_DRIVER_TARGET" ]
                 ); then
-                    echo "LFDev driver target ${'$'}WORKSPACE_DRIVER_TARGET does not match this distribution" >&2
+                    echo "Driver target ${'$'}WORKSPACE_DRIVER_TARGET does not match this distribution" >&2
                     exit 78
                 fi
             fi

@@ -94,21 +94,42 @@ internal fun SettingsWorkspace(
     controller: WorkspaceController,
     section: SettingSection?,
     twoPane: Boolean,
+    forContainer: Boolean,
+    onScope: (Boolean) -> Unit,
     onSection: (SettingSection) -> Unit,
     onSave: (Settings) -> Unit,
     onKeyboard: () -> Unit,
     onDebug: () -> Unit,
 ) {
-    if (twoPane) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
-            SectionMenu(section ?: SettingSection.Display, onSection, Modifier.width(228.dp))
-            SettingsDetail(state, controller, section ?: SettingSection.Display, onSave, onKeyboard, onDebug,
-                Modifier.weight(1f))
+    val settings = if (forContainer) state.settings else state.defaults
+    val runtime = if (forContainer) state.selected?.runtime(settings.runtime) ?: settings.runtime else settings.runtime
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
+            FilterChip(!forContainer, { onScope(false) }, label = { Text(tr(R.string.global_settings)) })
+            state.selected?.let { entry ->
+                FilterChip(forContainer, { onScope(true) }, label = { Text(entry.name) })
+            }
+            if (forContainer && state.selectedHasOverrides) {
+                var reset by remember { mutableStateOf(false) }
+                TextButton(onClick = { reset = true }) { Text(tr(R.string.reset_container_settings)) }
+                if (reset) AlertDialog(onDismissRequest = { reset = false },
+                    title = { Text(tr(R.string.reset_container_settings)) },
+                    text = { Text(tr(R.string.reset_container_settings_prompt)) },
+                    confirmButton = { TextButton(onClick = { controller.resetContainerSettings(); reset = false }) { Text(tr(R.string.reset_container_settings)) } },
+                    dismissButton = { TextButton(onClick = { reset = false }) { Text(tr(R.string.text_cancel)) } })
+            }
         }
-    } else if (section == null) {
-        SectionMenu(null, onSection, Modifier.fillMaxWidth())
-    } else {
-        SettingsDetail(state, controller, section, onSave, onKeyboard, onDebug, Modifier.fillMaxWidth())
+        if (twoPane) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
+                SectionMenu(section ?: SettingSection.Display, onSection, Modifier.width(228.dp))
+                SettingsDetail(state, controller, settings, runtime, forContainer, section ?: SettingSection.Display,
+                    onSave, onKeyboard, onDebug, Modifier.weight(1f))
+            }
+        } else if (section == null) {
+            SectionMenu(null, onSection, Modifier.fillMaxWidth())
+        } else {
+            SettingsDetail(state, controller, settings, runtime, forContainer, section, onSave, onKeyboard, onDebug, Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -136,18 +157,18 @@ private fun SectionMenu(selected: SettingSection?, select: (SettingSection) -> U
 
 @Composable
 private fun SettingsDetail(
-    state: WorkspaceState, controller: WorkspaceController, section: SettingSection, save: (Settings) -> Unit,
+    state: WorkspaceState, controller: WorkspaceController, settings: Settings, runtime: RuntimeMode,
+    forContainer: Boolean, section: SettingSection, save: (Settings) -> Unit,
     keyboard: () -> Unit, debug: () -> Unit, modifier: Modifier,
 ) {
-    val settings = state.settings
     Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         when (section) {
             SettingSection.Display -> DisplaySettings(settings, save)
             SettingSection.Input -> InputSettings(settings, save, keyboard)
-            SettingSection.Linux -> LinuxSettings(settings, save)
-            SettingSection.Drivers -> DriverSettings(state, controller)
+            SettingSection.Linux -> LinuxSettings(settings, runtime, forContainer && state.selected?.chrootOnly == true, save)
+            SettingSection.Drivers -> DriverSettings(state, controller, settings, forContainer, save)
             SettingSection.Devices -> DeviceSettings(settings.devices, state.shizuku, state.shizukuAuthorized,
-                controller.usb, controller::shizuku) {
+                controller.usb, controller::shizuku, runtime) {
                 save(settings.copy(devices = it))
             }
             SettingSection.Diagnostics -> DiagnosticSettings(settings, save, debug)
@@ -417,22 +438,23 @@ private fun AccessibilityKeyboardSetting() {
 private enum class LinuxDialog { Niri, Driver, Environment }
 
 @Composable
-private fun LinuxSettings(settings: Settings, save: (Settings) -> Unit) {
+private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, chrootOnly: Boolean, save: (Settings) -> Unit) {
     var dialogue by remember { mutableStateOf<LinuxDialog?>(null) }
     SettingsPanel(tr(R.string.text_container_runtime)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (chrootOnly) Text(RuntimeMode.Chroot.label)
+        else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (mode in RuntimeMode.entries) {
                 FilterChip(mode == settings.runtime, onClick = { save(settings.copy(runtime = mode)) },
                     label = { Text(mode.label) })
             }
         }
-        Text(when (settings.runtime) {
+        Text(when (runtime) {
             RuntimeMode.Auto -> tr(R.string.text_starts_with_chroot_and_falls_back_to_proot)
             RuntimeMode.Chroot -> tr(R.string.text_starts_an_isolated_mount_namespace_with_authorized_root)
             RuntimeMode.PRoot -> tr(R.string.text_runs_with_the_android_app_s_credentials)
         }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    SettingsPanel(tr(R.string.text_fedora_desktop)) {
+    SettingsPanel(tr(R.string.linux_desktop_settings)) {
         SettingAction(tr(R.string.text_niri_executable_and_configuration), if (settings.niriConfig.isEmpty()) tr(R.string.text_use_built_in_kdl) else settings.niriConfig,
             onClick = { dialogue = LinuxDialog.Niri })
         ToggleRow(tr(R.string.text_start_noctalia), tr(R.string.text_with_the_built_in_niri_configuration), settings.startNoctalia) {
@@ -444,13 +466,15 @@ private fun LinuxSettings(settings: Settings, save: (Settings) -> Unit) {
     SettingsPanel(tr(R.string.text_graphics_driver)) {
         SettingAction(tr(R.string.text_mesa_driver_file), settings.panvkIcd.ifEmpty { tr(R.string.text_use_software_rendering) },
             onClick = { dialogue = LinuxDialog.Driver })
-        ToggleRow(tr(R.string.text_direct_ahb_output), tr(R.string.text_enable_for_compatible_panvk_wsi_swapchains), settings.desktopAhb) {
+        val ahbAvailable = runtime != RuntimeMode.PRoot && settings.mesaPackage.isEmpty() &&
+            settings.panvkIcd.isNotEmpty() && settings.display != DisplayPath.Headless
+        if (ahbAvailable) ToggleRow(tr(R.string.text_direct_ahb_output), tr(R.string.text_enable_for_compatible_panvk_wsi_swapchains), settings.desktopAhb) {
             save(settings.copy(desktopAhb = it))
         }
         ToggleRow(tr(R.string.text_asynchronous_acquire_fences), tr(R.string.text_submit_frames_asynchronously_when_supported_by_the_driver), settings.acquireFence) {
             save(settings.copy(acquireFence = it))
         }
-        ToggleRow(tr(R.string.text_nested_dma_heap), tr(R.string.text_allow_the_nested_compositor_to_use_the_specified_allocator), settings.nestedDmaHeap) {
+        if (ahbAvailable && settings.desktopAhb) ToggleRow(tr(R.string.text_nested_dma_heap), tr(R.string.text_allow_the_nested_compositor_to_use_the_specified_allocator), settings.nestedDmaHeap) {
             save(settings.copy(nestedDmaHeap = it))
         }
     }

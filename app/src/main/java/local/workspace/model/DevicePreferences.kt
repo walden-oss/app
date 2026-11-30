@@ -33,7 +33,7 @@ internal data class DevicePreferences(
     val usbAuto: Boolean = false,
     val syncStats: Boolean = true,
 ) {
-    fun encode() = JSONObject().put("status", status).put("speaker", speaker.setting)
+    fun encode() = JSONObject().put("status", status).put("speaker", speaker.setting ?: JSONObject.NULL)
         .put("microphone", microphone).put("camera", camera).put("noctalia", noctalia).put("clipboard", clipboard)
         .put("usbDevice", usbDevice)
         .put("audioOutput", audioOutput).put("audioInput", audioInput)

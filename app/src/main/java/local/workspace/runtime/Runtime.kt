@@ -82,7 +82,7 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
             addAll(request.command)
         }
         val pty = File(context.applicationInfo.nativeLibraryDir, "libworkspace_pty.so")
-        return ProcessBuilder(pty.path, "/system/bin/su", "-c", command(request.distribution.id, arguments))
+        return ProcessBuilder(pty.path, "--framed", "/system/bin/su", "-c", command(request.distribution.id, arguments))
             .redirectErrorStream(true)
     }
 }
@@ -93,7 +93,7 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
         require(!request.admin)
         require(!request.distribution.chrootOnly) { tr(R.string.text_this_root_filesystem_supports_chroot_only) }
         val bin = File(context.applicationInfo.nativeLibraryDir)
-        val arguments = mutableListOf(File(bin, "libworkspace_pty.so").path, File(bin, "libworkspace_proot.so").path,
+        val arguments = mutableListOf(File(bin, "libworkspace_pty.so").path, "--framed", File(bin, "libworkspace_proot.so").path,
             "--kill-on-exit", "-0", "-r", request.rootfs.path, "-w", "/")
         // PRoot uses the application's Android credentials for PTY access.
         for (node in listOf("null", "zero", "random", "urandom", "tty", "ptmx", "pts")) {
@@ -133,7 +133,19 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
 internal class SessionHandle(val process: java.lang.Process) : Closeable {
     @Synchronized
     fun send(bytes: ByteArray) {
-        process.outputStream.write(bytes)
+        val stream = process.outputStream
+        for (offset in bytes.indices step 8192) {
+            val size = minOf(8192, bytes.size - offset)
+            stream.write(byteArrayOf(0, size.toByte(), (size shr 8).toByte(), 0, 0))
+            stream.write(bytes, offset, size)
+        }
+        stream.flush()
+    }
+
+    @Synchronized
+    fun resize(rows: Int, columns: Int) {
+        process.outputStream.write(byteArrayOf(1, rows.toByte(), (rows shr 8).toByte(),
+            columns.toByte(), (columns shr 8).toByte()))
         process.outputStream.flush()
     }
 

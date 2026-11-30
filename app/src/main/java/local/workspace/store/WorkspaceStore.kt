@@ -11,6 +11,7 @@ import local.workspace.model.ExternalRootfs
 import local.workspace.model.GuestRelease
 import local.workspace.model.Settings
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
@@ -24,6 +25,8 @@ import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
 import java.util.UUID
 import java.util.zip.GZIPInputStream
 
+internal data class SessionLogEntry(val time: Long, val distribution: String, val text: String)
+
 internal class WorkspaceStore(files: File) {
     private val settingsFile = AtomicFile(File(files, "workspace.json"))
     private val oldProfiles = File(files, "profiles.json")
@@ -31,16 +34,47 @@ internal class WorkspaceStore(files: File) {
     private val selection = AtomicFile(File(files, "selected-distro"))
     private val sessionLog = AtomicFile(File(files, "last-session.log"))
 
-    fun lastLog(): String = runCatching { sessionLog.readFully().toString(Charsets.UTF_8).takeLast(30000) }
+    private val logHistory = AtomicFile(File(files, "session-history.json"))
+
+    fun lastLog(): String = runCatching { sessionLog.readFully().toString(Charsets.UTF_8).takeLast(logLimit) }
         .getOrDefault("")
 
-    fun saveLog(text: String) {
-        val output = sessionLog.startWrite()
+    @Synchronized
+    fun logs(): List<SessionLogEntry> {
+        val history = logHistory.readOrNull()?.let(::JSONArray)
+        if (history == null) return lastLog().takeIf(String::isNotBlank)?.let {
+            listOf(SessionLogEntry(sessionLog.baseFile.lastModified(), "", it))
+        }.orEmpty()
+        return List(minOf(history.length(), logCount)) { index ->
+            val entry = history.getJSONObject(index)
+            SessionLogEntry(entry.getLong("time"), entry.getString("distribution"), entry.getString("text"))
+        }
+    }
+
+    @Synchronized
+    fun saveLog(entry: SessionLogEntry): List<SessionLogEntry> {
+        val latest = entry.copy(text = entry.text.takeLast(logLimit))
+        val history = (listOf(latest) + logs()).take(logCount)
+        val json = JSONArray(history.map { JSONObject().put("time", it.time)
+            .put("distribution", it.distribution).put("text", it.text) })
+        logHistory.write(json.toString())
+        sessionLog.write(latest.text)
+        return history
+    }
+
+    private fun AtomicFile.readOrNull(): String? = try {
+        readFully().toString(Charsets.UTF_8)
+    } catch (_: java.io.FileNotFoundException) {
+        null
+    }
+
+    private fun AtomicFile.write(text: String) {
+        val output = startWrite()
         try {
             output.write(text.toByteArray(Charsets.UTF_8))
-            sessionLog.finishWrite(output)
+            finishWrite(output)
         } catch (error: Exception) {
-            sessionLog.failWrite(output)
+            failWrite(output)
             throw error
         }
     }
@@ -56,37 +90,83 @@ internal class WorkspaceStore(files: File) {
 
     fun settings(distribution: Distribution? = null): Settings {
         val record = settingsRecord()
-        val override = distribution?.let { record.optJSONObject("distributionSettings")?.optJSONObject(it.id) }
-        if (override != null) for (key in distributionKeys) {
-            override.opt(key)?.let { record.put(key, it) }
-        }
-        return Settings.decode(record)
+        val override = distribution?.let { overrides(record).optJSONObject(it.id) }
+        return Settings.decode(if (override == null) record else merge(record, override))
     }
+
+    fun hasOverrides(distribution: Distribution): Boolean =
+        overrides(settingsRecord()).has(distribution.id)
 
     @Synchronized
     fun save(settings: Settings, distribution: Distribution?) {
         val previous = settingsRecord()
-        val distributions = previous.optJSONObject("distributionSettings") ?: JSONObject()
-        val record = settings.validate().encode()
+        val distributions = overrides(previous)
+        val defaults = Settings.decode(previous).encode()
+        val edited = settings.validate().encode()
         if (distribution != null) {
-            val defaults = Settings.decode(previous).encode()
-            val chosen = JSONObject()
-            for (key in distributionKeys) {
-                chosen.put(key, record.get(key))
-                record.put(key, defaults.get(key))
-            }
-            distributions.put(distribution.id, chosen)
+            val stored = distributions.optJSONObject(distribution.id) ?: JSONObject()
+            val patch = updatePatch(defaults, merge(defaults, stored), edited, stored)
+            if (patch.length() == 0) distributions.remove(distribution.id) else distributions.put(distribution.id, patch)
         }
-        record.put("distributionSettings", distributions)
-        val output = settingsFile.startWrite()
-        try {
-            output.write(record.toString(2).toByteArray())
-            settingsFile.finishWrite(output)
-        } catch (error: Exception) {
-            settingsFile.failWrite(output)
-            throw error
+        writeSettings(if (distribution == null) edited else defaults, distributions)
+    }
+
+    @Synchronized
+    fun reset(distribution: Distribution) {
+        val record = settingsRecord()
+        val distributions = overrides(record)
+        distributions.remove(distribution.id)
+        writeSettings(Settings.decode(record).encode(), distributions)
+    }
+
+    private fun writeSettings(defaults: JSONObject, overrides: JSONObject) {
+        defaults.put("distributionSettings", overrides)
+        defaults.put("settingsOverrideVersion", 2)
+        settingsFile.write(defaults.toString(2))
+    }
+
+    private fun overrides(record: JSONObject): JSONObject {
+        val entries = record.optJSONObject("distributionSettings") ?: return JSONObject()
+        if (record.optInt("settingsOverrideVersion") == 2) return entries
+        // Older builds stored whole values for their limited set of distro options.
+        val defaults = Settings.decode(record).encode()
+        return JSONObject().apply {
+            for (id in entries.keys()) {
+                val value = entries.optJSONObject(id) ?: continue
+                val patch = updatePatch(defaults, defaults, merge(defaults, value), JSONObject())
+                if (patch.length() != 0) put(id, patch)
+            }
         }
     }
+
+    private fun merge(base: JSONObject, patch: JSONObject): JSONObject = JSONObject().apply {
+        for (key in base.keys()) {
+            val fallback = base.get(key)
+            val changed = patch.opt(key)
+            put(key, if (key in nestedSettings && fallback is JSONObject && changed is JSONObject)
+                merge(fallback, changed) else changed ?: fallback)
+        }
+    }
+
+    private fun updatePatch(defaults: JSONObject, current: JSONObject, edited: JSONObject, stored: JSONObject): JSONObject =
+        JSONObject().apply {
+            for (key in edited.keys()) {
+                if (key == "schema" || key == "probeProfiles") continue
+                val fallback = defaults.get(key)
+                val value = edited.get(key)
+                val prior = current.get(key)
+                if (key in nestedSettings && fallback is JSONObject && prior is JSONObject && value is JSONObject) {
+                    val children = updatePatch(fallback, prior, value, stored.optJSONObject(key) ?: JSONObject())
+                    if (children.length() != 0) put(key, children)
+                } else if (sameValue(prior, value)) {
+                    if (stored.has(key)) put(key, stored.get(key))
+                } else if (!sameValue(fallback, value)) put(key, value)
+            }
+        }
+
+    private fun sameValue(a: Any, b: Any): Boolean = if (a is JSONObject && b is JSONObject)
+        a.length() == b.length() && a.keys().asSequence().all { b.has(it) && sameValue(a.get(it), b.get(it)) }
+    else a == b
 
     fun distributions(): List<Distribution> = distros.listFiles().orEmpty()
         .filter { validId(it.name) && File(it, "metadata.json").isFile }
@@ -269,9 +349,9 @@ internal class WorkspaceStore(files: File) {
 
     private fun validId(id: String) = Regex("[a-z0-9-]{1,48}").matches(id)
 
-    private companion object {
-        val distributionKeys = listOf("runtime", "resolution", "refreshHz", "frameCapHz", "buffers", "acquireFence",
-            "niriProgram", "niriConfig", "guestHome", "panvkIcd", "mesaEglVendor", "startNoctalia",
-            "desktopAhb", "nestedDmaHeap", "guestEnvironment", "mesaPackage", "devices")
+    companion object {
+        const val logLimit = 120_000
+        private const val logCount = 12
+        private val nestedSettings = setOf("desktop", "devices")
     }
 }

@@ -10,6 +10,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,15 +25,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,7 +79,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
@@ -87,6 +88,8 @@ import local.workspace.display.DesktopInputPort
 import local.workspace.display.desktopGeometry
 import local.workspace.display.dimensionLabel
 import local.workspace.model.DisplayPath
+import local.workspace.model.Distribution
+import local.workspace.model.Settings
 import local.workspace.model.ProbePreset
 import local.workspace.model.RuntimeMode
 import local.workspace.model.ToolbarEdge
@@ -107,6 +110,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
     var graphics by rememberSaveable { mutableStateOf(false) }
     var section by rememberSaveable { mutableStateOf<SettingSection?>(null) }
     var keyboardOpen by rememberSaveable { mutableStateOf(false) }
+    var containerSettings by rememberSaveable { mutableStateOf(false) }
     var desktop by remember { mutableStateOf<DesktopSession?>(null) }
     if (desktop != null) {
         val current = checkNotNull(desktop)
@@ -196,6 +200,11 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         }
         val expanded = maxWidth >= 840.dp
         val settingsTwoPane = maxWidth >= if (expanded) 930.dp else 822.dp
+        val scoped = containerSettings && state.selected != null
+        val editedSettings = if (scoped) state.settings else state.defaults
+        val saveSettings: (Settings) -> Unit = {
+            controller.save(it, announce = false, forContainer = scoped)
+        }
         val showSectionBack = page == Page.Settings && section != null && !settingsTwoPane
         val showBack = keyboardOpen || showSectionBack
         fun back() {
@@ -277,15 +286,22 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                                     Page.Home -> Home(state, controller, { navigate(Page.Containers) }, {
                                         desktop = controller.prepareDesktop()
                                     }) { destination ->
+                                        containerSettings = state.selected != null
                                         section = destination
                                         navigate(Page.Settings)
                                     }
-                                    Page.Containers -> Containers(state, controller)
+                                    Page.Containers -> Containers(state, controller) { distribution ->
+                                        controller.select(distribution)
+                                        containerSettings = true
+                                        section = null
+                                        navigate(Page.Settings)
+                                    }
                                     Page.Settings -> if (keyboardOpen) {
-                                        KeyboardEditor(state.settings) { controller.save(it, announce = false) }
+                                        KeyboardEditor(editedSettings, saveSettings)
                                     } else {
-                                        SettingsWorkspace(state, controller, section, settingsTwoPane, { section = it },
-                                            { controller.save(it, announce = false) }, { keyboardOpen = true }, { navigate(Page.Debug) })
+                                        SettingsWorkspace(state, controller, section, settingsTwoPane, scoped,
+                                            { containerSettings = it }, { section = it }, saveSettings,
+                                            { keyboardOpen = true }, { navigate(Page.Debug) })
                                     }
                                     Page.Debug -> Debug(state, controller, { graphics = true }) { index ->
                                         desktop = controller.prepareDesktop(index)
@@ -412,21 +428,8 @@ private fun QuickSetting(section: SettingSection, detail: String, modifier: Modi
 }
 
 @Composable
-private fun SessionLog(logs: String) {
-    val scroll = rememberScrollState()
-    LaunchedEffect(logs.length) { scroll.scrollTo(scroll.maxValue) }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SelectionContainer {
-                Text(logs, Modifier.fillMaxWidth().height(210.dp).verticalScroll(scroll),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-            }
-        }
-    }
-}
-
-@Composable
-private fun Containers(state: WorkspaceState, controller: WorkspaceController) {
+private fun Containers(state: WorkspaceState, controller: WorkspaceController,
+    configure: (Distribution) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     var naming by rememberSaveable { mutableStateOf(false) }
     var attaching by rememberSaveable { mutableStateOf(false) }
@@ -457,6 +460,9 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController) {
                             }
                         }
                         if (selected) Text(tr(R.string.text_active), style = MaterialTheme.typography.labelMedium)
+                        IconButton(onClick = { configure(distribution) }, enabled = !state.running) {
+                            Icon(Icons.Default.Settings, tr(R.string.container_settings))
+                        }
                     }
                 }
             }
@@ -509,9 +515,17 @@ private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGrap
     val exportConfig = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(controller::export)
     }
+    var exportText by remember { mutableStateOf("") }
     val exportLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        uri?.let(controller::exportLog)
+        if (uri != null) controller.exportLog(uri, exportText)
+        exportText = ""
     }
+    var selectableLog by remember { mutableStateOf(false) }
+    var archive by rememberSaveable { mutableStateOf<Long?>(null) }
+    val date = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM) }
+    val entries = state.logHistory
+    val chosen = entries.firstOrNull { it.time == archive } ?: if (state.running) null else entries.firstOrNull()
+    val text = chosen?.text ?: state.logs
     var preset by remember(state.settings.retainedProbeProfiles) { mutableStateOf(0) }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         SettingsPanel(tr(R.string.text_display_probe)) {
@@ -544,9 +558,40 @@ private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGrap
                 }
             }
         }
-        if (state.logs.isNotBlank()) SettingsPanel(tr(R.string.text_session_log)) {
-            SessionLog(state.logs)
-            TextButton(onClick = { exportLog.launch("workspace-session.log") }) { Text(tr(R.string.text_export_log)) }
+        if (text.isNotBlank() || entries.isNotEmpty()) SettingsPanel(tr(R.string.text_session_log)) {
+            val live = Long.MIN_VALUE
+            val choices = (if (state.running) listOf(live) else emptyList()) + entries.map { it.time }
+            if (choices.isNotEmpty()) CatalogSelect(tr(R.string.text_session_log), chosen?.time ?: live, choices, { time ->
+                if (time == live) tr(R.string.current_session_log) else {
+                    val entry = entries.first { it.time == time }
+                    val timestamp = date.format(java.util.Date(time))
+                    if (entry.distribution.isEmpty()) timestamp else "${entry.distribution} · $timestamp"
+                }
+            }) { time -> archive = time.takeUnless { it == live } }
+            if (text.isNotBlank()) TerminalHistory(text)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { selectableLog = true }, enabled = text.isNotBlank()) {
+                    Text(tr(R.string.select_log_text))
+                }
+                TextButton(onClick = {
+                    exportText = text
+                    exportLog.launch("workspace-session.log")
+                }, enabled = text.isNotBlank()) { Text(tr(R.string.text_export_log)) }
+            }
+            if (selectableLog) {
+                val plain = remember(text) { text.replace(logEscape, "").replace("\r\n", "\n") }
+                AlertDialog(onDismissRequest = { selectableLog = false },
+                    title = { Text(tr(R.string.text_session_log)) },
+                    text = {
+                        SelectionContainer {
+                            Text(plain, Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { selectableLog = false }) { Text(tr(R.string.workspace_close)) } })
+            }
         }
     }
 }
+
+private val logEscape = Regex("\u001b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\u0007\u001b]*(?:\u0007|\u001b\\\\)|[@-_])")

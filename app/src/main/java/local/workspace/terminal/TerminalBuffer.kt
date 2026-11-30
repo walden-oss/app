@@ -5,7 +5,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.Closeable
 
 /** Owns one VT screen and its keyboard encoder for an interactive shell. */
-internal class TerminalBuffer(private val send: (ByteArray) -> Unit) : Closeable {
+internal class TerminalBuffer(
+    private val onResize: (Int, Int) -> Unit = { _, _ -> },
+    private val send: (ByteArray) -> Unit,
+) : Closeable {
     private var handle = create()
     val revision = MutableStateFlow(0)
     @Volatile var interactive = true
@@ -17,6 +20,26 @@ internal class TerminalBuffer(private val send: (ByteArray) -> Unit) : Closeable
         transmit(feedBytes(handle, bytes, length))
         revision.value++
     }
+
+    private var columns = initialColumns
+
+    @Synchronized
+    fun resize(columns: Int, replay: ByteArray?): Boolean {
+        if (handle == 0L || this.columns == columns && replay == null) return false
+        if (replay != null) {
+            destroy(handle)
+            handle = create()
+        }
+        this.columns = columns
+        resizeScreen(handle, rows, columns)
+        if (replay != null) feedBytes(handle, replay, replay.size)
+        if (interactive) sendSize()
+        revision.value++
+        return true
+    }
+
+    @Synchronized
+    fun sendSize() = onResize(rows, columns)
 
     @Synchronized
     fun snapshot(offset: Int, screen: IntArray) {
@@ -79,12 +102,13 @@ internal class TerminalBuffer(private val send: (ByteArray) -> Unit) : Closeable
     private external fun destroy(handle: Long)
     private external fun feedBytes(handle: Long, bytes: ByteArray, size: Int): ByteArray
     private external fun encodeKey(handle: Long, key: Int, unicode: Int, modifiers: Int): ByteArray
+    private external fun resizeScreen(handle: Long, rows: Int, columns: Int)
     private external fun render(handle: Long, offset: Int, destination: IntArray)
 
     companion object {
         const val rows = 25
-        const val columns = 100
-        const val header = 5
+        const val initialColumns = 100
+        const val header = 10
         const val fields = 10
         init { System.loadLibrary("workspace_terminal") }
     }

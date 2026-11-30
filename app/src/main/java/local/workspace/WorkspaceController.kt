@@ -11,6 +11,7 @@ import local.workspace.driver.MesaDepot
 import local.workspace.driver.MesaGpu
 import local.workspace.driver.MesaInstall
 import local.workspace.driver.MesaRelease
+import local.workspace.driver.MesaSource
 import local.workspace.model.Distribution
 import local.workspace.model.ProbePreset
 import local.workspace.model.RuntimeMode
@@ -21,6 +22,7 @@ import local.workspace.runtime.PRootEngine
 import local.workspace.runtime.SessionHandle
 import local.workspace.runtime.SessionRequest
 import local.workspace.store.WorkspaceStore
+import local.workspace.store.SessionLogEntry
 import local.workspace.store.RootfsDepot
 import local.workspace.store.RootfsRelease
 import local.workspace.store.RootfsSource
@@ -57,6 +59,9 @@ internal data class WorkspaceState(
     val drivers: DriverState = DriverState(),
     val rootfs: RootfsState = RootfsState(),
     val terminal: TerminalBuffer? = null,
+    val defaults: Settings = Settings(),
+    val selectedHasOverrides: Boolean = false,
+    val logHistory: List<SessionLogEntry> = emptyList(),
 )
 
 internal data class RootfsState(
@@ -70,10 +75,15 @@ internal data class RootfsState(
 
 internal data class DriverState(
     val installed: List<MesaInstall> = emptyList(),
-    val releases: List<MesaRelease> = emptyList(),
+    val catalogs: Map<MesaSource, DriverCatalog> = emptyMap(),
     val progress: String? = null,
     val error: String? = null,
+)
+
+internal data class DriverCatalog(
+    val releases: List<MesaRelease> = emptyList(),
     val nextPage: Int? = null,
+    val error: String? = null,
 )
 
 internal class WorkspaceController(private val context: Context) : Closeable {
@@ -89,7 +99,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     }
     val usb = UsbAccess(context)
     @Volatile private var handle: SessionHandle? = null
-    private val terminalInput = Channel<Pair<SessionHandle, ByteArray>>(256)
+    private val terminalInput = Channel<Pair<SessionHandle, (SessionHandle) -> Unit>>(256)
     private val noticeQueue = Channel<String>(Channel.BUFFERED)
     val notices = noticeQueue.receiveAsFlow()
     @Volatile var mediaForeground = false
@@ -139,12 +149,12 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     }) { store.import(release.name, it, release.source, downloadNameservers()) }.also(store::select)
                 }
                 val settings = store.settings(installed)
-                state.update { it.copy(distributions = store.distributions(), selected = installed, settings = settings) }
+                state.update { it.copy(distributions = store.distributions(), selected = installed, settings = settings, selectedHasOverrides = store.hasOverrides(installed)) }
                 message(tr(R.string.text_root_filesystem_downloaded, release.name))
             } catch (error: kotlinx.coroutines.CancellationException) {
                 val distributions = store.distributions()
                 val selected = store.selected(distributions)
-                state.update { it.copy(distributions = distributions, selected = selected, settings = store.settings(selected)) }
+                state.update { it.copy(distributions = distributions, selected = selected, settings = store.settings(selected), selectedHasOverrides = selected?.let(store::hasOverrides) == true) }
                 throw error
             } catch (error: Exception) {
                 state.update { it.copy(rootfs = it.rootfs.copy(
@@ -172,22 +182,23 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     init {
         scope.launch { state.map { it.settings.devices }.distinctUntilChanged().collect(usb::configure) }
         scope.launch(Dispatchers.IO) {
-            for ((session, bytes) in terminalInput) if (handle === session)
-                runCatching { session.send(bytes) }
+            for ((session, command) in terminalInput) if (handle === session)
+                runCatching { command(session) }
         }
         runCatching {
             val distributions = store.distributions()
             val selected = store.selected(distributions)
             state.value = WorkspaceState(store.settings(selected), distributions, selected, shizuku = state.value.shizuku,
                 shizukuAuthorized = state.value.shizukuAuthorized, logs = store.lastLog(),
-                drivers = DriverState(installed = depot.installed()))
+                drivers = DriverState(installed = depot.installed()), defaults = store.settings(),
+                selectedHasOverrides = selected?.let(store::hasOverrides) == true, logHistory = store.logs())
             if (selected?.release == null) detectRootfs()
         }.onFailure { message(it.localizedMessage) }
     }
 
     fun select(distribution: Distribution) {
         runCatching { store.settings(distribution).also { store.select(distribution) } }
-            .onSuccess { settings -> state.update { it.copy(selected = distribution, settings = settings) } }
+            .onSuccess { settings -> state.update { it.copy(selected = distribution, settings = settings, selectedHasOverrides = store.hasOverrides(distribution)) } }
             .onFailure { message(it.localizedMessage) }
         if (distribution.release == null) detectRootfs()
     }
@@ -211,18 +222,34 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    fun refreshDrivers() = loadDrivers(1)
+    fun refreshDrivers(source: MesaSource) = loadDrivers(source, refresh = true)
 
-    fun olderDrivers() {
-        state.value.drivers.nextPage?.let(::loadDrivers)
+    fun olderDrivers(source: MesaSource) = loadDrivers(source, refresh = false)
+
+    private fun loadDrivers(source: MesaSource, refresh: Boolean) = driverWork(tr(R.string.driver_check_releases)) {
+        val existing = state.value.drivers.catalogs[source] ?: DriverCatalog()
+        val first = if (refresh) 1 else existing.nextPage ?: return@driverWork
+        // Load recent versions on entry and continue paging as the user opens more results.
+        val count = if (refresh) 3 else 1
+        var catalog = if (refresh) DriverCatalog(nextPage = first) else existing
+        try {
+            repeat(count) {
+                val page = catalog.nextPage ?: return@repeat
+                val batch = runInterruptible(Dispatchers.IO) { depot.releases(source, page) }
+                catalog = DriverCatalog((catalog.releases + batch.releases).distinctBy { it.digest },
+                    nextPage = if (batch.more) page + 1 else null)
+                publishCatalog(source, catalog)
+            }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            val available = if (catalog.releases.isEmpty()) existing else catalog
+            publishCatalog(source, available.copy(error = error.localizedMessage ?: tr(R.string.text_driver_action_failed)))
+        }
     }
 
-    private fun loadDrivers(page: Int) = driverWork(if (page == 1) tr(R.string.text_check_lfdev_releases) else tr(R.string.text_load_older_lfdev_releases)) {
-        val batch = runInterruptible(Dispatchers.IO) { depot.releases(page) }
-        state.update {
-            val releases = if (page == 1) batch.releases else (it.drivers.releases + batch.releases).distinctBy { row -> row.digest }
-            it.copy(drivers = it.drivers.copy(releases = releases, nextPage = if (batch.more) page + 1 else null))
-        }
+    private fun publishCatalog(source: MesaSource, catalog: DriverCatalog) {
+        state.update { it.copy(drivers = it.drivers.copy(catalogs = it.drivers.catalogs + (source to catalog))) }
     }
 
     fun downloadDriver(release: MesaRelease) = driverWork(tr(R.string.text_download_1, release.tag)) {
@@ -246,6 +273,19 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         savedDriver(result)
     }
 
+    fun exportDriver(uri: Uri, install: MesaInstall) {
+        val archive = install.downloadFile ?: return
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    archive.inputStream().use { input ->
+                        requireNotNull(context.contentResolver.openOutputStream(uri)).use { output -> input.copyTo(output) }
+                    }
+                }
+            }.onSuccess { message(tr(R.string.driver_exported)) }.onFailure { message(it.localizedMessage) }
+        }
+    }
+
     private fun savedDriver(install: MesaInstall) {
         state.update { it.copy(drivers = it.drivers.copy(installed = depot.installed())) }
         message(tr(R.string.text_1_cached, install.label))
@@ -265,13 +305,26 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    fun save(settings: Settings, announce: Boolean = true) {
-        runCatching { store.save(settings, state.value.selected) }
+    fun save(settings: Settings, announce: Boolean = true, forContainer: Boolean = true) {
+        val selected = state.value.selected
+        runCatching { store.save(settings, selected.takeIf { forContainer }) }
             .onSuccess {
-                state.update { it.copy(settings = settings) }
+                reloadSettings()
                 if (announce) message(tr(R.string.text_configuration_saved))
             }
             .onFailure { message(it.localizedMessage) }
+    }
+
+    fun resetContainerSettings() {
+        val selected = state.value.selected ?: return
+        runCatching { store.reset(selected) }.onSuccess { reloadSettings() }.onFailure { message(it.localizedMessage) }
+    }
+
+    private fun reloadSettings() {
+        state.update { current ->
+            current.copy(settings = store.settings(current.selected), defaults = store.settings(),
+                selectedHasOverrides = current.selected?.let(store::hasOverrides) == true)
+        }
     }
 
     fun importRootfs(uri: Uri, name: String) {
@@ -284,7 +337,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         .also(store::select)
                 }
                 val settings = store.settings(result)
-                state.update { it.copy(distributions = store.distributions(), selected = result, settings = settings) }
+                state.update { it.copy(distributions = store.distributions(), selected = result, settings = settings, selectedHasOverrides = store.hasOverrides(result)) }
                 message(tr(R.string.text_root_filesystem_imported))
             } catch (error: Exception) {
                 message(error.localizedMessage)
@@ -301,7 +354,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             try {
                 val entry = withContext(Dispatchers.IO) { store.attach(name, chroot.inspect(path, user)).also(store::select) }
                 val settings = store.settings(entry)
-                state.update { it.copy(distributions = store.distributions(), selected = entry, settings = settings) }
+                state.update { it.copy(distributions = store.distributions(), selected = entry, settings = settings, selectedHasOverrides = store.hasOverrides(entry)) }
                 message(tr(R.string.text_root_filesystem_linked_chroot_only))
             } catch (error: Exception) {
                 message(error.localizedMessage)
@@ -322,9 +375,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 if (json.has("profiles")) {
                     val rows = json.getJSONArray("profiles")
                     require(rows.length() in 1..500) { tr(R.string.text_configuration_must_contain_1_to_500_probe_profiles) }
-                    save(state.value.settings.copy(retainedProbeProfiles = List(rows.length()) { rows.getJSONObject(it).toString() }))
+                    save(state.value.defaults.copy(retainedProbeProfiles = List(rows.length()) { rows.getJSONObject(it).toString() }), forContainer = false)
                 } else {
-                    save(Settings.decode(json))
+                    save(Settings.decode(json), forContainer = false)
                 }
             } catch (error: Exception) { message(error.localizedMessage) }
         }
@@ -341,15 +394,14 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             runCatching {
                 withContext(Dispatchers.IO) {
                     requireNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter().use {
-                        it.write(state.value.settings.encode().toString(2))
+                        it.write(state.value.defaults.encode().toString(2))
                     }
                 }
             }.onSuccess { message(tr(R.string.text_configuration_exported)) }.onFailure { message(it.localizedMessage) }
         }
     }
 
-    fun exportLog(uri: Uri) {
-        val content = state.value.logs
+    fun exportLog(uri: Uri, content: String) {
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -366,7 +418,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         return runCatching {
             val preset = presetIndex?.let { ProbePreset(settings.retainedProbeProfiles[it]) }
             val driver = settings.mesaPackage.takeIf { preset == null && it.isNotEmpty() }?.let {
-                requireNotNull(depot.find(it)) { tr(R.string.text_cached_mesa_driver_is_unavailable_download_it_again_or_choose_a_g) }
+                val installed = requireNotNull(depot.find(it)) { tr(R.string.text_cached_mesa_driver_is_unavailable_download_it_again_or_choose_a_g) }
+                installed.takeIf { it.supports(distribution.release) }.also { matching ->
+                    if (matching == null) message(tr(R.string.driver_guest_incompatible))
+                }
             }
             DesktopSession(context, preset?.applyTo(settings) ?: settings, distribution, preset, driver) { mediaForeground }
         }
@@ -380,9 +435,12 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         if (session?.isActive == true || command.isEmpty()) return
         val requested = if (admin) RuntimeMode.Chroot else distribution.runtime(desktop?.settings?.runtime ?: state.value.settings.runtime)
         val syncStats = (desktop?.settings ?: state.value.settings).devices.syncStats
-        val terminal = if (desktop == null) TerminalBuffer { bytes ->
-            handle?.let { terminalInput.trySend(it to bytes) }
+        val terminal = if (desktop == null) TerminalBuffer(onResize = { rows, columns ->
+            handle?.let { terminalInput.trySend(it to { session -> session.resize(rows, columns) }) }
+        }) { bytes ->
+            handle?.let { terminalInput.trySend(it to { session -> session.send(bytes) }) }
         } else null
+        val startedAt = System.currentTimeMillis()
         val previous = state.value.terminal
         state.update { it.copy(running = true, logs = "", terminal = terminal) }
         previous?.close()
@@ -419,6 +477,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     var initialized = mode == RuntimeMode.PRoot
                     SessionHandle(process).use { current ->
                         handle = current
+                        terminal?.sendSize()
                         try {
                             if (!state.value.running) current.close()
                             if (proc != null) updater = scope.launch(Dispatchers.IO) {
@@ -451,20 +510,29 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                                     }
                                 }
                             } else {
-                                val chunk = ByteArray(8192)
                                 var tail = ""
-                                process.inputStream.use { input ->
+                                val bytes = object : java.io.FilterInputStream(process.inputStream) {
+                                    override fun read(buffer: ByteArray, offset: Int, size: Int): Int {
+                                        val count = super.read(buffer, offset, size)
+                                        if (count > 0) {
+                                            if (offset == 0) terminal.feed(buffer, count)
+                                            else terminal.feed(buffer.copyOfRange(offset, offset + count), count)
+                                        }
+                                        return count
+                                    }
+                                }
+                                bytes.reader().use { reader ->
+                                    val chunk = CharArray(4096)
                                     while (true) {
-                                        val count = input.read(chunk)
+                                        val count = reader.read(chunk)
                                         if (count < 0) break
-                                        val text = chunk.decodeToString(0, count)
+                                        val text = chunk.concatToString(0, count)
                                         if (!initialized) {
                                             val scan = tail + text
                                             initialized = "WORKSPACE_READY chroot" in scan
                                             tail = scan.takeLast(24)
                                         }
-                                        terminal.feed(chunk, count)
-                                        state.update { it.copy(logs = (it.logs + text).takeLast(30000)) }
+                                        state.update { it.copy(logs = (it.logs + text).takeLast(WorkspaceStore.logLimit)) }
                                     }
                                 }
                             }
@@ -485,7 +553,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             } catch (error: Exception) { append(error.localizedMessage ?: tr(R.string.text_launch_failed)) }
             finally {
                 terminal?.finish()
-                runCatching { store.saveLog(state.value.logs) }
+                runCatching { store.saveLog(SessionLogEntry(startedAt, distribution.name, state.value.logs)) }
+                    .onSuccess { history -> state.update { it.copy(logHistory = history) } }
+                    .onFailure { message(it.localizedMessage) }
                 if (state.getAndUpdate { it.copy(running = false) }.running && exitCode != 0)
                     message(exitCode?.let { tr(R.string.text_session_exited_with_status_1_see_log, it) }
                         ?: tr(R.string.text_unable_to_start_see_log))
@@ -498,7 +568,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         handle?.close()
     }
 
-    fun append(line: String) = state.update { it.copy(logs = (it.logs + line + "\n").takeLast(30000)) }
+    fun append(line: String) = state.update { it.copy(logs = (it.logs + line + "\n").takeLast(WorkspaceStore.logLimit)) }
     fun message(value: String?) {
         if (!value.isNullOrBlank()) noticeQueue.trySend(value)
     }

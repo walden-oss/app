@@ -1,0 +1,89 @@
+package local.workspace.display
+
+import android.app.Activity
+import android.view.KeyEvent
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
+import local.workspace.model.Settings
+import local.workspace.model.TouchMode
+import kotlin.concurrent.thread
+
+internal object NativeDisplay {
+    init { System.loadLibrary("workspace_display") }
+    external fun run(surface: Surface, path: Int, width: Int, height: Int, hz: Int,
+        cap: Int, buffers: Int, acquire: Boolean, seconds: Int, token: Long): String
+    external fun begin(): Long
+    external fun stop(token: Long)
+}
+
+@Composable
+internal fun OutputWindow(settings: Settings) {
+    val window = (LocalContext.current as? Activity)?.window
+    DisposableEffect(window, settings.fullscreen, settings.displayModeId) {
+        val oldMode = window?.attributes?.preferredDisplayModeId
+        if (window != null) window.attributes = window.attributes.apply {
+            preferredDisplayModeId = settings.displayModeId
+        }
+        if (settings.fullscreen) window?.insetsController?.hide(WindowInsets.Type.systemBars())
+        onDispose {
+            if (settings.fullscreen) window?.insetsController?.show(WindowInsets.Type.systemBars())
+            if (window != null && oldMode != null) window.attributes = window.attributes.apply {
+                preferredDisplayModeId = oldMode
+            }
+        }
+    }
+}
+
+@Composable
+internal fun GraphicsProbe(settings: Settings, onEvent: (String) -> Unit, onComplete: (String) -> Unit) {
+    OutputWindow(settings)
+    AndroidView(factory = { context ->
+        object : SurfaceView(context) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
+                val scan = settings.keyMap[event.scanCode] ?: event.scanCode
+                onEvent("key ${event.scanCode} → $scan · ${event.action}")
+                return true
+            }
+        }.apply {
+            isFocusableInTouchMode = true
+            requestFocus()
+            setOnTouchListener { _, event ->
+                if (settings.touch == TouchMode.Disabled) false else {
+                    if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN)
+                        onEvent("${settings.touch.label} · ${event.x.toInt()}, ${event.y.toInt()}")
+                    true
+                }
+            }
+            holder.addCallback(object : SurfaceHolder.Callback {
+                private var token: Long = 0
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    val (width, height) = settings.dimensions ?: (0 to 0)
+                    token = NativeDisplay.begin()
+                    val session = token
+                    thread(name = "workspace-display") {
+                        val result = runCatching {
+                            NativeDisplay.run(holder.surface, settings.display.ordinal, width, height,
+                                settings.refreshHz, settings.frameCapHz, settings.buffers, settings.acquireFence,
+                                settings.benchmarkSeconds, session)
+                        }.fold({ it }, { it.localizedMessage ?: "显示探针失败" })
+                        post { if (token == session) onComplete(result) }
+                    }
+                }
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    NativeDisplay.stop(token)
+                    token = 0
+                }
+            })
+        }
+    }, modifier = Modifier.fillMaxSize())
+}

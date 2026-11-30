@@ -1,0 +1,145 @@
+package local.workspace.display
+
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import androidx.annotation.Keep
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import local.workspace.model.TouchMode
+import local.workspace.runtime.DesktopSession
+import kotlin.concurrent.thread
+
+private class DesktopSurface(private val onReady: () -> Unit) {
+    init { System.loadLibrary("workspace_wayland") }
+    @Keep fun ready() = onReady()
+    external fun run(surface: Surface, socket: String, ahb: String, width: Int, height: Int, hz: Int,
+        cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String): String
+    external fun event(type: Int, action: Int, code: Int, x: Double, y: Double)
+
+    companion object {
+        const val STOP = 0
+        const val KEY = 1
+        const val POINTER = 2
+        const val BUTTON = 3
+        const val TOUCH = 4
+        const val AXIS = 5
+        const val CANCEL = 6
+    }
+}
+
+@Composable
+internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: (String) -> Unit) {
+    val settings = session.settings
+    OutputWindow(settings)
+    AndroidView(factory = { context ->
+        object : SurfaceView(context) {
+            @Volatile private var disposed = false
+            private val host: DesktopSurface = DesktopSurface {
+                post {
+                    if (!disposed) onReady()
+                    else hostStop()
+                }
+            }
+
+            private fun hostStop() {
+                host.event(DesktopSurface.STOP, 0, 0, 0.0, 0.0)
+            }
+
+            init {
+                isFocusableInTouchMode = true
+                requestFocus()
+                holder.addCallback(object : SurfaceHolder.Callback {
+                    override fun surfaceCreated(holder: SurfaceHolder) {
+                        val (width, height) = settings.dimensions ?: (0 to 0)
+                        disposed = false
+                        thread(name = "workspace-wayland") {
+                            val result = try {
+                                host.run(holder.surface, session.socket.path, session.ahbSocket?.path.orEmpty(),
+                                    width, height, settings.refreshHz, settings.frameCapHz, settings.buffers,
+                                    settings.acquireFence, true, session.keymap)
+                            } catch (error: Exception) {
+                                error.localizedMessage ?: "Wayland 会话失败"
+                            }
+                            post { onEnd(result) }
+                        }
+                    }
+                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+                    override fun surfaceDestroyed(holder: SurfaceHolder) {
+                        disposed = true
+                        hostStop()
+                    }
+                })
+            }
+
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK || event.scanCode == 0)
+                    return super.dispatchKeyEvent(event)
+                val code = settings.keyMap[event.scanCode] ?: event.scanCode
+                if (code != 0 && event.repeatCount == 0 && event.action in KeyEvent.ACTION_DOWN..KeyEvent.ACTION_UP)
+                    host.event(DesktopSurface.KEY, event.action, code, 0.0, 0.0)
+                return true
+            }
+
+            private fun motion(event: MotionEvent, index: Int, type: Int, action: Int, code: Int = 0) {
+                val (w, h) = settings.dimensions ?: (width to height)
+                host.event(type, action, code,
+                    event.getX(index).toDouble() * w / width.coerceAtLeast(1),
+                    event.getY(index).toDouble() * h / height.coerceAtLeast(1))
+            }
+
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                if (settings.touch == TouchMode.Disabled && !event.isFromSource(android.view.InputDevice.SOURCE_MOUSE))
+                    return false
+                if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
+                    return true
+                }
+                val idx = event.actionIndex
+                if (settings.touch == TouchMode.Direct && !event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) {
+                    if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                        for (index in 0 until event.pointerCount)
+                            motion(event, index, DesktopSurface.TOUCH, 2, event.getPointerId(index))
+                    } else {
+                        val up = event.actionMasked in listOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP)
+                        motion(event, idx, DesktopSurface.TOUCH, if (up) 1 else 0, event.getPointerId(idx))
+                    }
+                } else if (event.pointerCount == 1) {
+                    motion(event, idx, DesktopSurface.POINTER, 0)
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> motion(event, idx, DesktopSurface.BUTTON, 0, 272)
+                        MotionEvent.ACTION_UP -> motion(event, idx, DesktopSurface.BUTTON, 1, 272)
+                    }
+                }
+                return true
+            }
+
+            override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE ->
+                        motion(event, 0, DesktopSurface.POINTER, 0)
+                    MotionEvent.ACTION_SCROLL -> host.event(DesktopSurface.AXIS, 0, 0,
+                        -10.0 * event.getAxisValue(MotionEvent.AXIS_HSCROLL),
+                        -10.0 * event.getAxisValue(MotionEvent.AXIS_VSCROLL))
+                    MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                        val code = when (event.actionButton) {
+                            MotionEvent.BUTTON_SECONDARY -> 273
+                            MotionEvent.BUTTON_TERTIARY -> 274
+                            MotionEvent.BUTTON_BACK -> 275
+                            MotionEvent.BUTTON_FORWARD -> 276
+                            else -> return super.onGenericMotionEvent(event)
+                        }
+                        motion(event, 0, DesktopSurface.BUTTON,
+                            if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) 0 else 1, code)
+                    }
+                    else -> return super.onGenericMotionEvent(event)
+                }
+                return true
+            }
+        }
+    }, modifier = Modifier.fillMaxSize())
+}

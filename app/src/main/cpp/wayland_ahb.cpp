@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "wayland_ahb.h"
+#include "linux-dmabuf-server.h"
+#include <android/data_space.h>
+#include <dlfcn.h>
+#include <linux/dma-buf.h>
+#include <sys/eventfd.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <poll.h>
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <cstring>
+
+namespace {
+constexpr uint32_t argb = 0x34325241, xrgb = 0x34325258, abgr = 0x34324241, xbgr = 0x34324258;
+constexpr uint64_t implicit_modifier = 0x00ffffffffffffffULL;
+struct NativeAllocation {
+    int version, descriptors, integers;
+    int data[0];
+};
+struct Key {
+    dev_t device;
+    ino_t inode;
+    bool operator==(const Key&) const = default;
+};
+
+Key key_for(int fd) {
+    struct stat result{};
+    if (fstat(fd, &result)) return {};
+    return {result.st_dev, result.st_ino};
+}
+void destroy(wl_client*, wl_resource* resource) { wl_resource_destroy(resource); }
+
+struct Allocation {
+    AHardwareBuffer* buffer = nullptr;
+    AHardwareBuffer_Desc geometry{};
+    Key key{};
+    ~Allocation() { if (buffer) AHardwareBuffer_release(buffer); }
+};
+struct GuestBuffer {
+    std::shared_ptr<Allocation> allocation;
+    int fd;
+    ~GuestBuffer() { close(fd); }
+};
+struct BufferFields {
+    int fd = -1;
+    uint32_t offset = 0, stride = 0;
+    uint64_t modifier = 0;
+    bool used = false;
+    ~BufferFields() { if (fd >= 0) close(fd); }
+};
+struct Release {
+    std::atomic<int> fence{-2};
+    ~Release() { if (fence >= 0) close(fence); }
+    static void ready(void* context, int fd) {
+        std::unique_ptr<std::shared_ptr<Release>> handle(static_cast<std::shared_ptr<Release>*>(context));
+        (*handle)->fence.store(fd, std::memory_order_release);
+    }
+    bool done() const {
+        int fd = fence.load(std::memory_order_acquire);
+        if (fd < 0) return fd == -1;
+        pollfd test{fd, POLLIN, 0};
+        return poll(&test, 1, 0) == 1 && (test.revents & (POLLIN | POLLERR | POLLHUP));
+    }
+};
+struct Commit {
+    wl_listener listener{};
+    wl_resource* resource;
+    std::shared_ptr<Release> released = std::make_shared<Release>();
+    explicit Commit(wl_resource* source) : resource(source) {
+        listener.notify = [](wl_listener* l, void*) {
+            auto* self = reinterpret_cast<Commit*>(l);
+            wl_list_remove(&self->listener.link);
+            self->resource = nullptr;
+        };
+        wl_resource_add_destroy_listener(source, &listener);
+    }
+    ~Commit() { if (resource) wl_list_remove(&listener.link); }
+};
+const struct wl_buffer_interface buffer_methods = {destroy};
+
+class Connection {
+public:
+    wl_event_source* source = nullptr;
+    int fd;
+    std::array<uint32_t, 3> request{};
+    size_t received = 0;
+    explicit Connection(int socket) : fd(socket) {}
+    ~Connection() {
+        if (source) wl_event_source_remove(source);
+        close(fd);
+    }
+};
+}
+
+struct WaylandAhb::Impl {
+    using Inspect = const NativeAllocation*(*)(const AHardwareBuffer*);
+    using Submit = void(*)(ASurfaceTransaction*, ASurfaceControl*, AHardwareBuffer*, int, void*, void(*)(void*, int));
+    Inspect inspect = reinterpret_cast<Inspect>(dlsym(RTLD_DEFAULT, "AHardwareBuffer_getNativeHandle"));
+    Submit submit = reinterpret_cast<Submit>(dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setBufferWithRelease"));
+    wl_display* display;
+    wl_event_loop* loop;
+    ASurfaceControl* layer = nullptr;
+    wl_global* protocol = nullptr;
+    wl_global* fence_protocol = nullptr;
+    wl_event_source* socket_source = nullptr;
+    wl_event_source* release_timer = nullptr;
+    int server = -1, width, height, limit;
+    bool export_fence;
+    std::vector<std::unique_ptr<Connection>> connections;
+    std::vector<std::shared_ptr<Allocation>> pool;
+    std::vector<std::unique_ptr<Commit>> queued;
+
+    struct Parameters : BufferFields { Impl* self; explicit Parameters(Impl* parent) : self(parent) {} };
+
+    Impl(wl_display* owner, ANativeWindow* window, int w, int h, int count, bool acquire) :
+        display(owner), loop(wl_display_get_event_loop(owner)), width(w), height(h),
+        limit(std::clamp(count * 4, 8, 32)), export_fence(acquire) {
+        if (inspect && submit) layer = ASurfaceControl_createFromWindow(window, "Workspace Wayland AHB");
+    }
+
+    ~Impl() {
+        if (fence_protocol) wl_global_destroy(fence_protocol);
+        if (protocol) wl_global_destroy(protocol);
+        if (release_timer) wl_event_source_remove(release_timer);
+        if (socket_source) wl_event_source_remove(socket_source);
+        if (server >= 0) close(server);
+        if (layer) {
+            auto* change = ASurfaceTransaction_create();
+            ASurfaceTransaction_reparent(change, layer, nullptr);
+            ASurfaceTransaction_apply(change);
+            ASurfaceTransaction_delete(change);
+            ASurfaceControl_release(layer);
+        }
+    }
+
+    static int read_fence(int fd) {
+        dma_buf_export_sync_file fence{DMA_BUF_SYNC_READ, -1};
+        return ioctl(fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &fence) == 0 ? fence.fd : -1;
+    }
+
+    std::shared_ptr<Allocation> allocate(uint32_t w, uint32_t h, uint32_t format) {
+        if (w < 1 || h < 1 || w > 8192 || h > 8192 || (format != 1 && format != 5) ||
+            pool.size() >= static_cast<size_t>(limit)) return {};
+        auto result = std::make_shared<Allocation>();
+        AHardwareBuffer_Desc mask{};
+        mask.width = w;
+        mask.height = h;
+        mask.layers = 1;
+        mask.format = format;
+        mask.usage = AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
+            AHARDWAREBUFFER_USAGE_CPU_READ_RARELY;
+        if (AHardwareBuffer_allocate(&mask, &result->buffer)) return {};
+        const auto* handle = inspect(result->buffer);
+        if (!handle || handle->descriptors < 1 || handle->descriptors > 16) return {};
+        result->key = key_for(handle->data[0]);
+        if (!result->key.inode) return {};
+        AHardwareBuffer_describe(result->buffer, &result->geometry);
+        return result;
+    }
+
+    void reply(Connection& socket) {
+        const auto [w, h, format] = socket.request;
+        auto result = allocate(w, h, format);
+        if (!result) return;
+        const auto* handle = inspect(result->buffer);
+        uint32_t header[13] = {0x47423031, w, h, result->geometry.stride, format, 1};
+        header[10] = handle->descriptors;
+        iovec payload{header, sizeof(header)};
+        alignas(cmsghdr) char descriptors[CMSG_SPACE(sizeof(int) * 16)]{};
+        msghdr message{};
+        message.msg_iov = &payload;
+        message.msg_iovlen = 1;
+        const size_t fd_length = static_cast<size_t>(handle->descriptors) * sizeof(int);
+        message.msg_control = descriptors;
+        message.msg_controllen = CMSG_SPACE(fd_length);
+        auto* entry = CMSG_FIRSTHDR(&message);
+        entry->cmsg_level = SOL_SOCKET;
+        entry->cmsg_type = SCM_RIGHTS;
+        entry->cmsg_len = CMSG_LEN(fd_length);
+        memcpy(CMSG_DATA(entry), handle->data, fd_length);
+        if (sendmsg(socket.fd, &message, MSG_NOSIGNAL) == sizeof(header))
+            pool.push_back(std::move(result));
+    }
+
+    void accept() {
+        int fd = accept4(server, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        if (fd < 0) return;
+        ucred credentials{};
+        socklen_t len = sizeof(credentials);
+        if (connections.size() >= 16 || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &len) ||
+            credentials.uid != getuid()) {
+            close(fd);
+            return;
+        }
+        auto socket = std::make_unique<Connection>(fd);
+        socket->source = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, [](int fd, uint32_t mask, void* ptr) {
+            auto* self = static_cast<Impl*>(ptr);
+            auto it = std::find_if(self->connections.begin(), self->connections.end(),
+                [fd](const auto& candidate) { return candidate->fd == fd; });
+            if (it == self->connections.end()) return 0;
+            auto& c = **it;
+            size_t need = sizeof(c.request) - c.received;
+            ssize_t read = recv(fd, reinterpret_cast<char*>(c.request.data()) + c.received, need, 0);
+            if (read > 0) {
+                c.received += read;
+                if (c.received == sizeof(c.request)) self->reply(c);
+                else if (!(mask & WL_EVENT_HANGUP)) return 0;
+            } else if (read < 0 && (errno == EAGAIN || errno == EINTR) && !(mask & WL_EVENT_HANGUP)) return 0;
+            self->connections.erase(it);
+            return 0;
+        }, this);
+        if (socket->source) connections.push_back(std::move(socket));
+    }
+
+    static wl_resource* import(wl_client* client, wl_resource* parameters, uint32_t id,
+        int w, int h, uint32_t format, uint32_t flags) {
+        auto* params = static_cast<Parameters*>(wl_resource_get_user_data(parameters));
+        if (params->used) {
+            wl_resource_post_error(parameters, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED, "Parameters already used");
+            return nullptr;
+        }
+        params->used = true;
+        if (params->fd < 0 || params->offset || flags ||
+            (params->modifier != implicit_modifier && params->modifier != 0)) return nullptr;
+        const auto key = key_for(params->fd);
+        auto& pool = params->self->pool;
+        auto candidate = std::find_if(pool.begin(), pool.end(), [&](const auto& element) {
+            return element->key == key;
+        });
+        if (candidate == pool.end()) return nullptr;
+        auto allocation = *candidate;
+        auto& desc = allocation->geometry;
+        if (w <= 0 || h <= 0 || static_cast<uint32_t>(w) != desc.width || static_cast<uint32_t>(h) != desc.height ||
+            params->stride != desc.stride * 4 || (desc.format == 1 ? (format != abgr && format != xbgr) :
+                (format != argb && format != xrgb))) return nullptr;
+        auto* r = wl_resource_create(client, &wl_buffer_interface, 1, id);
+        if (!r) { wl_client_post_no_memory(client); return nullptr; }
+        wl_resource_set_implementation(r, &buffer_methods, new GuestBuffer{std::move(allocation), params->fd},
+            [](wl_resource* resource) { delete static_cast<GuestBuffer*>(wl_resource_get_user_data(resource)); });
+        pool.erase(candidate);
+        params->fd = -1;
+        return r;
+    }
+
+    bool protocol_start() {
+        static const struct zwp_linux_buffer_params_v1_interface param_methods = {
+            destroy,
+            [](wl_client*, wl_resource* r, int32_t fd, uint32_t index, uint32_t offset, uint32_t stride,
+                uint32_t high, uint32_t low) {
+                auto* params = static_cast<Parameters*>(wl_resource_get_user_data(r));
+                if (index != 0 || params->fd >= 0 || params->used) { close(fd); return; }
+                params->fd = fd;
+                params->offset = offset;
+                params->stride = stride;
+                params->modifier = (static_cast<uint64_t>(high) << 32) | low;
+            },
+            [](wl_client* c, wl_resource* r, int w, int h, uint32_t format, uint32_t flags) {
+                if (auto* buffer = import(c, r, 0, w, h, format, flags)) zwp_linux_buffer_params_v1_send_created(r, buffer);
+                else zwp_linux_buffer_params_v1_send_failed(r);
+            },
+            [](wl_client* c, wl_resource* r, uint32_t id, int w, int h, uint32_t format, uint32_t flags) {
+                if (!import(c, r, id, w, h, format, flags))
+                    wl_resource_post_error(r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER, "Buffer not supplied by the workspace pool");
+            }
+        };
+        static const struct zwp_linux_dmabuf_v1_interface methods = {
+            destroy,
+            [](wl_client* client, wl_resource* parent, uint32_t id) {
+                auto* r = wl_resource_create(client, &zwp_linux_buffer_params_v1_interface, wl_resource_get_version(parent), id);
+                if (!r) { wl_client_post_no_memory(client); return; }
+                auto* self = static_cast<Impl*>(wl_resource_get_user_data(parent));
+                wl_resource_set_implementation(r, &param_methods, new Parameters(self),
+                    [](wl_resource* resource) { delete static_cast<Parameters*>(wl_resource_get_user_data(resource)); });
+            }, nullptr, nullptr
+        };
+        protocol = wl_global_create(display, &zwp_linux_dmabuf_v1_interface, 3, this,
+            [](wl_client* client, void* data, uint32_t version, uint32_t id) {
+                auto* r = wl_resource_create(client, &zwp_linux_dmabuf_v1_interface, version, id);
+                if (!r) { wl_client_post_no_memory(client); return; }
+                wl_resource_set_implementation(r, &methods, data, nullptr);
+                for (uint32_t format : {argb, xrgb, abgr, xbgr}) {
+                    if (version >= 3) zwp_linux_dmabuf_v1_send_modifier(r, format, implicit_modifier >> 32,
+                        static_cast<uint32_t>(implicit_modifier));
+                    else zwp_linux_dmabuf_v1_send_format(r, format);
+                }
+            });
+        if (protocol && export_fence) {
+            // The existing Mesa ICD discovers this marker by its wire name.
+            static const wl_interface sync_marker{"piperella_dmabuf_acquire_v1", 1, 0, nullptr, 0, nullptr};
+            auto sample = allocate(16, 16, 1);
+            int test = sample ? read_fence(inspect(sample->buffer)->data[0]) : -1;
+            if (test >= 0) {
+                close(test);
+                fence_protocol = wl_global_create(display, &sync_marker, 1, this,
+                    [](wl_client* client, void*, uint32_t version, uint32_t id) {
+                        auto* r = wl_resource_create(client, &sync_marker, version, id);
+                        if (!r) wl_client_post_no_memory(client);
+                    });
+            }
+        }
+        return protocol != nullptr;
+    }
+};
+
+WaylandAhb::WaylandAhb(wl_display* display, ANativeWindow* window, int width, int height, int image_limit, bool acquire)
+    : impl(std::make_unique<Impl>(display, window, width, height, image_limit, acquire)) {}
+WaylandAhb::~WaylandAhb() = default;
+
+bool WaylandAhb::start(const std::string& path) {
+    auto& self = *impl;
+    sockaddr_un address{};
+    if (!self.layer || path.size() >= sizeof(address.sun_path)) return false;
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path, path.c_str(), path.size() + 1);
+    self.server = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (self.server < 0 || bind(self.server, reinterpret_cast<sockaddr*>(&address),
+        offsetof(sockaddr_un, sun_path) + path.size() + 1) || listen(self.server, 16)) return false;
+    self.socket_source = wl_event_loop_add_fd(self.loop, self.server, WL_EVENT_READABLE, [](int, uint32_t, void* data) {
+        static_cast<Impl*>(data)->accept(); return 0;
+    }, &self);
+    self.release_timer = wl_event_loop_add_timer(self.loop, [](void* data) {
+        static_cast<WaylandAhb*>(data)->retire(); return 0;
+    }, this);
+    return self.socket_source && self.release_timer && self.protocol_start();
+}
+
+bool WaylandAhb::present(wl_resource* resource) {
+    auto& self = *impl;
+    if (!wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_methods)) return false;
+    auto* guest = static_cast<GuestBuffer*>(wl_resource_get_user_data(resource));
+    const auto& desc = guest->allocation->geometry;
+    auto commit = std::make_unique<Commit>(resource);
+    const int fence = self.fence_protocol ? Impl::read_fence(guest->fd) : -1;
+    if (self.fence_protocol && fence < 0) return false;
+    auto* change = ASurfaceTransaction_create();
+    const ARect source{0, 0, static_cast<int>(desc.width), static_cast<int>(desc.height)};
+    const ARect destination{0, 0, self.width, self.height};
+    ASurfaceTransaction_setGeometry(change, self.layer, source, destination, 0);
+    ASurfaceTransaction_setBufferDataSpace(change, self.layer, ADATASPACE_SRGB);
+    ASurfaceTransaction_setBufferTransparency(change, self.layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
+    ASurfaceTransaction_setVisibility(change, self.layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+    self.submit(change, self.layer, guest->allocation->buffer, fence,
+        new std::shared_ptr<Release>(commit->released), Release::ready);
+    ASurfaceTransaction_apply(change);
+    ASurfaceTransaction_delete(change);
+    self.queued.push_back(std::move(commit));
+    wl_event_source_timer_update(self.release_timer, 2);
+    return true;
+}
+
+void WaylandAhb::retire() {
+    auto& self = *impl;
+    std::erase_if(self.queued, [](const auto& commit) {
+        if (!commit->released->done()) return false;
+        if (commit->resource) wl_buffer_send_release(commit->resource);
+        return true;
+    });
+    wl_display_flush_clients(self.display);
+    if (!self.queued.empty()) wl_event_source_timer_update(self.release_timer, 2);
+}

@@ -1,0 +1,59 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val ndkRevision = "29.0.14206865"
+val binaries = layout.buildDirectory.dir("workspace-native")
+val generatedAssets = layout.buildDirectory.dir("workspace-assets")
+val buildNative = tasks.register<Exec>("buildWorkspaceNative") {
+    inputs.files(fileTree("src/main/cpp"), rootProject.file("scripts/build-native.sh"), rootProject.file("scripts/generate-keymap.py"))
+    inputs.property("ndkRevision", ndkRevision)
+    outputs.dirs(binaries, generatedAssets)
+    commandLine("bash", rootProject.file("scripts/build-native.sh"), binaries.get().asFile, ndkRevision, generatedAssets.get().asFile)
+}
+
+android {
+    namespace = "local.workspace"
+    compileSdk = 37
+    ndkVersion = ndkRevision
+
+    defaultConfig {
+        applicationId = "local.fedorawayland.test"
+        minSdk = 34
+        targetSdk = 36
+        versionCode = 16
+        versionName = "0.1.0"
+        ndk.abiFilters += "arm64-v8a"
+    }
+    buildTypes {
+        getByName("debug").applicationIdSuffix = ".workspace"
+    }
+    buildFeatures {
+        compose = true
+        aidl = true
+    }
+    packaging.jniLibs.useLegacyPackaging = true
+    sourceSets.getByName("main").jniLibs.directories.add(binaries.get().asFile.absolutePath)
+    sourceSets.getByName("main").assets.directories.add(generatedAssets.get().asFile.absolutePath)
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+kotlin.compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+tasks.matching { it.name.startsWith("merge") && (it.name.endsWith("JniLibFolders") || it.name.endsWith("Assets")) }.configureEach {
+    dependsOn(buildNative)
+}
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2026.11.01"))
+    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core:1.7.8")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.apache.commons:commons-compress:1.28.0")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+}

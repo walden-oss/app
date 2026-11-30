@@ -1,0 +1,9 @@
+Walden
+
+The original Walden source is available under the GNU General Public
+License, version 2 or any later version.
+
+For distribution of the combined Android application with Apache-2.0
+libraries, use the GNU General Public License version 3 terms in
+GPL-3.0.txt and supply the corresponding source and build scripts.
+Third-party components retain their respective licenses.

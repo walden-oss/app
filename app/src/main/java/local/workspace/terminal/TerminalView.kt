@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.Rect
+import android.graphics.Path
+import android.graphics.RectF
 import android.text.InputType
 import android.view.GestureDetector
 import android.view.KeyEvent
@@ -14,6 +16,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.OverScroller
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
@@ -49,7 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import local.workspace.R
 import local.workspace.tr
+import local.workspace.model.TerminalPalette
 import local.workspace.ui.LocalTerminalTypeface
+import local.workspace.ui.LocalTerminalPalette
 
 @Composable
 internal fun TerminalPane(terminal: TerminalBuffer, replay: ByteArray? = null) {
@@ -57,6 +62,7 @@ internal fun TerminalPane(terminal: TerminalBuffer, replay: ByteArray? = null) {
     val colors = MaterialTheme.colorScheme
     val focusColor = colors.primary.toArgb()
     val typeface = LocalTerminalTypeface.current
+    val palette = LocalTerminalPalette.current
     var captureChange by remember(terminal) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(captureChange) {
         if (captureChange != null) {
@@ -67,7 +73,7 @@ internal fun TerminalPane(terminal: TerminalBuffer, replay: ByteArray? = null) {
     key(terminal) {
         Box {
             AndroidView(factory = { TerminalView(it, terminal, replay) { captureChange = it } },
-                modifier = Modifier.fillMaxWidth().height(340.dp), update = { it.update(revision, focusColor, typeface) })
+                modifier = Modifier.fillMaxWidth().height(340.dp), update = { it.update(revision, focusColor, typeface, palette) })
             captureChange?.let { captured ->
                 Surface(Modifier.align(Alignment.TopEnd).padding(8.dp), RoundedCornerShape(12.dp),
                     color = if (captured) colors.primaryContainer else colors.surfaceContainerHigh) {
@@ -117,11 +123,18 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     private var currentRevision = -1
     private var focusColor = 0
     private var offset = 0
-    private var scrollY = 0f
+    private var scrollRemainder = 0f
+    private var palette = TerminalPalette.Classic
+    private val scroller = OverScroller(context)
+    private val outline = Path()
     private val padding = 13 * resources.displayMetrics.density
     private val ime = context.getSystemService(InputMethodManager::class.java)
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(event: MotionEvent) = true
+        override fun onDown(event: MotionEvent): Boolean {
+            scroller.forceFinished(true)
+            scrollRemainder = 0f
+            return true
+        }
         override fun onSingleTapUp(event: MotionEvent): Boolean {
             if (terminal.interactive) {
                 requestFocus()
@@ -131,14 +144,16 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             return performClick()
         }
         override fun onScroll(first: MotionEvent?, current: MotionEvent, dx: Float, dy: Float): Boolean {
-            scrollY -= dy
-            val line = rowHeight()
-            val steps = (scrollY / line).toInt()
-            if (steps != 0) {
-                offset = (offset + steps).coerceIn(0, cells[2])
-                scrollY -= steps * line
-            }
-            invalidate()
+            if (scrollByPixels(-dy)) return true
+            parent.requestDisallowInterceptTouchEvent(false)
+            return false
+        }
+
+        override fun onFling(first: MotionEvent?, current: MotionEvent, vx: Float, vy: Float): Boolean {
+            val max = (cells[2] * rowHeight()).toInt()
+            if (max <= 0 || offset == 0 && vy < 0 || offset == cells[2] && vy > 0) return false
+            scroller.fling(0, (offset * rowHeight() + scrollRemainder).toInt(), 0, vy.toInt(), 0, 0, 0, max)
+            postInvalidateOnAnimation()
             return true
         }
     })
@@ -150,7 +165,12 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         contentDescription = tr(R.string.workspace_terminal_accessibility_label)
     }
 
-    fun update(revision: Int, color: Int, typeface: Typeface) {
+    fun update(revision: Int, color: Int, typeface: Typeface, palette: TerminalPalette) {
+        if (this.palette != palette) {
+            this.palette = palette
+            terminal.updatePalette(palette)
+            invalidate()
+        }
         if (text.typeface != typeface) {
             text.typeface = typeface
             measureGrid(width, height)
@@ -178,7 +198,38 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         }
     }
 
-    override fun onTouchEvent(event: MotionEvent) = gestures.onTouchEvent(event)
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && cells[2] > 0)
+            parent.requestDisallowInterceptTouchEvent(true)
+        gestures.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)
+            parent.requestDisallowInterceptTouchEvent(false)
+        return true
+    }
+
+    private fun scrollByPixels(distance: Float): Boolean {
+        if (cells[2] == 0 || distance == 0f ||
+            distance < 0 && offset == 0 || distance > 0 && offset == cells[2]) return false
+        val line = rowHeight()
+        val position = (offset * line + scrollRemainder + distance).coerceIn(0f, cells[2] * line)
+        setScrollPosition(position)
+        return true
+    }
+
+    private fun setScrollPosition(position: Float) {
+        val line = rowHeight()
+        val previous = offset
+        offset = (position / line).toInt().coerceIn(0, cells[2])
+        scrollRemainder = position - offset * line
+        if (previous != offset) invalidate()
+    }
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            setScrollPosition(scroller.currY.toFloat())
+            postInvalidateOnAnimation()
+        }
+    }
     override fun performClick(): Boolean { super.performClick(); return true }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
@@ -193,19 +244,25 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.actionMasked != MotionEvent.ACTION_SCROLL) return super.onGenericMotionEvent(event)
-        val steps = (event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 3).toInt()
-        offset = (offset + steps).coerceIn(0, cells[2])
-        invalidate()
+        scroller.forceFinished(true)
+        return scrollByPixels(event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 3 * rowHeight())
+    }
+
+    fun dispatchTerminalKey(event: KeyEvent): Boolean {
+        if (!hasFocus() || !terminal.key(event)) return false
+        scroller.forceFinished(true)
+        setScrollPosition(0f)
         return true
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (hasFocus() && terminal.key(event)) {
-            if (offset != 0) { offset = 0; invalidate() }
-            return true
-        }
-        return super.dispatchKeyEvent(event)
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+        val hasPriority = keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT ||
+            event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0 && terminal.priorityKey(event)
+        return hasPriority && dispatchTerminalKey(event) || super.onKeyPreIme(keyCode, event)
     }
+
+    override fun dispatchKeyEvent(event: KeyEvent) =
+        dispatchTerminalKey(event) || super.dispatchKeyEvent(event)
 
     override fun onCheckIsTextEditor() = terminal.interactive
 
@@ -219,7 +276,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             }
 
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                if (hasFocus()) repeat(beforeLength.coerceIn(0, 100)) { terminal.text("\u007f") }
+                if (hasFocus()) terminal.deleteBeforeCursor(beforeLength.coerceIn(0, 100))
                 return true
             }
         }
@@ -238,6 +295,9 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        val radius = padding * 1.3f
+        outline.rewind()
+        outline.addRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), radius, radius, Path.Direction.CW)
         measureGrid(w, h)
     }
 
@@ -263,10 +323,33 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         else -> value
     }
 
+    private fun drawScreenBackground(canvas: Canvas, cellWidth: Float, rowHeight: Float) {
+        val rows = TerminalBuffer.rows
+        for (row in 0 until rows) {
+            val top = padding + row * rowHeight
+            val bottom = top + rowHeight
+            fun bg(column: Int) = color(cells[TerminalBuffer.header + (row * columns + column) * TerminalBuffer.fields + 7])
+            fill.color = bg(0)
+            canvas.drawRect(0f, top, padding, bottom, fill)
+            val right = padding + columns * cellWidth
+            fill.color = bg(columns - 1)
+            canvas.drawRect(right, top, width.toFloat(), bottom, fill)
+            if (row != 0 && row != rows - 1) continue
+            for (column in 0 until columns) {
+                val left = if (column == 0) 0f else padding + column * cellWidth
+                val end = if (column == columns - 1) width.toFloat() else padding + (column + 1) * cellWidth
+                fill.color = bg(column)
+                if (row == 0) canvas.drawRect(left, 0f, end, top, fill)
+                if (row == rows - 1) canvas.drawRect(left, bottom, end, height.toFloat(), fill)
+            }
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         terminal.snapshot(offset, cells)
         if (cells[4] != columns) return
+        if (offset > cells[2]) setScrollPosition(cells[2] * rowHeight())
         val rowHeight = rowHeight()
         text.isFakeBoldText = false
         text.textSkewX = 0f
@@ -281,6 +364,10 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         val blink = capturing && cells[0] >= 0 && cells[6] != 0
         if (blink) postInvalidateDelayed(500 - cursorPhase % 500)
         canvas.save()
+        if (cells[10] != 0) {
+            canvas.clipPath(outline)
+            drawScreenBackground(canvas, cellWidth, rowHeight)
+        }
         canvas.clipRect(padding, padding, width - padding, height - padding)
         for (row in 0 until TerminalBuffer.rows) {
             val top = padding + row * rowHeight

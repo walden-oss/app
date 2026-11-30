@@ -7,7 +7,13 @@
     <string name="workspace_picture_in_picture">返回主屏幕时进入画中画</string>
     <string name="workspace_terminal_accessibility_label">Linux 终端</string>
     <string name="workspace_soft_keyboard">Android 键盘</string>
-    <string name="workspace_back_ime">用返回键切换软键盘</string>
+    <string name="desktop_back_action">系统返回</string>
+    <string name="desktop_back_backspace">发送退格键</string>
+    <string name="desktop_back_escape">发送 Esc</string>
+    <string name="desktop_back_keyboard">切换软键盘</string>
+    <string name="desktop_back_ignore">忽略单次返回</string>
+    <string name="desktop_back_interval">双按返回工作台</string>
+    <string name="desktop_back_millis">%1$d 毫秒</string>
     <string name="workspace_ime_with_hardware">连接实体键盘时仍允许返回键显示软键盘</string>
     <string name="workspace_extra_keys_enabled">启用快捷键栏</string>
     <string name="workspace_shizuku_authorized">已授权（UID %1$d）</string>
@@ -23,4 +29,15 @@
     <string name="workspace_rootfs_format">不支持此 %1$s 归档格式</string>
     <string name="workspace_rootfs_host">下载重定向异常</string>
     <string name="workspace_rootfs_http">%1$s 返回 HTTP %2$d</string>
+    <string name="terminal_colors_title">终端配色</string>
+    <string name="terminal_colors_mode">配色方案</string>
+    <string name="terminal_colors_classic">经典</string>
+    <string name="terminal_colors_monet">壁纸取色（Monet）</string>
+    <string name="terminal_colors_custom">自定义</string>
+    <string name="terminal_color_foreground">前景</string>
+    <string name="terminal_color_background">背景</string>
+    <string name="terminal_color_cursor">光标</string>
+    <string name="terminal_color_ansi">ANSI %1$d</string>
+    <string name="terminal_color_hex">十六进制颜色</string>
+    <string name="terminal_color_hex_error">请输入六位十六进制颜色。</string>
 </resources>

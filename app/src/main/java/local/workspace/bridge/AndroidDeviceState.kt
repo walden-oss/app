@@ -15,6 +15,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Network
 import android.net.NetworkRequest
+import android.net.LinkProperties
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -22,11 +23,23 @@ import android.os.BatteryManager
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
-internal class AndroidDeviceState(private val context: Context) : AutoCloseable {
+internal class AndroidDeviceState(
+    private val context: Context,
+    private val privilegedSnapshot: (wifi: Boolean, bluetooth: Boolean) -> JSONObject,
+) : AutoCloseable {
+    private val diagnosticsExecutor = Executors.newSingleThreadExecutor()
+    private data class DiagnosticRequest(val wifi: Network?, val bluetooth: Boolean)
+    private data class Diagnostics(val request: DiagnosticRequest, val data: JSONObject)
+    @Volatile private var diagnostics: Diagnostics? = null
+    @Volatile private var sampling = false
+    private var sampledAt = -10_000L
     private val salt = ByteArray(16).also(SecureRandom()::nextBytes)
 
     private val network = context.getSystemService(ConnectivityManager::class.java)
@@ -43,6 +56,7 @@ internal class AndroidDeviceState(private val context: Context) : AutoCloseable 
 
     override fun close() {
         if (tracking) runCatching { network.unregisterNetworkCallback(callback) }
+        diagnosticsExecutor.shutdownNow()
     }
 
     @SuppressLint("MissingPermission")
@@ -57,14 +71,17 @@ internal class AndroidDeviceState(private val context: Context) : AutoCloseable 
         val wireless = JSONObject().put("available", wifi != null).put("enabled", wifi?.isWifiEnabled ?: false)
             .put("connected", link != null).put("permission", has(Manifest.permission.ACCESS_FINE_LOCATION))
             .put("validated", link?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
-            .put("sampleMs", SystemClock.elapsedRealtime())
         val summary = JSONObject().put("online", internet != null)
             .put("validated", internet?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
             .put("wifiDefault", internet?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
         val info = target?.let(wifiInfo::get) ?: (link?.transportInfo as? WifiInfo)
         val details = if (link != null && has(Manifest.permission.ACCESS_FINE_LOCATION))
             runCatching { wifi?.connectionInfo }.getOrNull() else null
-        target?.let(network::getLinkProperties)?.interfaceName?.let { wireless.put("interface", it) }
+        target?.let(network::getLinkProperties)?.let { properties ->
+            properties.interfaceName?.let { wireless.put("interface", it) }
+            wireless.put("ip4", ipDetails(properties, ipv6 = false))
+            wireless.put("ip6", ipDetails(properties, ipv6 = true))
+        }
         if (info != null || details != null) {
             val primary = info ?: checkNotNull(details)
             if (primary.rssi in -125..0) wireless.put("rssiDbm", primary.rssi)
@@ -77,6 +94,20 @@ internal class AndroidDeviceState(private val context: Context) : AutoCloseable 
             }?.let { wireless.put("bssid", it.uppercase()) }
             val security = primary.currentSecurityType.takeIf { it >= 0 } ?: details?.currentSecurityType
             if (security != null && security >= 0) wireless.put("security", security)
+        }
+
+        if (wireless.getBoolean("enabled") && wireless.getBoolean("permission")) {
+            val scans = runCatching { wifi.scanResults }.getOrDefault(emptyList())
+            val entries = JSONArray()
+            scans.asSequence().sortedByDescending { it.level }.distinctBy { it.BSSID }
+                .filter { mac.matches(it.BSSID.orEmpty()) && !it.SSID.isNullOrBlank() }.take(32).forEach {
+                    entries.put(JSONObject().put("ssid", it.SSID).put("bssid", it.BSSID.uppercase())
+                        .put("rssiDbm", it.level.coerceIn(-125, 0)).put("frequencyMHz", it.frequency)
+                        .put("securityTypes", JSONArray(it.securityTypes.toList()))
+                        .put("lastSeenMs", it.timestamp / 1000))
+                }
+            wireless.put("accessPoints", entries)
+            scans.maxOfOrNull { it.timestamp / 1000 }?.let { wireless.put("scanMs", it) }
         }
 
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
@@ -116,6 +147,35 @@ internal class AndroidDeviceState(private val context: Context) : AutoCloseable 
             }
         }
 
+        val needsWifi = link != null && !wireless.has("ssid")
+        val needsBluetooth = adapter != null && !granted
+        if (needsWifi || needsBluetooth) {
+            val request = DiagnosticRequest(target.takeIf { needsWifi }, needsBluetooth)
+            val cached = diagnostics?.takeIf { it.request == request }?.data
+            val now = SystemClock.elapsedRealtime()
+            if (!sampling && now - sampledAt >= (if (cached == null || cached.length() == 0) 2500 else 10_000)) {
+                sampling = true
+                sampledAt = now
+                if (runCatching {
+                    diagnosticsExecutor.execute {
+                        try {
+                            diagnostics = Diagnostics(request, privilegedSnapshot(needsWifi, needsBluetooth))
+                        } finally {
+                            sampling = false
+                        }
+                    }
+                }.isFailure) sampling = false
+            }
+            if (needsWifi) cached?.optJSONObject("wifi")?.let { fallback ->
+                for (key in fallback.keys()) if (!wireless.has(key)) wireless.put(key, fallback.get(key))
+            }
+            if (needsBluetooth && cached?.has("bluetoothState") == true)
+                bluetooth.put("state", cached.getString("bluetoothState"))
+        } else {
+            diagnostics = null
+            sampledAt = -10_000L
+        }
+
         val usb = JSONArray()
         context.getSystemService(UsbManager::class.java)?.deviceList?.values?.sortedBy { it.deviceId }?.forEach {
             usb.put(JSONObject().put("vendorId", it.vendorId).put("productId", it.productId)
@@ -126,6 +186,19 @@ internal class AndroidDeviceState(private val context: Context) : AutoCloseable 
             .put("defaultMediaOutputs", JSONArray(AudioRoutes.defaultMediaOutputs(context).map { it.id }))
         return JSONObject().put("schema", 1).put("wifi", wireless).put("network", summary)
             .put("bluetooth", bluetooth).put("power", battery()).put("usb", usb).put("audio", audio)
+    }
+
+    private fun ipDetails(link: LinkProperties, ipv6: Boolean): JSONObject {
+        val addresses = JSONArray()
+        for (address in link.linkAddresses) {
+            if (ipv6 && address.address is Inet6Address || !ipv6 && address.address is Inet4Address)
+                addresses.put(JSONObject().put("address", address.address.hostAddress?.substringBefore('%'))
+                    .put("prefix", address.prefixLength))
+        }
+        val gateway = link.routes.firstOrNull {
+            it.isDefaultRoute && (if (ipv6) it.gateway is Inet6Address else it.gateway is Inet4Address)
+        }?.gateway?.hostAddress?.substringBefore('%')
+        return JSONObject().put("addresses", addresses).put("gateway", gateway)
     }
 
     private fun battery(): JSONObject {

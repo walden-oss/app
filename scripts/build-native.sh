@@ -62,6 +62,7 @@ curl -fsSL --retry 2 'https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.ta
 printf '%s  %s\n' 09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226e0 "$stage/libvterm.tar.gz" | sha256sum -c -
 tar -xzf "$stage/libvterm.tar.gz" -C "$stage"
 vterm="$stage/libvterm-0.3.3"
+patch -s -d "$vterm" -p1 < "$repo/scripts/libvterm-csi-leaders.patch"
 for source in "$vterm"/src/*.c; do
     "$compiler" -std=c99 -D_GNU_SOURCE -O2 -fPIC -I"$vterm/include" -I"$vterm/src" \
         -c "$source" -o "$stage/libvterm-$(basename "$source" .c).o"

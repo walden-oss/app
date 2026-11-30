@@ -14,8 +14,11 @@ internal data class Appearance(
     val terminalFont: String = "",
     val interfaceFont: String = "",
     val colorSpec: ThemeColorSpec = ThemeColorSpec.Material2025,
+    val terminalColors: TerminalColorMode = TerminalColorMode.Classic,
+    val customTerminalPalette: TerminalPalette? = null,
 ) {
     fun encode() = JSONObject().put("mode", mode.name).put("palette", palette.name)
+        .put("terminalColors", terminalColors.name).put("customTerminalPalette", customTerminalPalette?.encode())
         .put("colorSpec", colorSpec.name).put("tone", tone.name).put("terminalFont", terminalFont).put("interfaceFont", interfaceFont)
 
     companion object {
@@ -29,6 +32,8 @@ internal data class Appearance(
             },
             json.optString("terminalFont"), json.optString("interfaceFont"),
             ThemeColorSpec.entries.firstOrNull { it.name == json.optString("colorSpec") } ?: ThemeColorSpec.Material2025,
+            TerminalColorMode.entries.firstOrNull { it.name == json.optString("terminalColors") } ?: TerminalColorMode.Classic,
+            json.optJSONObject("customTerminalPalette")?.let(TerminalPalette::decode),
         )
     }
 }

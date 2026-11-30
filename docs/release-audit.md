@@ -24,10 +24,11 @@
   入口前处理的按键仍取决于设备。
 - 桌面支持双向纯文本剪贴板。Android 软键盘可通过 Wayland text-input-v3
   传送组合文本。首页 PTY 通过 libvterm 显示 ANSI 颜色和 TUI，可聚焦并直接
-  输入。会话恢复和 Kitty 键盘协议仍待接入。
+  输入并和日志共用惯性滚动。应用可协商 Kitty 键盘协议和使用 OSC 11 设置终端
+  背景。终端配色支持壁纸取色和自定义 ANSI 色板。会话恢复仍待接入。
 - 音频输入输出、相机和 USB 有会话内的数据接口。普通 shell 和桌面通过各自的
   System D-Bus 获取 Android 的 Wi‑Fi、蓝牙和电池状态。设备状态通过 MessagePack
-  和 Unix seqpacket 传递。Shizuku 继续用于可选的 CPU 快照。
+  和 Unix seqpacket 传递。Shizuku 可提供 CPU 和只读无线电状态快照。
   文件共享、前后台恢复和长时运行仍需专项验证。
 
 ## 图形后端

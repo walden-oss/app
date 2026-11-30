@@ -69,6 +69,7 @@ import local.workspace.display.DesktopGeometry
 import local.workspace.display.desktopGeometry
 import local.workspace.display.dimensionLabel
 import local.workspace.model.DisplayPath
+import local.workspace.model.DesktopBackAction
 import local.workspace.model.Distribution
 import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
@@ -423,11 +424,14 @@ private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: 
         }
     }
     SettingsPanel(tr(R.string.workspace_soft_keyboard)) {
-        ToggleRow(tr(R.string.workspace_back_ime), "", input.backShowsKeyboard) {
-            saveInput(input.copy(backShowsKeyboard = it))
-        }
-        if (input.backShowsKeyboard) ToggleRow(tr(R.string.workspace_ime_with_hardware), "", input.keyboardWithHardware) {
-            saveInput(input.copy(keyboardWithHardware = it))
+        CatalogSelect(tr(R.string.desktop_back_action), input.backAction, DesktopBackAction.entries,
+            { it.label }) { saveInput(input.copy(backAction = it)) }
+        CatalogSelect(tr(R.string.desktop_back_interval), input.doubleBackMillis, listOf(250, 350, 500, 750),
+            { tr(R.string.desktop_back_millis, it) }) { saveInput(input.copy(doubleBackMillis = it)) }
+        if (input.backAction == DesktopBackAction.Keyboard) {
+            ToggleRow(tr(R.string.workspace_ime_with_hardware), "", input.keyboardWithHardware) {
+                saveInput(input.copy(keyboardWithHardware = it))
+            }
         }
     }
     SettingsPanel(tr(R.string.text_extra_keys_bar)) {

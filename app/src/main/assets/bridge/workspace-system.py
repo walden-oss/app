@@ -3,6 +3,7 @@ import asyncio
 import logging
 import math
 import os
+import re
 import sys
 import uuid
 from pathlib import Path
@@ -20,6 +21,8 @@ AP = BASE + "/AccessPoint/1"
 CONNECTION = BASE + "/ActiveConnection/1"
 NM_SETTINGS = BASE + "/Settings"
 PROFILE = NM_SETTINGS + "/1"
+IP4 = BASE + "/IP4Config/1"
+IP6 = BASE + "/IP6Config/1"
 BLUEZ = "org.bluez"
 OBJECT_MANAGER = "org.freedesktop.DBus.ObjectManager"
 ADAPTER = "/org/bluez/hci0"
@@ -159,6 +162,20 @@ class Exporter:
                                                  "oas", [path, [interface]]))
 
 
+def ip_view(exporter, value, connected, path, interface):
+    addresses = value.get("addresses", []) if connected else []
+    if not addresses:
+        exporter.remove(path, interface)
+        return "/"
+    exporter.view(path, interface, {
+        "AddressData": ("aa{sv}", [{"address": Variant("s", address["address"]),
+                                    "prefix": Variant("u", int(address["prefix"]))}
+                                   for address in addresses]),
+        "Gateway": ("s", value.get("gateway", "")), "RouteData": ("aa{sv}", []),
+    })
+    return path
+
+
 def wifi_views(exporter, wifi, network):
     available = bool(wifi.get("available"))
     enabled = available and bool(wifi.get("enabled"))
@@ -171,21 +188,25 @@ def wifi_views(exporter, wifi, network):
     interface = str(wifi.get("interface") or "wlan0")
     address = str(wifi.get("bssid") or REDACTED_ADDRESS)
     link_uuid = str(uuid.uuid5(uuid.NAMESPACE_OID, "workspace:" + address + ":" + label))
-    attributes = int(wifi.get("security", -1))
-    # Android exposes the negotiated key-management kind but no pairwise cipher suite.
-    key_management = {2: 0x100, 3: 0x200, 4: 0x400, 5: 0x2000, 6: 0x800, 9: 0x200}.get(attributes, 0)
-    strength = max(0, min(100, math.floor((int(wifi.get("rssiDbm", -100)) + 100) * 100 / 45)))
     bitrate = int(wifi.get("linkSpeedMbps", 0)) * 1000
     ap_interface = NM + ".AccessPoint"
     active_interface = NM + ".Connection.Active"
     profile_interface = NM + ".Settings.Connection"
+    ip4 = ip_view(exporter, wifi.get("ip4", {}), connected, IP4, NM + ".IP4Config")
+    ip6 = ip_view(exporter, wifi.get("ip6", {}), connected, IP6, NM + ".IP6Config")
+    points = {}
+    scan = wifi.get("accessPoints", []) if enabled else []
+    observed = next((item for item in scan if item.get("bssid") == address), {})
     if connected:
-        exporter.view(AP, ap_interface, {
-            "Ssid": ("ay", ssid), "Strength": ("y", strength), "HwAddress": ("s", address),
-            "Frequency": ("u", int(wifi.get("frequencyMHz", 0))), "Flags": ("u", int(attributes > 0)),
-            "WpaFlags": ("u", 0), "RsnFlags": ("u", key_management), "Mode": ("u", 2),
-            "MaxBitrate": ("u", bitrate), "LastSeen": ("i", int(wifi.get("sampleMs", 0)) // 1000),
-        })
+        points[AP] = {**observed, **wifi, "bssid": address}
+    for item in scan:
+        bssid = item.get("bssid", "")
+        if bssid == address or not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", bssid):
+            continue
+        points[BASE + "/AccessPoint/" + str(2 + int(bssid.replace(":", ""), 16))] = item
+    for path, item in points.items():
+        exporter.view(path, ap_interface, access_point_properties(item))
+    if connected:
         settings = exporter.view(PROFILE, profile_interface, {
             "Unsaved": ("b", True), "Flags": ("u", 1), "Filename": ("s", ""),
         }, ConnectionSettings)
@@ -199,7 +220,7 @@ def wifi_views(exporter, wifi, network):
             "Devices": ("ao", [WIFI]), "Connection": ("o", PROFILE), "SpecificObject": ("o", AP),
             "State": ("u", 2), "StateFlags": ("u", 0), "Default": ("b", default), "Default6": ("b", False),
             "Vpn": ("b", False), "Master": ("o", "/"), "Controller": ("o", "/"),
-            "Ip4Config": ("o", "/"), "Ip6Config": ("o", "/"), "Dhcp4Config": ("o", "/"), "Dhcp6Config": ("o", "/"),
+            "Ip4Config": ("o", ip4), "Ip6Config": ("o", ip6), "Dhcp4Config": ("o", "/"), "Dhcp6Config": ("o", "/"),
         })
     if available:
         state = 100 if connected else 30 if enabled else 20
@@ -210,14 +231,14 @@ def wifi_views(exporter, wifi, network):
             "State": ("u", state), "StateReason": ("(uu)", [state, 0]),
             "ActiveConnection": ("o", CONNECTION if connected else "/"),
             "AvailableConnections": ("ao", [PROFILE] if connected else []),
-            "Ip4Config": ("o", "/"), "Ip6Config": ("o", "/"), "Dhcp4Config": ("o", "/"), "Dhcp6Config": ("o", "/"),
+            "Ip4Config": ("o", ip4), "Ip6Config": ("o", ip6), "Dhcp4Config": ("o", "/"), "Dhcp6Config": ("o", "/"),
             "Ip4Connectivity": ("u", 4 if validated else 3 if connected else 1), "Ip6Connectivity": ("u", 0),
         })
         exporter.view(WIFI, NM + ".Device.Wireless", {
-            "AccessPoints": ("ao", [AP] if connected else []), "ActiveAccessPoint": ("o", AP if connected else "/"),
+            "AccessPoints": ("ao", list(points)), "ActiveAccessPoint": ("o", AP if connected else "/"),
             "HwAddress": ("s", REDACTED_ADDRESS), "PermHwAddress": ("s", REDACTED_ADDRESS),
             "Bitrate": ("u", bitrate), "Mode": ("u", 2),
-            "WirelessCapabilities": ("u", 0), "LastScan": ("x", int(wifi.get("sampleMs", 0))),
+            "WirelessCapabilities": ("u", 0), "LastScan": ("x", int(wifi.get("scanMs", -1))),
         }, Wireless)
     else:
         exporter.remove(WIFI, NM + ".Device.Wireless")
@@ -241,7 +262,26 @@ def wifi_views(exporter, wifi, network):
     if not connected:
         exporter.remove(CONNECTION, active_interface)
         exporter.remove(PROFILE, profile_interface)
-        exporter.remove(AP, ap_interface)
+    for path, interface in list(exporter.views):
+        if interface == ap_interface and path not in points:
+            exporter.remove(path, interface)
+
+
+def access_point_properties(item):
+    kinds = item.get("securityTypes") or [int(item.get("security", -1))]
+    key_management = 0
+    for kind in kinds:
+        key_management |= {2: 0x100, 3: 0x200, 4: 0x400, 5: 0x2000, 6: 0x800, 9: 0x200}.get(kind, 0)
+    strength = max(0, min(100, math.floor((int(item.get("rssiDbm", -100)) + 100) * 100 / 45)))
+    return {
+        "Ssid": ("ay", str(item.get("ssid", "")).encode()[:32]),
+        "Strength": ("y", strength), "HwAddress": ("s", item["bssid"]),
+        "Frequency": ("u", int(item.get("frequencyMHz", 0))),
+        "Flags": ("u", int(any(kind > 0 for kind in kinds))),
+        "WpaFlags": ("u", 0), "RsnFlags": ("u", key_management), "Mode": ("u", 2),
+        "MaxBitrate": ("u", int(item.get("linkSpeedMbps", 0)) * 1000),
+        "LastSeen": ("i", int(item.get("lastSeenMs", -1)) // 1000),
+    }
 
 
 def bluetooth_views(exporter, bluetooth):
@@ -264,7 +304,7 @@ def bluetooth_views(exporter, bluetooth):
         if interface == device_interface and path not in current:
             exporter.remove(path, interface)
     if bluetooth.get("available"):
-        label = "Android Bluetooth" if granted else "Android Bluetooth (permission required)"
+        label = "Android Bluetooth" if granted or "state" in bluetooth else "Android Bluetooth (permission required)"
         exporter.view(ADAPTER, BLUEZ + ".Adapter1", {
             "Address": ("s", REDACTED_ADDRESS), "AddressType": ("s", "public"),
             "Alias": ("s", label), "Name": ("s", label), "Powered": ("b", bluetooth.get("state") == "on"),

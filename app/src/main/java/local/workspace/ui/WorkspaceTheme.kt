@@ -11,6 +11,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
+import local.workspace.model.TerminalColorMode
+import local.workspace.model.TerminalPalette
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -25,6 +30,7 @@ import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 
 internal val LocalTerminalTypeface = staticCompositionLocalOf { Typeface.MONOSPACE }
+internal val LocalTerminalPalette = staticCompositionLocalOf { TerminalPalette.Classic }
 
 @Composable
 internal fun WorkspaceTheme(appearance: Appearance, fonts: List<WorkspaceFont>, content: @Composable () -> Unit) {
@@ -60,8 +66,16 @@ internal fun WorkspaceTheme(appearance: Appearance, fonts: List<WorkspaceFont>, 
     }
     val dark = useDarkTheme(appearance.mode)
     val colors = workspaceColors(appearance.palette, appearance.tone, appearance.colorSpec, dark)
+    val terminalColors = when (appearance.terminalColors) {
+        TerminalColorMode.Classic -> TerminalPalette.Classic
+        TerminalColorMode.Custom -> appearance.customTerminalPalette ?: TerminalPalette.Classic
+        TerminalColorMode.Monet -> {
+            val monet = workspaceColors(ThemePalette.Wallpaper, appearance.tone, appearance.colorSpec, dark)
+            remember(monet, dark) { monetTerminalPalette(monet, dark) }
+        }
+    }
     MaterialExpressiveTheme(colorScheme = colors, typography = typography, motionScheme = MotionScheme.expressive()) {
-        CompositionLocalProvider(LocalTerminalTypeface provides terminal, content = content)
+        CompositionLocalProvider(LocalTerminalTypeface provides terminal, LocalTerminalPalette provides terminalColors, content = content)
     }
 }
 
@@ -77,7 +91,10 @@ internal fun workspaceColors(palette: ThemePalette, tone: ThemeTone, spec: Theme
     val context = LocalContext.current
     val seed = when (palette) {
         ThemePalette.Workspace -> Color(0xFF4155A6)
-        ThemePalette.Wallpaper -> Color(context.getColor(android.R.color.system_accent1_500))
+        ThemePalette.Wallpaper -> {
+            val configuration = LocalConfiguration.current
+            remember(context, configuration) { Color(context.getColor(android.R.color.system_accent1_500)) }
+        }
         ThemePalette.Indigo -> Color(0xFF6653C0)
         ThemePalette.Teal -> Color(0xFF167D73)
         ThemePalette.Ochre -> Color(0xFF9A6017)
@@ -90,4 +107,27 @@ internal fun workspaceColors(palette: ThemePalette, tone: ThemeTone, spec: Theme
                 ThemeColorSpec.Material2025 -> ColorSpec.SpecVersion.SPEC_2025
             })
     }
+}
+
+private fun monetTerminalPalette(colors: ColorScheme, dark: Boolean): TerminalPalette {
+    val background = colors.surface.toArgb()
+    val foreground = colors.onSurface.toArgb()
+    val accent = colors.primary.toArgb()
+    val hues = listOf(0xd06269, 0x4d9a62, 0xbe8a3d, 0x5c83ce, 0xb276c3, 0x4595a2)
+    fun accessible(color: Int): Int {
+        val ratio = ColorUtils.calculateContrast(color, background)
+        if (ratio >= 4.5) return color
+        val fraction = (1..20).firstOrNull {
+            ColorUtils.calculateContrast(ColorUtils.blendARGB(color, foreground, it / 20f), background) >= 4.5
+        } ?: 20
+        return ColorUtils.blendARGB(color, foreground, fraction / 20f)
+    }
+    fun semantic(hue: Int, bright: Boolean): Int {
+        val color = ColorUtils.blendARGB(hue or 0xff000000.toInt(), accent, .18f)
+        val target = if (dark == bright) 0xffffffff.toInt() else 0xff000000.toInt()
+        return accessible(ColorUtils.blendARGB(color, target, .26f))
+    }
+    val normal = listOf(colors.surfaceContainerHighest.toArgb()) + hues.map { semantic(it, false) } + foreground
+    val bright = listOf(accessible(colors.outline.toArgb())) + hues.map { semantic(it, true) } + foreground
+    return TerminalPalette(foreground, background, accessible(accent), normal + bright)
 }

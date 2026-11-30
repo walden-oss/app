@@ -1,0 +1,14 @@
+--- a/src/state.c
++++ b/src/state.c
+@@ -939,6 +939,11 @@ static int on_csi(const char *leader, const long args[], int argcount, const char
+     case '>':
+       leader_byte = leader[0];
+       break;
++    case '<':
++    case '=':
++      if (command == 'u' && state->fallbacks && state->fallbacks->csi)
++        return state->fallbacks->csi(leader, args, argcount, intermed, command, state->fbdata);
++      return 0;
+     default:
+       return 0;
+     }

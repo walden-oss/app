@@ -17,13 +17,15 @@ import java.io.File
 class HostService : IHostBridge.Stub() {
     override fun identity() = Process.myUid()
     override fun procSnapshot() = JSONObject(readProcFiles()).toString()
+    override fun radioSnapshot(wifi: Boolean, bluetooth: Boolean) =
+        RadioDiagnostics.snapshot(wifi, bluetooth).toString()
     override fun destroy() = kotlin.system.exitProcess(0)
 }
 
 internal class ShizukuAccess(context: Context, private val statusChanged: (String, Boolean) -> Unit) : Closeable {
     private fun onStatus(message: String, authorized: Boolean = false) = statusChanged(message, authorized)
     private val args = Shizuku.UserServiceArgs(ComponentName(context.packageName, HostService::class.java.name))
-        .processNameSuffix("workspace_bridge").daemon(false).version(3)
+        .processNameSuffix("workspace_bridge").daemon(false).version(4)
     private var bound = false
     @Volatile private var service: IHostBridge? = null
     private val permission = Shizuku.OnRequestPermissionResultListener { code, result ->
@@ -74,6 +76,9 @@ internal class ShizukuAccess(context: Context, private val statusChanged: (Strin
         }.toMap()
         return if (fromShell.size == procNames.size) fromShell else readProcFiles() + fromShell
     }
+
+    fun radioSnapshot(wifi: Boolean, bluetooth: Boolean): JSONObject =
+        runCatching { service?.radioSnapshot(wifi, bluetooth)?.let(::JSONObject) }.getOrNull() ?: JSONObject()
 
     private fun disconnected() {
         bound = false

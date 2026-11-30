@@ -46,7 +46,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        keyboard.dispatch(event) || super.dispatchKeyEvent(event)
+        keyboard.dispatch(event) ||
+            ((currentFocus as? TerminalView)?.dispatchTerminalKey(event) == true) ||
+            super.dispatchKeyEvent(event)
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN)

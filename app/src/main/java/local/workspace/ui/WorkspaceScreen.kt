@@ -5,9 +5,9 @@ import local.workspace.tr
 
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.util.Rational
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -87,6 +87,7 @@ import local.workspace.display.DesktopOutput
 import local.workspace.display.DesktopInputPort
 import local.workspace.display.desktopGeometry
 import local.workspace.display.dimensionLabel
+import local.workspace.model.DesktopBackAction
 import local.workspace.model.Distribution
 import local.workspace.model.RuntimeMode
 import local.workspace.model.ToolbarEdge
@@ -149,9 +150,25 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 runCatching { current.close() }
             }
         }
-        BackHandler {
-            if (input.releaseCapture?.invoke() != true &&
-                (!options.backShowsKeyboard || input.toggleIme?.invoke(false) != true)) activity?.moveTaskToBack(true)
+        var lastBack by remember(current) { mutableStateOf<Long?>(null) }
+        DesktopBackHandler(activity) {
+            val now = SystemClock.uptimeMillis()
+            if (lastBack?.let { now - it <= options.doubleBackMillis } == true) {
+                page = Page.Home
+                section = null
+                settingDetail = null
+                configuredContainer = null
+                close()
+            } else {
+                lastBack = now
+                input.releaseCapture?.invoke()
+                when (options.backAction) {
+                    DesktopBackAction.Backspace -> input.tap(14)
+                    DesktopBackAction.Escape -> input.tap(1)
+                    DesktopBackAction.Keyboard -> input.toggleIme?.invoke(false)
+                    DesktopBackAction.Ignore -> Unit
+                }
+            }
         }
         Box(Modifier.fillMaxSize()) {
             DesktopOutput(current, input, toggleKeys, {
@@ -183,8 +200,8 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             graphics = false
             controller.completeDisplayProbe(graphicsStarted, result)
         }
-        BackHandler { closeProbe(tr(R.string.text_stop_display_probe)) }
-        Box(Modifier.fillMaxSize()) {
+        val backPreview = workspaceBackPreview { closeProbe(tr(R.string.text_stop_display_probe)) }
+        Box(Modifier.fillMaxSize().then(backPreview)) {
             GraphicsProbe(controller.probeConfiguration(graphicsPreset), controller::append) {
                 controller.message(it)
                 closeProbe(it)
@@ -230,8 +247,9 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             }
             page = destination
         }
-        BackHandler(enabled = page != Page.Home, onBack = ::back)
+        val backPreview = workspaceBackPreview(enabled = page != Page.Home, onBack = ::back)
         Scaffold(
+            modifier = backPreview,
             snackbarHost = { SnackbarHost(notices) },
             topBar = {
                 TopAppBar(

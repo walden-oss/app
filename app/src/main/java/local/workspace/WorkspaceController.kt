@@ -549,7 +549,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             var systemBus: SystemBusBridge? = null
             try {
                 if (devices.status && !admin) {
-                    systemBus = runCatching { SystemBusBridge(context, distribution.external?.uid ?: android.os.Process.myUid()) }
+                    systemBus = runCatching {
+                        SystemBusBridge(context, distribution.external?.uid ?: android.os.Process.myUid(), access::radioSnapshot)
+                    }
                         .onFailure { append(tr(R.string.text_device_bridge_failed_to_start_1, it.localizedMessage.orEmpty())) }
                         .getOrNull()
                 }
@@ -558,6 +560,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 val modes = if (requested == RuntimeMode.Auto) listOf(RuntimeMode.Chroot, RuntimeMode.PRoot) else listOf(requested)
                 for (mode in modes) {
                     if (!state.value.running) break
+                    systemBus?.rootAvailable = false
                     append(tr(R.string.text_starting_1_2, mode.label, distribution.name))
                     desktop?.deviceFailure?.let { append(tr(R.string.text_device_bridge_failed_to_start_1, it)) }
                     desktop?.driver?.let { append("Mesa · ${it.label} · ${it.target}") }
@@ -612,7 +615,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                             if (terminal == null) {
                                 process.inputStream.bufferedReader().useLines { lines ->
                                     lines.forEach { line ->
-                                        if (line == "WORKSPACE_READY chroot") initialized = true
+                                        if (line == "WORKSPACE_READY chroot") {
+                                            initialized = true
+                                            systemBus?.rootAvailable = true
+                                        }
                                         append(line)
                                     }
                                 }
@@ -637,6 +643,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                                         if (!initialized) {
                                             val scan = tail + text
                                             initialized = "WORKSPACE_READY chroot" in scan
+                                            if (initialized) systemBus?.rootAvailable = true
                                             tail = scan.takeLast(24)
                                         }
                                         state.update { it.copy(logs = (it.logs + text).takeLast(WorkspaceStore.logLimit)) }

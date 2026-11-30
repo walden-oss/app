@@ -9,7 +9,8 @@ val ndkRevision = "29.0.14206865"
 val binaries = layout.buildDirectory.dir("workspace-native")
 val generatedAssets = layout.buildDirectory.dir("workspace-assets")
 val buildNative = tasks.register<Exec>("buildWorkspaceNative") {
-    inputs.files(fileTree("src/main/cpp"), rootProject.file("scripts/build-native.sh"), rootProject.file("scripts/generate-keymap.py"))
+    inputs.files(fileTree("src/main/cpp"), rootProject.file("scripts/build-native.sh"), rootProject.file("scripts/generate-keymap.py"),
+        rootProject.file("scripts/libvterm-csi-leaders.patch"))
     inputs.property("ndkRevision", ndkRevision)
     outputs.dirs(binaries, generatedAssets)
     commandLine("bash", rootProject.file("scripts/build-native.sh"), binaries.get().asFile, ndkRevision, generatedAssets.get().asFile)

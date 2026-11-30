@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <string_view>
 #include <deque>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -16,17 +17,31 @@ constexpr uint32_t default_fg = 0xffdce0ec;
 constexpr uint32_t default_bg = 0xff242a3a;
 constexpr int history_limit = 800;
 constexpr int fields = 10;
-constexpr int header = 10;
+constexpr int header = 11;
+constexpr int kitty_flags_mask = 31;
+constexpr size_t kitty_stack_limit = 32;
+
+struct KeyboardMode {
+    int flags = 0;
+    std::deque<int> previous;
+};
 
 struct Terminal {
     VTerm *term = vterm_new(rows, columns);
     VTermScreen *screen = vterm_obtain_screen(term);
     std::deque<std::vector<VTermScreenCell>> history;
     std::string output;
+    KeyboardMode primary_keyboard;
+    KeyboardMode alternate_keyboard;
+    bool alternate_screen = false;
+    KeyboardMode &keyboard() { return alternate_screen ? alternate_keyboard : primary_keyboard; }
+
     bool cursor_visible = true;
     bool cursor_blink = true;
     int cursor_shape = VTERM_PROP_CURSORSHAPE_BLOCK;
+    uint32_t palette[3] = {default_fg, default_bg, default_fg};
     uint32_t colors[3] = {default_fg, default_bg, default_fg};
+    bool dynamic_colors[3] = {};
     std::string osc;
     std::vector<jint> cells;
 };
@@ -67,6 +82,7 @@ int cursor(VTermPos, VTermPos, int visible, void *user) {
 int term_property(VTermProp property, VTermValue *value, void *user) {
     auto *state = static_cast<Terminal *>(user);
     switch (property) {
+    case VTERM_PROP_ALTSCREEN: state->alternate_screen = value->boolean; break;
     case VTERM_PROP_CURSORVISIBLE: state->cursor_visible = value->boolean; break;
     case VTERM_PROP_CURSORBLINK: state->cursor_blink = value->boolean; break;
     case VTERM_PROP_CURSORSHAPE: state->cursor_shape = value->number; break;
@@ -126,7 +142,11 @@ uint32_t parse_color(std::string_view value) {
 int set_osc(int command, VTermStringFragment fragment, void *user) {
     auto *state = static_cast<Terminal *>(user);
     if (command >= 110 && command <= 112) {
-        if (fragment.final) state->colors[command - 110] = command == 111 ? default_bg : default_fg;
+        if (fragment.final) {
+            const int index = command - 110;
+            state->dynamic_colors[index] = false;
+            state->colors[index] = state->palette[index];
+        }
         return 1;
     }
     if (command < 10 || command > 12) return 0;
@@ -145,6 +165,7 @@ int set_osc(int command, VTermStringFragment fragment, void *user) {
                 index + 10, ((rgb >> 16) & 255u) * 257u, ((rgb >> 8) & 255u) * 257u, (rgb & 255u) * 257u);
             if (state->output.size() + count <= 65536) state->output.append(response, count);
         } else if (uint32_t rgb = parse_color(value)) {
+            state->dynamic_colors[index] = true;
             state->colors[index] = rgb;
         }
         if (separator == values.npos) break;
@@ -153,7 +174,50 @@ int set_osc(int command, VTermStringFragment fragment, void *user) {
     return 1;
 }
 
-const VTermStateFallbacks fallbacks = { .osc = set_osc };
+int keyboard_csi(const char *leader, const long args[], int count, const char *intermediate, char command, void *user) {
+    if (command != 'u' || !leader || !leader[0] || leader[1] || (intermediate && *intermediate)) return 0;
+    auto &state = *static_cast<Terminal *>(user);
+    auto &keyboard = state.keyboard();
+    const long value = count ? CSI_ARG_OR(args[0], 0) : 0;
+    const int flags = value & kitty_flags_mask;
+    switch (*leader) {
+    case '?': {
+        if (value || count > 1) return 0;
+        char response[16];
+        const int length = std::snprintf(response, sizeof(response), "\033[?%du", keyboard.flags);
+        if (state.output.size() + length <= 65536) state.output.append(response, length);
+        return 1;
+    }
+    case '=':
+        switch (count > 1 ? CSI_ARG_OR(args[1], 1) : 1) {
+        case 1: keyboard.flags = flags; break;
+        case 2: keyboard.flags |= flags; break;
+        case 3: keyboard.flags &= ~flags; break;
+        default: break;
+        }
+        return 1;
+    case '>':
+        if (keyboard.previous.size() == kitty_stack_limit) keyboard.previous.pop_front();
+        keyboard.previous.push_back(keyboard.flags);
+        keyboard.flags = flags;
+        return 1;
+    case '<': {
+        const size_t pops = std::max(1L, value);
+        if (pops >= keyboard.previous.size()) {
+            keyboard.previous.clear();
+            keyboard.flags = 0;
+        } else {
+            const size_t size = keyboard.previous.size() - pops;
+            keyboard.flags = keyboard.previous[size];
+            keyboard.previous.resize(size);
+        }
+        return 1;
+    }
+    default: return 0;
+    }
+}
+
+const VTermStateFallbacks fallbacks = { .csi = keyboard_csi, .osc = set_osc };
 
 Terminal *handle(jlong value) {
     return reinterpret_cast<Terminal *>(static_cast<intptr_t>(value));
@@ -214,6 +278,36 @@ Java_local_workspace_terminal_TerminalBuffer_feedBytes(JNIEnv *env, jobject, jlo
     return take_output(env, state);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_local_workspace_terminal_TerminalBuffer_applyPalette(JNIEnv *env, jobject, jlong value, jintArray colors) {
+    jint entries[19];
+    if (env->GetArrayLength(colors) != std::size(entries)) return;
+    env->GetIntArrayRegion(colors, 0, std::size(entries), entries);
+    auto &terminal = *handle(value);
+    for (int index = 0; index < 3; ++index) {
+        terminal.palette[index] = entries[index];
+        if (!terminal.dynamic_colors[index]) terminal.colors[index] = entries[index];
+    }
+    auto *state = vterm_obtain_state(terminal.term);
+    auto rgb = [](uint32_t color) {
+        VTermColor result;
+        vterm_color_rgb(&result, color >> 16 & 255, color >> 8 & 255, color & 255);
+        return result;
+    };
+    auto fg = rgb(entries[0]);
+    auto bg = rgb(entries[1]);
+    vterm_state_set_default_colors(state, &fg, &bg);
+    for (int index = 0; index < 16; ++index) {
+        auto ansi = rgb(entries[index + 3]);
+        vterm_state_set_palette_color(state, index, &ansi);
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_local_workspace_terminal_TerminalBuffer_keyboardFlags(JNIEnv *, jobject, jlong value) {
+    return handle(value)->keyboard().flags;
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_local_workspace_terminal_TerminalBuffer_encodeKey(JNIEnv *env, jobject, jlong value, jint key, jint cp, jint modifiers) {
     auto *state = handle(value);
@@ -230,7 +324,7 @@ Java_local_workspace_terminal_TerminalBuffer_resizeScreen(JNIEnv *, jobject, jlo
 extern "C" JNIEXPORT void JNICALL
 Java_local_workspace_terminal_TerminalBuffer_render(JNIEnv *env, jobject, jlong value, jint offset, jintArray destination) {
     auto *state = handle(value);
-    const int history = static_cast<int>(state->history.size());
+    const int history = state->alternate_screen ? 0 : static_cast<int>(state->history.size());
     offset = std::clamp(offset, 0, history);
     VTermPos cursor_position{};
     vterm_state_get_cursorpos(vterm_obtain_state(state->term), &cursor_position);
@@ -248,6 +342,7 @@ Java_local_workspace_terminal_TerminalBuffer_render(JNIEnv *env, jobject, jlong 
     cells[7] = static_cast<jint>(state->colors[0]);
     cells[8] = static_cast<jint>(state->colors[1]);
     cells[9] = static_cast<jint>(state->colors[2]);
+    cells[10] = state->alternate_screen;
     for (int row = 0; row < rows; ++row) {
         const int absolute = history + row - offset;
         for (int column = 0; column < columns; ++column) {

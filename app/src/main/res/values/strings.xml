@@ -8,7 +8,13 @@
     <string name="workspace_picture_in_picture">Picture-in-picture on Home</string>
     <string name="workspace_terminal_accessibility_label">Linux terminal</string>
     <string name="workspace_soft_keyboard">Android keyboard</string>
-    <string name="workspace_back_ime">Use Back to toggle the keyboard</string>
+    <string name="desktop_back_action">System Back</string>
+    <string name="desktop_back_backspace">Send Backspace</string>
+    <string name="desktop_back_escape">Send Escape</string>
+    <string name="desktop_back_keyboard">Toggle keyboard</string>
+    <string name="desktop_back_ignore">Ignore single Back</string>
+    <string name="desktop_back_interval">Double Back to workspace</string>
+    <string name="desktop_back_millis">%1$d ms</string>
     <string name="workspace_ime_with_hardware">Allow Back to show the keyboard with hardware attached</string>
     <string name="workspace_extra_keys_enabled">Enable the shortcut bar</string>
     <string name="workspace_shizuku_authorized">Authorized (UID %1$d)</string>
@@ -24,4 +30,15 @@
     <string name="workspace_rootfs_format">Unsupported %1$s archive format</string>
     <string name="workspace_rootfs_host">Unexpected download redirect</string>
     <string name="workspace_rootfs_http">%1$s returned HTTP %2$d</string>
+    <string name="terminal_colors_title">Terminal colors</string>
+    <string name="terminal_colors_mode">Color scheme</string>
+    <string name="terminal_colors_classic">Classic</string>
+    <string name="terminal_colors_monet">Wallpaper (Monet)</string>
+    <string name="terminal_colors_custom">Custom</string>
+    <string name="terminal_color_foreground">Foreground</string>
+    <string name="terminal_color_background">Background</string>
+    <string name="terminal_color_cursor">Cursor</string>
+    <string name="terminal_color_ansi">ANSI %1$d</string>
+    <string name="terminal_color_hex">Hex color</string>
+    <string name="terminal_color_hex_error">Enter a six-digit hex color.</string>
 </resources>

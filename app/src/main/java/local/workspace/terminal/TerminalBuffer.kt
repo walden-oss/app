@@ -2,6 +2,7 @@ package local.workspace.terminal
 
 import android.view.KeyEvent
 import kotlinx.coroutines.flow.MutableStateFlow
+import local.workspace.model.TerminalPalette
 import java.io.Closeable
 
 /** Owns one VT screen and its keyboard encoder for an interactive shell. */
@@ -22,6 +23,14 @@ internal class TerminalBuffer(
     }
 
     private var columns = initialColumns
+    private var palette = TerminalPalette.Classic
+
+    @Synchronized
+    fun updatePalette(value: TerminalPalette) {
+        if (handle == 0L || value == palette) return
+        palette = value
+        applyPalette(handle, value.colors().toIntArray())
+    }
 
     @Synchronized
     fun resize(columns: Int, replay: ByteArray?): Boolean {
@@ -29,6 +38,7 @@ internal class TerminalBuffer(
         if (replay != null) {
             destroy(handle)
             handle = create()
+            applyPalette(handle, palette.colors().toIntArray())
         }
         this.columns = columns
         resizeScreen(handle, rows, columns)
@@ -47,8 +57,17 @@ internal class TerminalBuffer(
     }
 
     @Synchronized
+    fun priorityKey(event: KeyEvent): Boolean = interactive && handle != 0L &&
+        KittyKeyboard.hasPriority(event, keyboardFlags(handle))
+
+    @Synchronized
     fun key(event: KeyEvent): Boolean {
         if (!interactive || handle == 0L) return false
+        val enhanced = KittyKeyboard.encode(event, keyboardFlags(handle))
+        if (enhanced != null) {
+            transmit(enhanced)
+            return true
+        }
         val key = when (event.keyCode) {
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> 1
             KeyEvent.KEYCODE_TAB -> 2
@@ -77,8 +96,17 @@ internal class TerminalBuffer(
     }
 
     @Synchronized
+    fun deleteBeforeCursor(count: Int) {
+        repeat(count) {
+            key(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+            key(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+        }
+    }
+
+    @Synchronized
     fun text(text: CharSequence) {
-        if (interactive && text.isNotEmpty()) transmit(text.toString().toByteArray())
+        if (interactive && handle != 0L && text.isNotEmpty())
+            transmit(KittyKeyboard.commitText(text, keyboardFlags(handle)))
     }
 
     private fun transmit(bytes: ByteArray) {
@@ -101,6 +129,8 @@ internal class TerminalBuffer(
     private external fun create(): Long
     private external fun destroy(handle: Long)
     private external fun feedBytes(handle: Long, bytes: ByteArray, size: Int): ByteArray
+    private external fun applyPalette(handle: Long, colors: IntArray)
+    private external fun keyboardFlags(handle: Long): Int
     private external fun encodeKey(handle: Long, key: Int, unicode: Int, modifiers: Int): ByteArray
     private external fun resizeScreen(handle: Long, rows: Int, columns: Int)
     private external fun render(handle: Long, offset: Int, destination: IntArray)
@@ -108,7 +138,7 @@ internal class TerminalBuffer(
     companion object {
         const val rows = 25
         const val initialColumns = 100
-        const val header = 10
+        const val header = 11
         const val fields = 10
         init { System.loadLibrary("workspace_terminal") }
     }

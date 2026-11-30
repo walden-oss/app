@@ -18,12 +18,24 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /** A private, read-only status producer for one guest bus. The receiver owns its D-Bus objects. */
-internal class SystemBusBridge(context: Context, private val guestUid: Int) : AutoCloseable {
+internal class SystemBusBridge(
+    context: Context, private val guestUid: Int, readPrivileged: (Boolean, Boolean) -> JSONObject,
+) : AutoCloseable {
     val directory: File = Files.createTempDirectory(context.cacheDir.toPath(), "ws-system-").toFile()
     val runtime = File(directory, "run")
     private val closed = AtomicBoolean()
     private val endpoint = LocalSocket(LocalSocket.SOCKET_SEQPACKET)
-    private val state = AndroidDeviceState(context)
+    @Volatile var rootAvailable = false
+    private val state = AndroidDeviceState(context) { wifi, bluetooth ->
+        val result = readPrivileged(wifi, bluetooth)
+        val rootWifi = wifi && !result.has("wifi")
+        val rootBt = bluetooth && !result.has("bluetoothState")
+        if (rootAvailable && (rootWifi || rootBt)) {
+            val root = RadioDiagnostics.snapshot(rootWifi, rootBt, root = true)
+            root.keys().forEach { result.put(it, root.get(it)) }
+        }
+        result
+    }
     private val server: LocalServerSocket
 
     init {

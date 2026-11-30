@@ -59,7 +59,8 @@ LFDev 上游 ICD 使用普通 Wayland 输出，沿用现有客体的 EGL/Zink �
 启用「状态同步」后，普通 shell 与桌面在 `/run/dbus/system_bus_socket` 使用会话独立的
 System D-Bus。宿主应用通过 Unix `SOCK_SEQPACKET` 回传 MessagePack 状态包，客体提供
 NetworkManager、BlueZ 和 UPower 的只读状态。Noctalia 和其他桌面程序走原生 D-Bus；宿主仍负责网络连接、
-配对和开关。蓝牙清单需要「附近设备」权限，显示真实 Wi-Fi 名称需要精确位置权限。
+配对和开关。Android 精确位置权限可提供 Wi-Fi 名称及缓存的扫描结果。已授权的 Shizuku
+或正在使用的 Chroot root 可提供当前 Wi-Fi 和蓝牙开关的只读回退。蓝牙清单需要「附近设备」权限。
 客体需要 `dbus-daemon` 和 Python 3。可从 shell 运行
 `python3 /tmp/workspace-system/workspace_state.py` 查看已解码的状态。
 
@@ -100,7 +101,7 @@ Workspace 每 750 ms 更新客体中的 `/proc/stat`、`meminfo`、`loadavg`
   管理能力，并启用 Landlock 和 seccomp。
   PRoot 使用 APK 打包的执行文件，按 Android 应用 UID 启动。自动模式允许回落。
 - `bridge` 提供会话内 Android 状态、设备和剪贴板 IPC，以及可选的
-  Shizuku CPU 计数快照。Wi‑Fi 和蓝牙的控制仍由 Android 管理。
+  Shizuku CPU 和只读无线电状态快照。Wi‑Fi 和蓝牙的控制由 Android 管理。
 - `display` 使用独立的 Wayland 宿主，包含 xdg-shell、输出和键鼠触控，
   提供 SHM 和 AHB 路径。Chroot 中需要跨 SELinux 域传输的共享内存
   由应用侧按会话分配。Android Surface 随视图保留，重建时可重新绑定到

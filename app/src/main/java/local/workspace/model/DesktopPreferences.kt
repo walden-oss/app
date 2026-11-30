@@ -18,6 +18,15 @@ internal enum class PointerAxes(private val caption: () -> String) {
     val label get() = caption()
 }
 
+internal enum class DesktopBackAction(private val caption: () -> String) {
+    Backspace({ tr(R.string.desktop_back_backspace) }),
+    Escape({ tr(R.string.desktop_back_escape) }),
+    Keyboard({ tr(R.string.desktop_back_keyboard) }),
+    Ignore({ tr(R.string.desktop_back_ignore) });
+
+    val label get() = caption()
+}
+
 internal data class DesktopPreferences(
     val keepAwake: Boolean = true,
     val avoidCutout: Boolean = false,
@@ -38,7 +47,8 @@ internal data class DesktopPreferences(
     val toolbarEdge: ToolbarEdge = ToolbarEdge.Top,
     val toolbarOpacity: Int = 100,
     val renderScale: Int = 100,
-    val backShowsKeyboard: Boolean = false,
+    val backAction: DesktopBackAction = DesktopBackAction.Backspace,
+    val doubleBackMillis: Int = 350,
     val keyboardWithHardware: Boolean = true,
     val pictureInPicture: Boolean = false,
 ) {
@@ -50,7 +60,7 @@ internal data class DesktopPreferences(
         .put("pauseShortcutsWithEsc", pauseShortcutsWithEsc).put("toolbarEnabled", toolbarEnabled)
         .put("toolbarInitiallyVisible", toolbarInitiallyVisible)
         .put("toolbarEdge", toolbarEdge.name).put("toolbarOpacity", toolbarOpacity)
-        .put("renderScale", renderScale).put("backShowsKeyboard", backShowsKeyboard)
+        .put("renderScale", renderScale).put("backAction", backAction.name).put("doubleBackMillis", doubleBackMillis)
         .put("keyboardWithHardware", keyboardWithHardware)
         .put("pictureInPicture", pictureInPicture)
 
@@ -76,7 +86,9 @@ internal data class DesktopPreferences(
             toolbarEdge = ToolbarEdge.entries.firstOrNull { it.name == json.optString("toolbarEdge") } ?: ToolbarEdge.Top,
             toolbarOpacity = json.optInt("toolbarOpacity", 100).coerceIn(25, 100),
             renderScale = json.optInt("renderScale", 100).coerceIn(30, 300),
-            backShowsKeyboard = json.optBoolean("backShowsKeyboard"),
+            backAction = DesktopBackAction.entries.firstOrNull { it.name == json.optString("backAction") }
+                ?: if (json.optBoolean("backShowsKeyboard")) DesktopBackAction.Keyboard else DesktopBackAction.Backspace,
+            doubleBackMillis = json.optInt("doubleBackMillis", 350).coerceIn(200, 900),
             keyboardWithHardware = json.optBoolean("keyboardWithHardware", true),
             pictureInPicture = json.optBoolean("pictureInPicture"),
         )

@@ -95,7 +95,20 @@ internal class WorkspaceStore(files: File) {
 
     private fun settingsRecord(): JSONObject {
         if (settingsFile.baseFile.isFile || File(settingsFile.baseFile.path + ".bak").isFile)
-            return JSONObject(settingsFile.readFully().toString(Charsets.UTF_8))
+            return JSONObject(settingsFile.readFully().toString(Charsets.UTF_8)).apply {
+                fun migrateDesktop(settings: JSONObject?) {
+                    val desktop = settings?.optJSONObject("desktop") ?: return
+                    if (desktop.has("backShowsKeyboard")) {
+                        if (!desktop.has("backAction"))
+                            desktop.put("backAction", if (desktop.optBoolean("backShowsKeyboard")) "Keyboard" else "Backspace")
+                        desktop.remove("backShowsKeyboard")
+                    }
+                }
+                migrateDesktop(this)
+                optJSONObject("distributionSettings")?.let { entries ->
+                    entries.keys().forEach { migrateDesktop(entries.optJSONObject(it)) }
+                }
+            }
         if (!oldProfiles.isFile || oldProfiles.length() > 524288) return Settings().encode()
         val profiles = JSONObject(oldProfiles.readText()).getJSONArray("profiles")
         require(profiles.length() in 1..500)

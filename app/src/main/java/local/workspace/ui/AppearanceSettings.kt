@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -37,7 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -52,9 +55,12 @@ import local.workspace.WorkspaceState
 import local.workspace.font.NerdFont
 import local.workspace.model.ThemeColorSpec
 import local.workspace.model.ThemeMode
+import local.workspace.model.Appearance
+import local.workspace.model.TerminalColorMode
 import local.workspace.model.ThemePalette
 import local.workspace.model.ThemeTone
 import local.workspace.tr
+import java.util.Locale
 
 @Composable
 internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceController) {
@@ -106,6 +112,8 @@ internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceCont
         }
     }
 
+    TerminalColorSettings(appearance, controller::saveAppearance)
+
     SettingsPanel(tr(R.string.appearance_fonts)) {
         fun fontName(id: String) = when (id) {
             "" -> tr(R.string.font_system_default)
@@ -134,8 +142,9 @@ internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceCont
             }
         }
         val terminalFace = LocalTerminalTypeface.current
-        val ink = MaterialTheme.colorScheme.onSurface.toArgb()
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(14.dp)) {
+        val terminalPalette = LocalTerminalPalette.current
+        val ink = terminalPalette.foreground
+        Surface(color = Color(terminalPalette.background), shape = RoundedCornerShape(14.dp)) {
             androidx.compose.ui.viewinterop.AndroidView(
                 factory = { android.widget.TextView(it) }, modifier = Modifier.fillMaxWidth().padding(12.dp),
                 update = {
@@ -168,6 +177,65 @@ internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceCont
             }
         },
         confirmButton = { TextButton(onClick = { download = false }) { Text(tr(R.string.text_cancel)) } })
+}
+
+
+@Composable
+private fun TerminalColorSettings(appearance: Appearance, save: (Appearance) -> Unit) {
+    val active = LocalTerminalPalette.current
+    var editing by remember { mutableStateOf<Int?>(null) }
+    fun colorLabel(index: Int) = when (index) {
+        0 -> tr(R.string.terminal_color_foreground)
+        1 -> tr(R.string.terminal_color_background)
+        2 -> tr(R.string.terminal_color_cursor)
+        else -> tr(R.string.terminal_color_ansi, index - 3)
+    }
+    SettingsPanel(tr(R.string.terminal_colors_title)) {
+        CatalogSelect(tr(R.string.terminal_colors_mode), appearance.terminalColors, TerminalColorMode.entries, {
+            tr(when (it) {
+                TerminalColorMode.Classic -> R.string.terminal_colors_classic
+                TerminalColorMode.Monet -> R.string.terminal_colors_monet
+                TerminalColorMode.Custom -> R.string.terminal_colors_custom
+            })
+        }) { mode ->
+            save(appearance.copy(terminalColors = mode,
+                customTerminalPalette = if (mode == TerminalColorMode.Custom) appearance.customTerminalPalette ?: active
+                else appearance.customTerminalPalette))
+        }
+        val palette = active.colors()
+        if (appearance.terminalColors == TerminalColorMode.Custom) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                palette.forEachIndexed { index, entry ->
+                    val color = Color(entry)
+                    val label = colorLabel(index)
+                    Surface(onClick = { editing = index },
+                        modifier = Modifier.semantics { contentDescription = label },
+                        color = color, shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Box(Modifier.height(48.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                            Text(if (index < 3) label else (index - 3).toString(),
+                                color = if (color.luminance() > .179f) Color.Black else Color.White,
+                                style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(12.dp))) {
+                for (entry in palette) Box(Modifier.weight(1f).height(24.dp).background(Color(entry)))
+            }
+        }
+    }
+    editing?.let { index ->
+        val current = String.format(Locale.ROOT, "#%06X", active.colors()[index] and 0xffffff)
+        EditDialog(colorLabel(index), listOf(EditField(tr(R.string.terminal_color_hex), current)), { editing = null }) {
+            val hex = it.single().trim().removePrefix("#")
+            require(hex.length == 6 && hex.all { digit -> digit.isDigit() || digit.lowercaseChar() in 'a'..'f' }) {
+                tr(R.string.terminal_color_hex_error)
+            }
+            save(appearance.copy(customTerminalPalette = active.withColor(index, hex.toInt(16) or 0xff000000.toInt())))
+        }
+    }
 }
 
 private fun ThemeMode.title() = when (this) {

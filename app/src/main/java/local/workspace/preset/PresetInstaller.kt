@@ -3,53 +3,77 @@ package local.workspace.preset
 import android.content.Context
 import local.workspace.model.Distribution
 import local.workspace.runtime.PRootEngine
+import local.workspace.runtime.SessionHandle
 import local.workspace.runtime.SessionRequest
+import local.workspace.terminal.TerminalBuffer
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 internal class PresetInstaller(private val context: Context, private val proot: PRootEngine) {
-    fun install(distribution: Distribution, rootfs: File, step: (String) -> Unit) {
+    @Volatile private var pty: SessionHandle? = null
+
+    fun resize(rows: Int, columns: Int) {
+        val current = pty ?: return
+        runCatching { current.resize(rows, columns) }
+    }
+
+    fun install(distribution: Distribution, rootfs: File, terminal: TerminalBuffer?, step: (String) -> Unit) {
         val preset = checkNotNull(distribution.preset)
-        for (command in preset.prepare) run(distribution, rootfs, command, step)
-        preset.packageCommand?.let { run(distribution, rootfs, it, step) }
+        for (command in preset.prepare) run(distribution, rootfs, command, terminal, step)
+        preset.packageCommand?.let { run(distribution, rootfs, it, terminal, step) }
         for (file in preset.files) {
             val content = file.text?.toByteArray() ?: context.assets.open(checkNotNull(file.asset)).use {
                 it.readNBytes(256 * 1024 + 1).also { data -> require(data.size <= 256 * 1024) }
             }
             val command = GuestCommand(listOf("/bin/sh", "-c", writeFile, "workspace-file", file.path,
                 if (file.replace) "replace" else "create"), emptyMap(), "/")
-            run(distribution, rootfs, command, step, file.path, content)
+            run(distribution, rootfs, command, terminal, step, file.path, content)
         }
         for (commands in listOf(preset.setup, preset.verify, preset.cleanup)) {
-            for (command in commands) run(distribution, rootfs, command, step)
+            for (command in commands) run(distribution, rootfs, command, terminal, step)
         }
     }
 
-    private fun run(distribution: Distribution, rootfs: File, command: GuestCommand, step: (String) -> Unit,
-                    label: String = command.argv.first(), input: ByteArray? = null) {
+    private fun run(distribution: Distribution, rootfs: File, command: GuestCommand, terminal: TerminalBuffer?,
+                    step: (String) -> Unit, label: String = command.argv.first(), input: ByteArray? = null) {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         step(label)
-        val log = File.createTempFile("preset-", ".log", context.cacheDir)
-        try {
-            val args = listOf("/usr/bin/env") + command.environment.map { (key, value) -> "$key=$value" } + command.argv
-            val request = SessionRequest(distribution, rootfs, args, workingDirectory = command.workingDirectory)
-            val process = proot.provision(request).redirectOutput(log).start()
-            try {
-                process.outputStream.use { stream -> if (input != null) stream.write(input) }
-                check(process.waitFor(30, TimeUnit.MINUTES)) { "$label: timed out" }
-                check(process.exitValue() == 0) {
-                    val tail = java.io.RandomAccessFile(log, "r").use { file ->
-                        val length = minOf(file.length(), 4096).toInt()
-                        file.seek(file.length() - length)
-                        ByteArray(length).also(file::readFully).toString(Charsets.UTF_8)
+        val tty = input == null
+        val args = listOf("/usr/bin/env") + command.environment.map { (key, value) -> "$key=$value" } + command.argv
+        val request = SessionRequest(distribution, rootfs, args, workingDirectory = command.workingDirectory)
+        val process = proot.provision(request, tty).start()
+        val terminalPty = if (tty) SessionHandle(process) else null
+        pty = terminalPty
+        if (terminalPty != null) terminal?.sendSize()
+        var tail = ""
+        val reader = thread(isDaemon = true, name = "workspace-preset-output") {
+            runCatching {
+                process.inputStream.use { stream ->
+                    val bytes = ByteArray(8192)
+                    while (true) {
+                        val count = stream.read(bytes)
+                        if (count < 0) break
+                        terminal?.feed(bytes, count)
+                        tail = (tail + bytes.decodeToString(endIndex = count)).takeLast(4096)
                     }
-                    "$label: exit ${process.exitValue()}\n$tail"
                 }
-            } finally {
-                if (process.isAlive) process.destroyForcibly()
             }
+        }
+        try {
+            if (input != null) process.outputStream.use { it.write(input) }
+            check(process.waitFor(30, TimeUnit.MINUTES)) { "$label: timed out" }
+            reader.join(2000)
+            check(process.exitValue() == 0) { "$label: exit ${process.exitValue()}\n$tail" }
         } finally {
-            log.delete()
+            if (pty === terminalPty) pty = null
+            runCatching { process.outputStream.close() }
+            if (process.isAlive) {
+                process.destroy()
+                runCatching { if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly() }
+                    .onFailure { process.destroyForcibly() }
+            }
+            runCatching { process.inputStream.close() }
         }
     }
 

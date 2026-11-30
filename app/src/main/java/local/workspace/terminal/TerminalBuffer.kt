@@ -7,23 +7,62 @@ import java.io.Closeable
 
 /** Owns one VT screen and its keyboard encoder for an interactive shell. */
 internal class TerminalBuffer(
+    readOnly: Boolean = false,
     private val onResize: (Int, Int) -> Unit = { _, _ -> },
     private val send: (ByteArray) -> Unit,
 ) : Closeable {
     private var handle = create()
     val revision = MutableStateFlow(0)
-    @Volatile var interactive = true
+    val progress = MutableStateFlow(0)
+    @Volatile var interactive = !readOnly
         private set
 
     @Synchronized
     fun feed(bytes: ByteArray, length: Int) {
         if (handle == 0L) return
         transmit(feedBytes(handle, bytes, length))
+        progress.value = progressValue(handle)
         revision.value++
     }
 
     private var columns = initialColumns
+    private var rows = initialRows
     private var palette = TerminalPalette.Classic
+    private var transcript: String? = null
+
+    @Synchronized
+    fun loadTranscript(log: String) {
+        val previous = transcript.orEmpty()
+        if (transcript == log) return
+        transcript = log
+        if (previous.isEmpty() || log.startsWith(previous)) {
+            val suffix = log.substring(previous.length)
+            if (suffix.isNotEmpty()) replay(suffix, previous.endsWith('\r'))
+        } else {
+            val anchor = previous.takeLast(256)
+            val overlap = log.lastIndexOf(anchor).takeIf { it >= 0 }?.plus(anchor.length)
+                ?.takeIf { previous.endsWith(log.substring(0, it)) }
+            if (overlap != null && overlap >= 256) replay(log.substring(overlap), previous.endsWith('\r'))
+            else reset(columns, log)
+        }
+    }
+
+    private fun replay(text: String, afterCarriageReturn: Boolean = false) {
+        val body = if (afterCarriageReturn && text.startsWith('\n')) "\n" + normalize(text.drop(1)) else normalize(text)
+        val bytes = body.encodeToByteArray()
+        feed(bytes, bytes.size)
+    }
+
+    private fun normalize(text: String) = text.replace("\r\n", "\n").replace("\n", "\r\n")
+
+    private fun reset(columns: Int, log: String) {
+        if (handle == 0L) return
+        destroy(handle)
+        handle = create()
+        applyPalette(handle, palette.colors().toIntArray())
+        resizeScreen(handle, rows, columns)
+        replay(log)
+    }
 
     @Synchronized
     fun updatePalette(value: TerminalPalette) {
@@ -33,23 +72,25 @@ internal class TerminalBuffer(
     }
 
     @Synchronized
-    fun resize(columns: Int, replay: ByteArray?): Boolean {
-        if (handle == 0L || this.columns == columns && replay == null) return false
-        if (replay != null) {
-            destroy(handle)
-            handle = create()
-            applyPalette(handle, palette.colors().toIntArray())
-        }
+    fun resize(rows: Int, columns: Int): Boolean {
+        if (handle == 0L || this.columns == columns && this.rows == rows) return false
         this.columns = columns
-        resizeScreen(handle, rows, columns)
-        if (replay != null) feedBytes(handle, replay, replay.size)
-        if (interactive) sendSize()
+        this.rows = rows
+        val history = transcript
+        if (history != null) reset(columns, history) else resizeScreen(handle, rows, columns)
+        sendSize()
         revision.value++
         return true
     }
 
     @Synchronized
     fun sendSize() = onResize(rows, columns)
+
+    fun clearProgress() {
+        if (progress.value == 0) return
+        val reset = "\u001b]9;4;0;0\u0007".encodeToByteArray()
+        feed(reset, reset.size)
+    }
 
     @Synchronized
     fun snapshot(offset: Int, screen: IntArray) {
@@ -130,15 +171,16 @@ internal class TerminalBuffer(
     private external fun destroy(handle: Long)
     private external fun feedBytes(handle: Long, bytes: ByteArray, size: Int): ByteArray
     private external fun applyPalette(handle: Long, colors: IntArray)
+    private external fun progressValue(handle: Long): Int
     private external fun keyboardFlags(handle: Long): Int
     private external fun encodeKey(handle: Long, key: Int, unicode: Int, modifiers: Int): ByteArray
     private external fun resizeScreen(handle: Long, rows: Int, columns: Int)
     private external fun render(handle: Long, offset: Int, destination: IntArray)
 
     companion object {
-        const val rows = 25
+        const val initialRows = 25
         const val initialColumns = 100
-        const val header = 11
+        const val header = 12
         const val fields = 10
         init { System.loadLibrary("workspace_terminal") }
     }

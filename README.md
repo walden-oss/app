@@ -36,12 +36,20 @@ Alpine 客体准备桌面时应安装 `niri`、`dbus`、`wayland-libs-server`、
 | `packageInstall`、`packages` | 将软件包名依次追加到客体安装命令的参数末尾。 |
 | `files` | 将 `text` 或 `presets/files/` 下的 `asset` 写入客体绝对路径 `path`。覆盖须显式设置 `replace: true`。 |
 | `setup`、`verify`、`cleanup` | 按顺序执行客体初始化脚本、验收命令和清理命令。 |
-| `actions` | 声明首页按钮的 `id`、`label`、`kind` 和命令。`terminal` 使用内置终端，`wayland` 走应用的 Wayland 输出，可使用 `dbusSession`。 |
+| `primaryAction`、`actions` | 声明一个主操作和可选的子操作。每项包含 `id`、`label`、`kind` 和命令，也可用 `requiresFiles` 声明客体内依赖文件。`terminal` 使用内置终端，`wayland` 使用应用的 Wayland 输出，可配置 `dbusSession`。 |
+| `showUserShell`、`showAdminShell` | 默认同时提供普通和管理终端，设为 `false` 可单独隐藏入口。PRoot 管理终端使用客体 UID 0。 |
 
 命令均用 `argv` 数组，可附带 `environment` 和 `workingDirectory`，也可在
 `files` 部署脚本后由 `setup` 调用。例如，可在软件包列表和 Niri 的 KDL
 文件中声明 Noctalia。安装全部成功后容器才出现在列表里。
 当前索引随 APK 一起发布，安装使用 PRoot 的硬链接兼容层，预设容器因此固定使用 PRoot。
+
+安装窗口展示当前步骤和只读终端。普通终端与安装终端都支持 OSC 9;4 进度。
+首页就绪检查会启动客体 Shell，检查终端、会话路径和预设动作的依赖。
+Wayland 首帧单独记录。按首页信息图标可以查看检查结果并重新检查。
+
+客体运行目录遵循 FHS 布局，普通账户使用 `/home`，管理员使用 `/root`，会话套接字放在
+`/run/user/<uid>`。PRoot 单独提供 `/dev/shm` 和必要的文件描述符视图。
 
 ### Fedora 快速路径
 

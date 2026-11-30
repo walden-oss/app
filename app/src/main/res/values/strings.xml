@@ -78,4 +78,24 @@
     <string name="workspace_guest_refresh_rate">Guest refresh target</string>
     <string name="workspace_android_active_refresh_rate">Android display · %1$d Hz</string>
     <string name="workspace_chroot_timeout">Chroot did not become ready in time.</string>
+    <string name="workspace_install_download">Downloading rootfs</string>
+    <string name="workspace_install_verify">Verifying archive</string>
+    <string name="workspace_install_unpack">Unpacking rootfs</string>
+    <string name="workspace_install_publish">Registering container</string>
+    <string name="workspace_checking">Checking guest</string>
+    <string name="workspace_check_authorize">Chroot authorization required</string>
+    <string name="workspace_check_attention">Check guest compatibility</string>
+    <string name="workspace_check_details">Readiness details</string>
+    <string name="workspace_check_again">Check again</string>
+    <string name="workspace_check_failed">Unavailable</string>
+    <string name="workspace_check_shell">Guest shell</string>
+    <string name="workspace_check_pty">Terminal connection</string>
+    <string name="workspace_check_tty">Terminal device name</string>
+    <string name="workspace_check_timeout">The readiness check timed out</string>
+    <string name="workspace_check_incomplete">The guest did not report all required checks</string>
+    <string name="workspace_frame_wait">Waiting for the first Wayland frame</string>
+    <string name="workspace_frame_ready">First Wayland frame submitted</string>
+    <string name="workspace_frame_missing">The guest has not submitted a Wayland frame</string>
+    <string name="terminal_font_size">Terminal text size</string>
+    <string name="terminal_font_size_follow_interface">Match interface</string>
 </resources>

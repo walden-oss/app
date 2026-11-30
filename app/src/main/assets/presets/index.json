@@ -23,7 +23,8 @@
         "dbus-daemon",
         "mesa-dri-drivers",
         "dejavu-sans-fonts",
-        "xkeyboard-config"
+        "xkeyboard-config",
+        "dejavu-sans-mono-fonts"
       ],
       "verify": [
         {
@@ -56,36 +57,29 @@
           "asset": "presets/files/niri.kdl"
         }
       ],
-      "actions": [
-        {
-          "id": "niri",
-          "label": "Niri",
-          "kind": "wayland",
-          "argv": [
-            "/usr/bin/niri",
-            "--config",
-            "/root/.config/niri/config.kdl"
-          ],
-          "environment": {
-            "XDG_CURRENT_DESKTOP": "niri"
-          }
-        },
-        {
-          "id": "bash",
-          "label": "Bash",
-          "kind": "terminal",
-          "argv": [
-            "/bin/bash",
-            "-l"
-          ]
-        }
-      ],
+      "actions": [],
       "packageInstall": {
         "argv": [
           "/usr/bin/dnf",
           "-y",
           "--setopt=install_weak_deps=false",
           "install"
+        ]
+      },
+      "primaryAction": {
+        "id": "niri",
+        "label": "Niri",
+        "kind": "wayland",
+        "argv": [
+          "/usr/bin/niri",
+          "--config",
+          "/root/.config/niri/config.kdl"
+        ],
+        "environment": {
+          "XDG_CURRENT_DESKTOP": "niri"
+        },
+        "requiresFiles": [
+          "/root/.config/niri/config.kdl"
         ]
       }
     }

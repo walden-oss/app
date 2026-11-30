@@ -28,6 +28,8 @@ import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
 import local.workspace.runtime.ChrootEngine
 import local.workspace.runtime.DesktopSession
+import local.workspace.runtime.GuestReadiness
+import local.workspace.runtime.ReadinessReport
 import local.workspace.runtime.PRootEngine
 import local.workspace.runtime.SessionHandle
 import local.workspace.runtime.SessionRequest
@@ -76,6 +78,8 @@ internal data class WorkspaceState(
     val fonts: List<WorkspaceFont> = emptyList(),
     val fontProgress: String? = null,
     val probeSettings: Settings = Settings(),
+    val readiness: ReadinessReport? = null,
+    val desktopResult: Pair<String, String>? = null,
 )
 
 internal data class RootfsState(
@@ -85,8 +89,11 @@ internal data class RootfsState(
     val downloading: RootfsRelease? = null,
     val progress: Float? = null,
     val downloadError: String? = null,
-    val provisioning: String? = null,
+    val installStep: InstallStep? = null,
+    val installTerminal: TerminalBuffer? = null,
 )
+
+internal data class InstallStep(val number: Int, val total: Int, val label: String)
 
 internal data class DriverState(
     val installed: List<MesaInstall> = emptyList(),
@@ -112,6 +119,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val proot = PRootEngine(context)
     private val engines = listOf(chroot, proot).associateBy { it.mode }
     private val installer = PresetInstaller(context, proot)
+    private val guestReadiness = GuestReadiness(context.cacheDir)
+    private var readinessJob: Job? = null
     val guestPresets by lazy {
         runCatching { context.assets.open("presets/index.json").bufferedReader().use { GuestPreset.index(it.readText()) } }
     }
@@ -157,8 +166,18 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun downloadRootfs(release: RootfsRelease, preset: GuestPreset? = null) {
         if (state.value.importing || state.value.running) return
+        val output = preset?.let { TerminalBuffer(readOnly = true, onResize = installer::resize) {} }
+        state.value.rootfs.installTerminal?.close()
+        var nextStage = 0
+        val total = 4 + (preset?.provisionSteps ?: 0)
+        fun stage(label: String) {
+            val step = InstallStep(++nextStage, total, label)
+            state.update { it.copy(rootfs = it.rootfs.copy(installStep = step, progress = null)) }
+            output?.clearProgress()
+        }
         state.update { it.copy(importing = true, rootfs = it.rootfs.copy(
-            downloading = release, progress = null, downloadError = null)) }
+            downloading = release, progress = null, downloadError = null, installTerminal = output)) }
+        stage(tr(R.string.workspace_install_download))
         rootfsDownload = scope.launch {
             try {
                 var last = -1
@@ -169,13 +188,17 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                             last = percent
                             state.update { it.copy(rootfs = it.rootfs.copy(progress = percent / 100f)) }
                         }
-                    }) { archive ->
+                    }, verifying = { stage(tr(R.string.workspace_install_verify)) }) { archive ->
+                        stage(tr(R.string.workspace_install_unpack))
                         store.import(preset?.name ?: release.name, archive, release.distroId, downloadNameservers(), preset) {
-                            distribution, rootfs -> installer.install(distribution, rootfs) { step ->
-                                state.update { it.copy(rootfs = it.rootfs.copy(provisioning = step)) }
+                            distribution, rootfs -> installer.install(distribution, rootfs, output) { step ->
+                                stage(tr(R.string.workspace_guest_preset_provisioning, step))
                             }
                         }
-                    }.also(store::select)
+                    }.also {
+                        stage(tr(R.string.workspace_install_publish))
+                        store.select(it)
+                    }
                 }
                 val settings = store.settings(installed)
                 state.update { it.copy(distributions = store.distributions(), selected = installed, settings = settings) }
@@ -189,7 +212,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 state.update { it.copy(rootfs = it.rootfs.copy(
                     downloadError = error.localizedMessage ?: tr(R.string.workspace_rootfs_install_error))) }
             } finally {
-                state.update { it.copy(importing = false, rootfs = it.rootfs.copy(downloading = null, progress = null, provisioning = null)) }
+                state.update { it.copy(importing = false, rootfs = it.rootfs.copy(downloading = null, progress = null)) }
             }
         }
     }
@@ -536,12 +559,52 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
+    fun refreshReadiness(authorize: Boolean = false) {
+        val current = state.value
+        val distribution = current.selected ?: return
+        if (current.running || current.importing) return
+        val configured = distribution.runtime(current.settings.runtime)
+        val mode = if (configured == RuntimeMode.Auto) {
+            if (rootConfirmed) RuntimeMode.Chroot else RuntimeMode.PRoot
+        } else configured
+        readinessJob?.cancel()
+        val pending = ReadinessReport(distribution.id, mode, checking = true)
+        if (mode == RuntimeMode.Chroot && !rootConfirmed && !authorize) {
+            state.update { it.copy(readiness = pending.copy(checking = false, authorization = true)) }
+            return
+        }
+        state.update { it.copy(readiness = pending) }
+        readinessJob = scope.launch {
+            val result = try {
+                runInterruptible(Dispatchers.IO) {
+                    store.ensurePresetUser(distribution)
+                    val request = SessionRequest(distribution, store.rootfs(distribution), ordinaryUser = distribution.prootOnly)
+                    val legacy = if (distribution.preset == null)
+                        current.settings.niriProgram to current.settings.niriConfig else null
+                    guestReadiness.inspect(engines.getValue(mode), request, distribution.preset?.launchActions.orEmpty(), legacy)
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                pending.copy(checking = false, detail = error.localizedMessage ?: tr(R.string.text_launch_failed))
+            }
+            if (mode == RuntimeMode.Chroot) rootConfirmed = result.checks.any { it.key == "shell" && it.passed }
+            state.update { if (it.selected?.id == distribution.id && it.readiness === pending) it.copy(readiness = result) else it }
+        }
+    }
+
+    fun reportDesktop(ready: Boolean) {
+        val message = tr(if (ready) R.string.workspace_frame_ready else R.string.workspace_frame_missing)
+        state.update { it.copy(desktopResult = it.selected?.id?.let { id -> id to message }) }
+        append(message)
+    }
+
     fun prepareDesktop(presetIndex: Int? = null, action: GuestAction? = null): DesktopSession? {
         val distribution = state.value.selected ?: return null
         if (session?.isActive == true) return null
         val settings = state.value.settings
         return runCatching {
-            require(action == null || (action.kind == GuestActionKind.Wayland && action in distribution.preset?.actions.orEmpty()))
+            require(action == null || (action.kind == GuestActionKind.Wayland && action in distribution.preset?.launchActions.orEmpty()))
             val preset = presetIndex?.let { ProbePreset(settings.retainedProbeProfiles[it]) }
             val driver = settings.mesaPackage.takeIf { preset == null && it.isNotEmpty() }?.let {
                 val installed = requireNotNull(depot.find(it)) { tr(R.string.text_cached_mesa_driver_is_unavailable_download_it_again_or_choose_a_g) }
@@ -560,13 +623,16 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun start(desktop: DesktopSession? = null, admin: Boolean = false, action: GuestAction? = null) {
         val distribution = state.value.selected ?: return
-        if (session?.isActive == true || (admin && distribution.prootOnly)) return
-        if (action != null && (action.kind != GuestActionKind.Terminal || action !in distribution.preset?.actions.orEmpty())) return
+        if (session?.isActive == true) return
+        if (desktop == null && action == null &&
+            ((admin && distribution.preset?.showAdminShell == false) ||
+                (!admin && distribution.preset?.showUserShell == false))) return
+        if (action != null && (action.kind != GuestActionKind.Terminal || action !in distribution.preset?.launchActions.orEmpty())) return
         val terminalCommand = action?.command.takeIf { !admin && desktop == null }
         val command = if (terminalCommand == null) listOf("/bin/sh", "-i") else {
             listOf("/usr/bin/env") + terminalCommand.environment.map { (key, value) -> "$key=$value" } + terminalCommand.argv
         }
-        val requested = if (admin) RuntimeMode.Chroot else distribution.runtime(desktop?.settings?.runtime ?: state.value.settings.runtime)
+        val requested = distribution.runtime(desktop?.settings?.runtime ?: state.value.settings.runtime)
         val devices = (desktop?.settings ?: state.value.settings).devices
         val syncStats = devices.syncStats
         val terminal = if (desktop == null) TerminalBuffer(onResize = { rows, columns ->
@@ -576,12 +642,15 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         } else null
         val startedAt = System.currentTimeMillis()
         val previous = state.value.terminal
-        state.update { it.copy(running = true, logs = "", terminal = terminal) }
+        readinessJob?.cancel()
+        state.update { it.copy(running = true, logs = "", terminal = terminal,
+            desktopResult = if (desktop != null) null else it.desktopResult) }
         previous?.close()
         session = scope.launch(Dispatchers.IO) {
             var exitCode: Int? = null
             var systemBus: SystemBusBridge? = null
             try {
+                store.ensurePresetUser(distribution)
                 if (devices.status && !admin) {
                     systemBus = runCatching {
                         SystemBusBridge(context, distribution.external?.uid ?: android.os.Process.myUid(), access::radioSnapshot)
@@ -589,8 +658,14 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         .onFailure { append(tr(R.string.text_device_bridge_failed_to_start_1, it.localizedMessage.orEmpty())) }
                         .getOrNull()
                 }
+                val ordinary = distribution.prootOnly && desktop == null && !admin
+                val workingDirectory = terminalCommand?.workingDirectory ?: when {
+                    ordinary -> "/home/workspace-${android.os.Process.myUid()}"
+                    admin -> "/root"
+                    else -> "/"
+                }
                 val request = SessionRequest(distribution, store.rootfs(distribution), command, desktop = desktop,
-                    admin = admin, systemBus = systemBus, workingDirectory = terminalCommand?.workingDirectory ?: "/")
+                    admin = admin, systemBus = systemBus, workingDirectory = workingDirectory, ordinaryUser = ordinary)
                 val modes = when (requested) {
                     RuntimeMode.Auto -> if (rootConfirmed) listOf(RuntimeMode.Chroot, RuntimeMode.PRoot) else listOf(RuntimeMode.PRoot)
                     else -> listOf(requested)
@@ -752,6 +827,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         noticeQueue.close()
         terminalInput.close()
         state.value.terminal?.close()
+        state.value.rootfs.installTerminal?.close()
         usb.close()
         access.close()
     }

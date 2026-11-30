@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -29,12 +28,13 @@ import androidx.compose.ui.unit.dp
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
 import local.workspace.store.RootfsSource
+import local.workspace.terminal.TerminalPane
+import local.workspace.terminal.TerminalProgress
 
 @Composable
-internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceController, close: () -> Unit) {
+internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceController, presetMode: Boolean = false, close: () -> Unit) {
     var source by rememberSaveable { mutableStateOf(RootfsSource.Fedora) }
     var selectedVersion by remember(source) { mutableStateOf<String?>(null) }
-    var presetMode by rememberSaveable { mutableStateOf(false) }
     var presetId by rememberSaveable { mutableStateOf<String?>(null) }
     val catalog = controller.guestPresets
     val presets = catalog.getOrDefault(emptyList())
@@ -50,16 +50,10 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
     }
     AlertDialog(
         onDismissRequest = { if (downloading == null) close() },
-        title = { Text(tr(R.string.text_download_a_distribution)) },
+        title = { Text(tr(if (presetMode) R.string.workspace_guest_preset else R.string.text_download_a_distribution)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (downloading == null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(!presetMode, onClick = { presetMode = false },
-                            label = { Text(tr(R.string.text_distribution)) })
-                        FilterChip(presetMode, onClick = { presetMode = true },
-                            label = { Text(tr(R.string.workspace_guest_preset)) })
-                    }
                     if (presetMode) {
                         CatalogSelect(tr(R.string.workspace_guest_preset), preset, presets, { it.name }) { presetId = it.id }
                         preset?.let { Text("PRoot · ${it.packages.joinToString(", ")}", style = MaterialTheme.typography.bodySmall) }
@@ -82,11 +76,14 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
                 } else {
                     Text(preset?.name ?: downloading.name)
                     val progress = listing.progress
-                    if (progress == null || progress >= 1f) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    Text(listing.provisioning?.let { tr(R.string.workspace_guest_preset_provisioning, it) }
-                        ?: if (progress == 1f) tr(R.string.text_verifying_and_unpacking) else tr(R.string.text_downloading))
+                    if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    else if (listing.installTerminal != null) TerminalProgress(listing.installTerminal, indeterminateWhenIdle = true)
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    listing.installStep?.let { step ->
+                        Text("[${step.number}/${step.total}] ${step.label}")
+                    }
                 }
+                if (presetMode) listing.installTerminal?.let { TerminalPane(it, 250.dp, showProgress = false) }
             }
         },
         confirmButton = {

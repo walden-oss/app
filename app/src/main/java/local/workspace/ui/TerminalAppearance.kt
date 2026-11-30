@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -103,6 +104,10 @@ internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: Works
                     { id -> fonts.firstOrNull { it.id == id }?.label ?: tr(R.string.font_system_default) }) {
                     controller.saveAppearance(appearance.copy(terminalFont = it))
                 }
+                val sizes = (listOf(0, appearance.terminalFontSizeSp) + (10..24 step 2)).distinct().sorted()
+                CatalogSelect(tr(R.string.terminal_font_size), appearance.terminalFontSizeSp, sizes, {
+                    if (it == 0) tr(R.string.terminal_font_size_follow_interface) else "$it sp"
+                }) { controller.saveAppearance(appearance.copy(terminalFontSizeSp = it)) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FilledTonalButton(onClick = { fontPicker = true }) { Text(tr(R.string.font_download_nerd)) }
                     TextButton(onClick = pickFont, enabled = state.fontProgress == null) { Text(tr(R.string.font_import)) }
@@ -147,13 +152,14 @@ internal val TerminalScheme.displayName: String
 
 @Composable
 internal fun TerminalPreview(palette: TerminalPalette, typeface: Typeface, modifier: Modifier = Modifier) {
+    val sizePx = with(LocalDensity.current) { LocalTerminalFontSize.current.toPx() }
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
         color = Color(palette.background), contentColor = Color(palette.foreground)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             AndroidView(factory = { android.widget.TextView(it) }, modifier = Modifier.fillMaxWidth(), update = {
                 it.text = "❯  ~/workspace   \uE0B0  \uF120  \uF126  \uF07C   Aa 0O 1Il  => != =="
                 it.typeface = typeface
-                it.textSize = 15f
+                it.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, sizePx)
                 it.setTextColor(palette.foreground)
                 it.setSingleLine(true)
                 it.ellipsize = android.text.TextUtils.TruncateAt.END

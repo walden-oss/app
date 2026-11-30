@@ -39,6 +39,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -122,6 +124,15 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         var extraKeys by remember(current) { mutableStateOf(options.toolbarInitiallyVisible) }
         val toggleKeys = { if (options.toolbarEnabled) extraKeys = !extraKeys }
         var started by remember(current) { mutableStateOf(false) }
+        var firstFrame by remember(current) { mutableStateOf(false) }
+        var frameTimeout by remember(current) { mutableStateOf(false) }
+        LaunchedEffect(started, firstFrame) {
+            if (started && !firstFrame) {
+                kotlinx.coroutines.delay(15000)
+                frameTimeout = true
+                controller.reportDesktop(false)
+            }
+        }
         val activity = LocalContext.current as? ComponentActivity
         val dimensions = desktopGeometry(current.settings).resolve(current.settings)
         var inPictureInPicture by remember(activity) { mutableStateOf(activity?.isInPictureInPictureMode == true) }
@@ -173,13 +184,27 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             }
         }
         Box(Modifier.fillMaxSize()) {
-            DesktopOutput(current, input, toggleKeys, {
+            DesktopOutput(current, input, toggleKeys, onReady = {
                 controller.startDesktop(current)
                 started = true
+            }, onFirstFrame = {
+                firstFrame = true
+                controller.reportDesktop(true)
             }) {
+                if (started && !firstFrame && !frameTimeout) controller.reportDesktop(false)
                 controller.append(it)
                 if (!started) controller.message(it)
                 desktop = null
+            }
+            if (!firstFrame && current.settings.display != local.workspace.model.DisplayPath.Headless) {
+                Surface(Modifier.align(Alignment.Center), shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!frameTimeout) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(tr(if (frameTimeout) R.string.workspace_frame_missing else R.string.workspace_frame_wait))
+                    }
+                }
             }
             if (!inPictureInPicture) DesktopControls(extraKeys, toggleKeys.takeIf { options.toolbarEnabled }, { input.toggleIme?.invoke(true) },
                 close, Modifier.align(Alignment.TopEnd).padding(14.dp))
@@ -365,6 +390,9 @@ private fun ExtraKeys(input: DesktopInputPort, edge: ToolbarEdge, opacity: Float
 private fun Home(state: WorkspaceState, controller: WorkspaceController, onContainers: () -> Unit, onDesktop: (GuestAction?) -> Unit,
     onSettings: (SettingSection) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        LaunchedEffect(state.selected?.id, state.settingsRevision, state.running, state.importing) {
+            if (!state.running && !state.importing) controller.refreshReadiness()
+        }
         WorkspaceHero(state.selected?.name ?: tr(R.string.text_run_linux),
             graphic = { SettingGlyph(SettingSection.Linux, Modifier.size(44.dp)) }) {
             if (state.selected == null) {
@@ -372,27 +400,59 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
             } else if (state.running) {
                 FilledTonalButton(onClick = controller::stop) { Text(tr(R.string.text_stop_session)) }
             } else {
+                val report = state.readiness?.takeIf { it.distributionId == state.selected.id }
+                var details by rememberSaveable(state.selected.id) { mutableStateOf(false) }
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(tr(R.string.text_ready), style = MaterialTheme.typography.labelLarge)
+                    if (report?.checking == true) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Icon(if (report?.ready == true) Icons.Default.Check else Icons.Default.Info,
+                        contentDescription = null, modifier = Modifier.size(18.dp))
+                    val status = when {
+                        report == null || report.checking -> R.string.workspace_checking
+                        report.authorization -> R.string.workspace_check_authorize
+                        report.ready -> R.string.text_ready
+                        else -> R.string.workspace_check_attention
+                    }
+                    Text(tr(status), style = MaterialTheme.typography.labelLarge)
+                    if (report != null) Text(report.mode.label, style = MaterialTheme.typography.labelMedium)
+                    IconButton(onClick = { details = !details }) {
+                        Icon(Icons.Default.Info, tr(R.string.workspace_check_details))
+                    }
+                }
+                if (details || report?.authorization == true) {
+                    report?.checks.orEmpty().forEach { check ->
+                        Text(if (check.passed) "${check.label}  ✓" else "${check.label}  ·  ${tr(R.string.workspace_check_failed)}",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    report?.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    state.desktopResult?.takeIf { it.first == state.selected.id }?.let {
+                        Text(it.second, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { controller.refreshReadiness(authorize = true) }, enabled = report?.checking != true) {
+                        Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
+                        Text(tr(R.string.workspace_check_again), Modifier.padding(start = 6.dp))
+                    }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val actions = state.selected.preset?.actions
-                    if (actions == null) {
-                        Button(onClick = { onDesktop(null) }) { Text(tr(R.string.text_start_niri_desktop)) }
-                        FilledTonalButton(onClick = { controller.start() }) { Text(tr(R.string.text_open_terminal)) }
-                    } else actions.forEachIndexed { index, action ->
+                    val preset = state.selected.preset
+                    if (preset == null) {
+                        Button(onClick = { onDesktop(null) }, enabled = report?.failed("legacy-desktop") != true) {
+                            Text(tr(R.string.text_start_niri_desktop))
+                        }
+                    } else for (action in preset.launchActions) {
                         val launch = {
                             if (action.kind == GuestActionKind.Wayland) onDesktop(action)
                             else controller.start(action = action)
                         }
-                        if (index == 0) Button(onClick = launch) { Text(action.label) }
-                        else FilledTonalButton(onClick = launch) { Text(action.label) }
+                        val enabled = report?.failed("action:" + action.id) != true
+                        if (action == preset.primaryAction) Button(onClick = launch, enabled = enabled) { Text(action.label) }
+                        else FilledTonalButton(onClick = launch, enabled = enabled) { Text(action.label) }
                     }
-                    if (state.selected.runtime(state.settings.runtime) != RuntimeMode.PRoot)
-                        FilledTonalButton(onClick = { controller.start(admin = true) }) {
-                            Text(tr(R.string.workspace_admin_terminal))
-                        }
+                    if (preset?.showUserShell != false) FilledTonalButton(onClick = { controller.start() }) {
+                        Text(tr(R.string.text_open_terminal))
+                    }
+                    if (preset?.showAdminShell != false) FilledTonalButton(onClick = { controller.start(admin = true) }) {
+                        Text(tr(R.string.workspace_admin_terminal))
+                    }
                 }
             }
         }
@@ -456,6 +516,7 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
     var naming by rememberSaveable { mutableStateOf(false) }
     var attaching by rememberSaveable { mutableStateOf(false) }
     var downloading by rememberSaveable { mutableStateOf(false) }
+    var downloadingPreset by rememberSaveable { mutableStateOf(false) }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { controller.importRootfs(it, name) }
     }
@@ -490,6 +551,9 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { downloading = true }, enabled = !state.running && !state.importing) { Text(tr(R.string.text_download_a_distribution)) }
+                FilledTonalButton(onClick = { downloadingPreset = true }, enabled = !state.running && !state.importing) {
+                    Text(tr(R.string.workspace_guest_preset))
+                }
                 FilledTonalButton(onClick = { naming = true }, enabled = !state.running && !state.importing) { Text(tr(R.string.text_import_local_archive)) }
                 TextButton(onClick = { attaching = true }, enabled = !state.running && !state.importing) { Text(tr(R.string.text_link_existing_root_filesystem)) }
             }
@@ -497,6 +561,7 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
         }
     }
     if (downloading) RootfsDownloadDialog(state, controller) { downloading = false }
+    if (downloadingPreset) RootfsDownloadDialog(state, controller, presetMode = true) { downloadingPreset = false }
     if (naming) EditDialog(tr(R.string.text_import_distribution), listOf(EditField(tr(R.string.text_distribution_name), name, tr(R.string.text_choose_a_tar_or_tar_gz_file))),
         { naming = false }, confirmLabel = tr(R.string.text_choose_file)) { (value) ->
         require(value.trim().length in 1..80) { tr(R.string.text_enter_1_to_80_characters) }

@@ -36,7 +36,7 @@ internal class RootfsDepot(private val cache: File) {
         RootfsSource.Fedora -> fedora()
     }
 
-    fun <T> download(release: RootfsRelease, progress: (Long, Long?) -> Unit,
+    fun <T> download(release: RootfsRelease, progress: (Long, Long?) -> Unit, verifying: () -> Unit = {},
                      install: (InputStream) -> T): T {
         val temporary = File.createTempFile("rootfs-", ".tar.gz", cache)
         try {
@@ -61,6 +61,7 @@ internal class RootfsDepot(private val cache: File) {
                 require(total == null || count == total) { tr(R.string.workspace_rootfs_incomplete) }
                 count
             }
+            verifying()
             require(bytes > 0 && hex(digest.digest()) == release.digest) { tr(R.string.workspace_rootfs_checksum) }
             return temporary.inputStream().buffered().use(install)
         } finally {

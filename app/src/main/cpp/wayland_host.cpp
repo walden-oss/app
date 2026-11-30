@@ -176,6 +176,9 @@ public:
     bool button_down = false;
     Clock::time_point next_frame{};
     size_t submitted = 0, interval_shm = 0, interval_ahb = 0, interval_skipped = 0;
+    JNIEnv* callback_env = nullptr;
+    jobject callback_view = nullptr;
+    jmethodID first_frame = nullptr;
     double interval_milliseconds = 0;
     Clock::time_point last_stats = Clock::now();
     const int stats_seconds;
@@ -581,6 +584,10 @@ void Host::frame() {
         } else shown->ready.release();
         interval_milliseconds += std::chrono::duration<double, std::milli>(Clock::now() - started).count();
     }
+    if (submitted && first_frame) {
+        callback_env->CallVoidMethod(callback_view, first_frame);
+        first_frame = nullptr;
+    }
     finish_callbacks(shown->active_callbacks, true);
     const auto now = Clock::now();
     next_frame = std::max(next_frame + frame_interval, now);
@@ -832,6 +839,12 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
         active = &host;
     }
     auto ready = env->GetMethodID(env->GetObjectClass(self), "ready", "()V");
+    if (ready) {
+        host.first_frame = env->GetMethodID(env->GetObjectClass(self), "firstFrame", "()V");
+        if (!host.first_frame && env->ExceptionCheck()) env->ExceptionClear();
+        host.callback_env = env;
+        host.callback_view = self;
+    }
     if (ready) env->CallVoidMethod(self, ready);
     if (!env->ExceptionCheck()) wl_display_run(host.display);
     {

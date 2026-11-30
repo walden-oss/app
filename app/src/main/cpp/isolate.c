@@ -385,7 +385,6 @@ static void mount_session_directory(int root, const char *path, const char *leaf
 static void mount_system_bus(int root, const struct options *options)
 {
     mount_session_directory(root, options->system_path, "workspace-system", options->app_uid, false);
-    tmp_mount(root, "run", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=755,size=16m");
     int run = directory_at(root, "run");
     if (mkdirat(run, "dbus", 0700)) fail("create system bus runtime");
     int bus = directory_at(run, "dbus");
@@ -422,17 +421,25 @@ static void desktop_mount(int root, const struct options *options)
     if (source < 0 || fstat(source, &st)) fail("open desktop runtime");
     require(st.st_uid == options->app_uid && (st.st_mode & 077) == 0, "Desktop runtime must be private to the application");
     int tmp = directory_at(root, "tmp");
-    if (mkdirat(tmp, "workspace-runtime", 0700) || mkdirat(tmp, ".X11-unix", 01777)) fail("create desktop runtime");
-    int runtime = directory_at(tmp, "workspace-runtime");
+    if (mkdirat(tmp, ".X11-unix", 01777)) fail("create X11 socket directory");
     int x11 = directory_at(tmp, ".X11-unix");
     if (fchmod(x11, 01777)) fail("set X11 socket directory mode");
     close(x11);
+    close(tmp);
+    int run = directory_at(root, "run");
+    if (mkdirat(run, "user", 0755)) fail("create user runtime directory");
+    int users = directory_at(run, "user");
+    close(run);
+    char uid[24];
+    snprintf(uid, sizeof(uid), "%u", options->uid);
+    if (mkdirat(users, uid, 0700)) fail("create desktop runtime");
+    int runtime = directory_at(users, uid);
+    close(users);
     bind_file(source, runtime, options->ahb ? "piperella-wayland-0" : "wayland-0", options->app_uid, unix_socket);
     if (options->ahb) bind_file(source, runtime, "ahb", options->app_uid, unix_socket);
     bind_file(source, runtime, "niri.kdl", options->app_uid, read_only_file);
     if (fchown(runtime, options->uid, options->gid)) fail("set guest runtime owner");
     close(runtime);
-    close(tmp);
     close(source);
 }
 
@@ -479,6 +486,8 @@ static void launch_guest(int container, const struct options *options, int gate,
     build_device_directory(root, options->mali, options->kgsl, options->dma_heap);
     build_sys_view(root);
     tmp_mount(root, "tmp", MS_NOSUID | MS_NODEV, "mode=1777,size=256m");
+    if (options->system_path || options->desktop_path)
+        tmp_mount(root, "run", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=755,size=16m");
     mount_guest_compatibility(root);
     if (options->system_path) mount_system_bus(root, options);
     if (options->desktop_path) desktop_mount(root, options);

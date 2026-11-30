@@ -271,13 +271,14 @@ internal class WorkspaceStore(files: File) {
                 if (!Files.exists(path, NOFOLLOW_LINKS)) Files.createDirectory(path)
                 require(Files.isDirectory(path, NOFOLLOW_LINKS)) { tr(R.string.text_1_must_be_a_directory, directory) }
             }
+            Os.chmod(root.resolve("tmp").toString(), 0x3ff)
             require(listOf("bin/sh", "usr/bin/sh", "bin/bash", "usr/bin/bash").any {
                 Files.exists(root.resolve(it), NOFOLLOW_LINKS)
             }) { tr(R.string.text_archive_does_not_contain_a_linux_shell) }
             val release = GuestRelease.read(root.toFile())
             require(expected == null || release?.id == expected) { "Downloaded archive does not match its distribution" }
             if (nameservers.isNotEmpty()) configureDns(root, nameservers)
-            installGuestIdentity(root)
+            installGuestIdentity(root, preset != null)
             val distribution = Distribution(id, name.trim(), release = release, preset = preset)
             val metadata = JSONObject().put("name", distribution.name).put("preset", preset?.encode())
             if (preset != null) {
@@ -312,17 +313,36 @@ internal class WorkspaceStore(files: File) {
         }
     }
 
-    private fun installGuestIdentity(root: Path) {
+    fun ensurePresetUser(distribution: Distribution) {
+        if (!distribution.prootOnly) return
+        val root = rootfs(distribution).toPath()
+        val temporary = root.resolve("tmp")
+        if (Files.isDirectory(temporary, NOFOLLOW_LINKS)) Os.chmod(temporary.toString(), 0x3ff)
+        installGuestIdentity(root, ordinaryUser = true)
+    }
+
+    @Synchronized
+    private fun installGuestIdentity(root: Path, ordinaryUser: Boolean) {
         val directory = root.resolve("etc")
         if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) return
         val uid = Process.myUid()
         val account = "workspace-$uid"
+        val home = if (ordinaryUser) "/home/$account" else "/root"
+        if (ordinaryUser) {
+            val directory = root.resolve(home.drop(1))
+            safeParents(root, directory)
+            Os.chmod(directory.toString(), 448)
+        }
         val passwd = directory.resolve("passwd")
         val group = directory.resolve("group")
         if (Files.isRegularFile(passwd, NOFOLLOW_LINKS)) {
             val entries = Files.readAllLines(passwd)
-            if (entries.none { it.split(':').getOrNull(2) == uid.toString() })
-                Files.write(passwd, entries + "$account:x:$uid:$uid:Workspace Guest:/root:/bin/sh")
+            val original = "$account:x:$uid:$uid:Workspace Guest:/root:/bin/sh"
+            if (ordinaryUser && original in entries) {
+                Files.write(passwd, entries.map { if (it == original) it.replace(":/root:", ":$home:") else it })
+            } else if (entries.none { it.split(':').getOrNull(2) == uid.toString() }) {
+                Files.write(passwd, entries + "$account:x:$uid:$uid:Workspace Guest:$home:/bin/sh")
+            }
         }
         if (Files.isRegularFile(group, NOFOLLOW_LINKS)) {
             val entries = Files.readAllLines(group)

@@ -1,5 +1,7 @@
 package local.workspace.ui
 
+import androidx.compose.ui.unit.sp
+
 import android.graphics.Typeface
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -29,6 +31,7 @@ import com.materialkolor.dynamiccolor.ColorSpec
 
 internal val LocalTerminalTypeface = staticCompositionLocalOf { Typeface.MONOSPACE }
 internal val LocalTerminalPalette = staticCompositionLocalOf { TerminalPalette.Classic }
+internal val LocalTerminalFontSize = staticCompositionLocalOf { 14.sp }
 
 @Composable
 internal fun WorkspaceTheme(appearance: Appearance, fonts: List<WorkspaceFont>, content: @Composable () -> Unit) {
@@ -70,7 +73,9 @@ internal fun WorkspaceTheme(appearance: Appearance, fonts: List<WorkspaceFont>, 
         TerminalColorMode.Monet -> remember(colors, dark) { appTerminalPalette(colors, dark) }
     }
     MaterialExpressiveTheme(colorScheme = colors, typography = typography, motionScheme = MotionScheme.expressive()) {
-        CompositionLocalProvider(LocalTerminalTypeface provides terminal, LocalTerminalPalette provides terminalColors, content = content)
+        val size = appearance.terminalFontSizeSp.takeIf { it > 0 }?.sp ?: typography.bodyMedium.fontSize
+        CompositionLocalProvider(LocalTerminalTypeface provides terminal, LocalTerminalPalette provides terminalColors,
+            LocalTerminalFontSize provides size, content = content)
     }
 }
 

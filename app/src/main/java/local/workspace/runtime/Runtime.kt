@@ -23,6 +23,7 @@ internal data class SessionRequest(
     val admin: Boolean = false,
     val systemBus: SystemBusBridge? = null,
     val workingDirectory: String = "/",
+    val ordinaryUser: Boolean = false,
 )
 
 internal interface GuestEngine {
@@ -95,32 +96,46 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
     override val mode = RuntimeMode.PRoot
     override fun start(request: SessionRequest): ProcessBuilder = build(request, interactive = true)
 
-    fun provision(request: SessionRequest): ProcessBuilder = build(request, interactive = false)
+    fun provision(request: SessionRequest, tty: Boolean = false): ProcessBuilder = build(request, interactive = tty)
 
     private fun build(request: SessionRequest, interactive: Boolean): ProcessBuilder {
-        require(!request.admin)
         require(!request.distribution.chrootOnly) { tr(R.string.text_this_root_filesystem_supports_chroot_only) }
         val bin = File(context.applicationInfo.nativeLibraryDir)
+        val uid = Process.myUid()
         val arguments = buildList {
             if (interactive) addAll(listOf(File(bin, "libworkspace_pty.so").path, "--framed"))
-            addAll(listOf(File(bin, "libworkspace_proot.so").path, "--kill-on-exit"))
-            if (request.distribution.prootOnly) addAll(listOf("--link2symlink", "--sysvipc"))
-            addAll(listOf("-0", "-r", request.rootfs.path, "-w", request.workingDirectory))
+            addAll(listOf(File(bin, "libworkspace_proot.so").path, "--kill-on-exit", "--sysvipc"))
+            if (request.distribution.prootOnly) add("--link2symlink")
+            add(if (request.ordinaryUser) "--change-id=$uid:$uid" else "-0")
+            addAll(listOf("-r", request.rootfs.path, "-w", request.workingDirectory))
         }.toMutableList()
         // PRoot uses the application's Android credentials for PTY access.
         for (node in listOf("null", "zero", "random", "urandom", "tty", "ptmx", "pts")) {
             arguments += listOf("-b", "/dev/$node")
         }
+        val shm = File(request.rootfs.parentFile, "shm")
+        if (shm.isDirectory || shm.mkdir()) arguments += listOf("-b", "${shm.path}:/dev/shm!")
+        if (File("/proc/cpuinfo").canRead()) arguments += listOf("-b", "/proc/cpuinfo")
+        if (File("/proc/self/fd").canRead()) {
+            arguments += listOf("-b", "/proc/self/fd:/dev/fd!", "-b", "/proc/self/fd:/proc/self/fd!")
+            for ((index, name) in listOf("stdin", "stdout", "stderr").withIndex()) {
+                arguments += listOf("-b", "/proc/self/fd/$index:/dev/$name!")
+            }
+        }
         request.procSnapshot?.listFiles()?.forEach { file ->
             arguments += listOf("-b", "${file.path}:/proc/${file.name}")
         }
-        request.desktop?.let { arguments += listOf("-b", "${it.storage.path}:/tmp") }
+        request.desktop?.let {
+            arguments += listOf("-b", "${it.storage.path}:/run/user/0!",
+                "-b", "${it.storage.path}/.X11-unix:/tmp/.X11-unix!")
+            if (it.hasDevices) arguments += listOf("-b", "${it.storage.path}/workspace-host:/tmp/workspace-host!")
+        }
         request.systemBus?.let {
             arguments += listOf("-b", "${it.directory.path}:${SystemBusBridge.guestDirectory}",
                 "-b", "${it.runtime.path}:/run/dbus")
         }
         request.desktop?.takeIf { desktop -> desktop.gpuDevice?.let { File(it).canWrite() } == true }
-            ?.stagePRootDriver()
+            ?.stagePRootDriver()?.let { arguments += listOf("-b", "${it.path}:/tmp/workspace-driver!") }
         val mali = File("/dev/mali0")
         if (request.desktop?.wantsMali == true && mali.canRead() && mali.canWrite())
             arguments += listOf("-b", mali.path)
@@ -137,7 +152,9 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
                 put("PROOT_TMP_DIR", context.cacheDir.path)
                 put("PROOT_NO_SECCOMP", "1")
                 put("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin")
-                put("HOME", "/root")
+                put("HOME", if (request.ordinaryUser) "/home/workspace-$uid" else "/root")
+                put("USER", if (request.ordinaryUser) "workspace-$uid" else "root")
+                put("LOGNAME", getValue("USER"))
                 put("TERM", "xterm-256color")
                 put("LANG", "C.UTF-8")
                 put("container", "workspace-proot")

@@ -78,7 +78,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     fun command(mode: RuntimeMode, softwareFallback: Boolean = false): List<String> = buildList {
         val playAudio = settings.devices.speaker.enabledFor(mode)
         speakerEnabled = playAudio
-        val runtime = if (mode == RuntimeMode.Chroot) "/tmp/workspace-runtime" else "/tmp"
+        val runtime = "/run/user/" + if (mode == RuntimeMode.Chroot) guestUid else 0
         add("/usr/bin/env")
         add("HOME=${external?.home ?: settings.guestHome}")
         add("XDG_SESSION_TYPE=wayland")

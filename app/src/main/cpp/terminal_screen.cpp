@@ -17,7 +17,7 @@ constexpr uint32_t default_fg = 0xffdce0ec;
 constexpr uint32_t default_bg = 0xff242a3a;
 constexpr int history_limit = 800;
 constexpr int fields = 10;
-constexpr int header = 11;
+constexpr int header = 12;
 constexpr int kitty_flags_mask = 31;
 constexpr size_t kitty_stack_limit = 32;
 
@@ -43,19 +43,25 @@ struct Terminal {
     uint32_t colors[3] = {default_fg, default_bg, default_fg};
     bool dynamic_colors[3] = {};
     std::string osc;
+    int line_serial = 0;
+    int progress = 0;
     std::vector<jint> cells;
 };
 
 int push_line(int cols, const VTermScreenCell *cells, void *user) {
-    auto &history = static_cast<Terminal *>(user)->history;
+    auto &terminal = *static_cast<Terminal *>(user);
+    auto &history = terminal.history;
+    ++terminal.line_serial;
     if (history.size() == history_limit) history.pop_front();
     history.emplace_back(cells, cells + cols);
     return 1;
 }
 
 int pop_line(int cols, VTermScreenCell *cells, void *user) {
-    auto &history = static_cast<Terminal *>(user)->history;
+    auto &terminal = *static_cast<Terminal *>(user);
+    auto &history = terminal.history;
     if (history.empty()) return 0;
+    --terminal.line_serial;
     auto &line = history.back();
     int count = std::min(cols, static_cast<int>(line.size()));
     std::copy_n(line.begin(), count, cells);
@@ -149,12 +155,32 @@ int set_osc(int command, VTermStringFragment fragment, void *user) {
         }
         return 1;
     }
-    if (command < 10 || command > 12) return 0;
+    if (command != 9 && (command < 10 || command > 12)) return 0;
     if (fragment.initial) state->osc.clear();
-    if (state->osc.size() > 96 || fragment.len > 96) return 1;
+    if (fragment.len > 96 || state->osc.size() + fragment.len > 96) {
+        state->osc.assign(97, '\0');
+        return 1;
+    }
     if (fragment.len) state->osc.append(fragment.str, fragment.len);
     if (!fragment.final) return 1;
     std::string_view values(state->osc);
+    if (command == 9) {
+        if (!values.starts_with("4;")) return 0;
+        values.remove_prefix(2);
+        if (values.empty() || values[0] < '0' || values[0] > '4') return 1;
+        int status = values[0] - '0', percent = 0;
+        values.remove_prefix(1);
+        if (!values.empty()) {
+            if (values[0] != ';' || values.size() > 4) return 1;
+            values.remove_prefix(1);
+            for (char value : values) {
+                if (value < '0' || value > '9') return 1;
+                percent = percent * 10 + value - '0';
+            }
+        }
+        state->progress = status == 0 ? 0 : (status << 8) | std::min(100, percent);
+        return 1;
+    }
     for (int index = command - 10; index < 3; ++index) {
         auto separator = values.find(';');
         auto value = values.substr(0, separator);
@@ -304,6 +330,11 @@ Java_local_workspace_terminal_TerminalBuffer_applyPalette(JNIEnv *env, jobject, 
 }
 
 extern "C" JNIEXPORT jint JNICALL
+Java_local_workspace_terminal_TerminalBuffer_progressValue(JNIEnv *, jobject, jlong value) {
+    return handle(value)->progress;
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_local_workspace_terminal_TerminalBuffer_keyboardFlags(JNIEnv *, jobject, jlong value) {
     return handle(value)->keyboard().flags;
 }
@@ -343,6 +374,7 @@ Java_local_workspace_terminal_TerminalBuffer_render(JNIEnv *env, jobject, jlong 
     cells[8] = static_cast<jint>(state->colors[1]);
     cells[9] = static_cast<jint>(state->colors[2]);
     cells[10] = state->alternate_screen;
+    cells[11] = state->line_serial;
     for (int row = 0; row < rows; ++row) {
         const int absolute = history + row - offset;
         for (int column = 0; column < columns; ++column) {

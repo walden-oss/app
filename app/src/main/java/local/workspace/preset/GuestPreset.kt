@@ -46,7 +46,7 @@ internal data class GuestFile(val path: String, val text: String?, val asset: St
 internal enum class GuestActionKind { Terminal, Wayland }
 
 internal data class GuestAction(val id: String, val label: String, val kind: GuestActionKind,
-    val command: GuestCommand, val sessionBus: Boolean) {
+    val command: GuestCommand, val sessionBus: Boolean, val requiredFiles: List<String>) {
     companion object {
         fun decode(json: JSONObject): GuestAction {
             val id = json.getString("id")
@@ -57,7 +57,9 @@ internal data class GuestAction(val id: String, val label: String, val kind: Gue
                 "wayland" -> GuestActionKind.Wayland
                 else -> error("Unknown preset action kind")
             }
-            return GuestAction(id, label, kind, GuestCommand.decode(json), json.optBoolean("dbusSession", true))
+            val required = json.optJSONArray("requiresFiles")?.strings(32).orEmpty()
+            require(required.all(::guestPath))
+            return GuestAction(id, label, kind, GuestCommand.decode(json), json.optBoolean("dbusSession", true), required)
         }
     }
 }
@@ -73,9 +75,16 @@ internal class GuestPreset private constructor(
     val setup: List<GuestCommand>,
     val verify: List<GuestCommand>,
     val cleanup: List<GuestCommand>,
+    val primaryAction: GuestAction?,
     val actions: List<GuestAction>,
+    val showUserShell: Boolean,
+    val showAdminShell: Boolean,
     private val json: JSONObject,
 ) {
+    val launchActions get() = listOfNotNull(primaryAction) + actions
+    val provisionSteps get() = prepare.size + files.size + setup.size + verify.size + cleanup.size +
+        if (packageCommand == null) 0 else 1
+
     fun encode(): JSONObject = json
 
     companion object {
@@ -115,17 +124,21 @@ internal class GuestPreset private constructor(
             require(packages.all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9+._-]{0,127}")) }) { "Invalid package name" }
             val packageCommand = json.optJSONObject("packageInstall")?.let(GuestCommand::decode)
             require(packages.isEmpty() || packageCommand != null) { "A package install command is required" }
-            val buttons = json.getJSONArray("actions")
-            require(buttons.length() in 1..12)
-            val actions = List(buttons.length()) { GuestAction.decode(buttons.getJSONObject(it)) }
-            require(actions.map(GuestAction::id).distinct().size == actions.size) { "Duplicate action ID" }
+            val buttons = json.optJSONArray("actions")
+            require((buttons?.length() ?: 0) <= 64)
+            val listed = buttons?.let { List(it.length()) { index -> GuestAction.decode(it.getJSONObject(index)) } }.orEmpty()
+            val primary = if (json.has("primaryAction")) json.optJSONObject("primaryAction")?.let(GuestAction::decode)
+                else listed.firstOrNull()
+            val actions = if (json.has("primaryAction")) listed else listed.drop(1)
+            val ids = (listOfNotNull(primary) + actions).map(GuestAction::id)
+            require(ids.distinct().size == ids.size) { "Duplicate action ID" }
             return GuestPreset(id, name, release, packages,
                 packageCommand?.copy(argv = packageCommand.argv + packages), json.commands("prepare"),
                 json.optJSONArray("files")?.let { array ->
                     require(array.length() <= 32)
                     List(array.length()) { GuestFile.decode(array.getJSONObject(it)) }
                 }.orEmpty(), json.commands("setup"), json.commands("verify"), json.commands("cleanup"),
-                actions, json)
+                primary, actions, json.optBoolean("showUserShell", true), json.optBoolean("showAdminShell", true), json)
         }
 
         private fun JSONObject.commands(key: String): List<GuestCommand> = optJSONArray(key)?.let { array ->

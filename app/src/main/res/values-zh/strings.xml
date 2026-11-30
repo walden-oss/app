@@ -77,4 +77,24 @@
     <string name="workspace_guest_refresh_rate">客体目标刷新率</string>
     <string name="workspace_android_active_refresh_rate">Android 当前刷新率 · %1$d Hz</string>
     <string name="workspace_chroot_timeout">Chroot 启动超时。</string>
+    <string name="workspace_install_download">下载 rootfs</string>
+    <string name="workspace_install_verify">校验归档</string>
+    <string name="workspace_install_unpack">解包 rootfs</string>
+    <string name="workspace_install_publish">注册容器</string>
+    <string name="workspace_checking">正在检查客体</string>
+    <string name="workspace_check_authorize">需要 Chroot 授权</string>
+    <string name="workspace_check_attention">客体兼容性需要检查</string>
+    <string name="workspace_check_details">就绪详情</string>
+    <string name="workspace_check_again">重新检查</string>
+    <string name="workspace_check_failed">不可用</string>
+    <string name="workspace_check_shell">客体 Shell</string>
+    <string name="workspace_check_pty">终端连接</string>
+    <string name="workspace_check_tty">终端设备名</string>
+    <string name="workspace_check_timeout">就绪检查超时</string>
+    <string name="workspace_check_incomplete">客体未返回全部必要检查</string>
+    <string name="workspace_frame_wait">等待 Wayland 首帧</string>
+    <string name="workspace_frame_ready">Wayland 首帧已提交</string>
+    <string name="workspace_frame_missing">客体尚未提交 Wayland 帧</string>
+    <string name="terminal_font_size">终端字号</string>
+    <string name="terminal_font_size_follow_interface">跟随界面</string>
 </resources>

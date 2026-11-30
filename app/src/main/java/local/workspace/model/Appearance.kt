@@ -18,6 +18,7 @@ internal data class Appearance(
     val terminalColors: TerminalColorMode = TerminalColorMode.Classic,
     val terminalSchemes: List<TerminalScheme> = emptyList(),
     val activeTerminalScheme: String = "",
+    val terminalFontSizeSp: Int = 0,
 ) {
     fun selectedScheme() = terminalSchemes.firstOrNull { it.id == activeTerminalScheme }
 
@@ -35,6 +36,7 @@ internal data class Appearance(
         .put("terminalColors", terminalColors.name).put("activeTerminalScheme", activeTerminalScheme)
         .put("terminalSchemes", JSONArray(terminalSchemes.map(TerminalScheme::encode)))
         .put("colorSpec", colorSpec.name).put("tone", tone.name).put("terminalFont", terminalFont).put("interfaceFont", interfaceFont)
+        .put("terminalFontSizeSp", terminalFontSizeSp)
 
     companion object {
         fun decode(json: JSONObject): Appearance {
@@ -70,6 +72,7 @@ internal data class Appearance(
                     TerminalColorMode.Monet else terminalMode,
                 terminalSchemes = schemes,
                 activeTerminalScheme = id,
+                terminalFontSizeSp = json.optInt("terminalFontSizeSp").takeIf { it in 10..24 } ?: 0,
             )
         }
     }

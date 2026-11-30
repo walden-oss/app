@@ -41,9 +41,10 @@ import local.workspace.input.LocalHardwareInputRouter
 import local.workspace.input.PointerGestures
 import kotlin.concurrent.thread
 
-private class DesktopSurface(private val onReady: () -> Unit) {
+private class DesktopSurface(private val onFirstFrame: () -> Unit, private val onReady: () -> Unit) {
     init { System.loadLibrary("workspace_wayland") }
     @Keep fun ready() = onReady()
+    @Keep fun firstFrame() = onFirstFrame()
     external fun run(surface: Surface?, socket: String, ahb: String, width: Int, height: Int, viewWidth: Int, viewHeight: Int, hz: Int,
         cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int, guestUid: Int): String
     external fun updateOutput(surface: Surface?, width: Int, height: Int, viewWidth: Int, viewHeight: Int)
@@ -76,7 +77,7 @@ internal class DesktopInputPort {
 
 @Composable
 internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onToolbarToggle: () -> Unit,
-    onReady: () -> Unit, onEnd: (String) -> Unit) {
+    onReady: () -> Unit, onFirstFrame: () -> Unit, onEnd: (String) -> Unit) {
     val settings = session.settings
     val guestSize = desktopGeometry(settings).resolve(settings)
     if (settings.display == DisplayPath.Headless) {
@@ -84,7 +85,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
         DisposableEffect(session) {
             val stopped = java.util.concurrent.atomic.AtomicBoolean()
             lateinit var host: DesktopSurface
-            host = DesktopSurface {
+            host = DesktopSurface({ view.post { if (!stopped.get()) onFirstFrame() } }) {
                 view.post {
                     if (stopped.get()) host.event(DesktopSurface.STOP, 0, 0, 0.0, 0.0)
                     else onReady()
@@ -127,7 +128,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             private var pointerY = Float.NaN
             private var buttons = 0
             private var contactButton = 272
-            private val host: DesktopSurface = DesktopSurface {
+            private val host: DesktopSurface = DesktopSurface({ ui.post { if (isAttachedToWindow) onFirstFrame() } }) {
                 ui.post {
                     if (isAttachedToWindow) {
                         updateOutput()

@@ -8,7 +8,11 @@
 #include <linux/memfd.h>
 #include <linux/magic.h>
 #include <linux/seccomp.h>
+#include <stdbool.h>
 #include <stddef.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -66,9 +70,12 @@ int shm_intercept(int channel)
 {
     struct sock_filter code[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 0, 2),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 0, 5),
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_memfd_create, 1, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_memfd_create, 4, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_openat, 0, 2),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)WORKSPACE_MEMFD_REOPEN_DIRFD, 1, 0),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF)
     };
@@ -110,27 +117,99 @@ static int request_memfd(const char *path, unsigned int uid, uint32_t flags)
     return fd;
 }
 
-int shm_handle(int listener, const char *path, unsigned int uid)
+static bool original_fd_is_readable(int task, unsigned int fd, ino_t inode)
+{
+    char name[32], data[512];
+    snprintf(name, sizeof(name), "fdinfo/%u", fd);
+    int info = openat(task, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (info < 0) return false;
+    ssize_t length;
+    do { length = read(info, data, sizeof(data) - 1); } while (length < 0 && errno == EINTR);
+    close(info);
+    if (length <= 0) return false;
+    data[length] = '\0';
+    const char *flags = strstr(data, "\nflags:");
+    const char *number = strstr(data, "\nino:");
+    if (!flags || !number) return false;
+    const char *field = flags + sizeof("\nflags:") - 1;
+    char *end;
+    const unsigned long mode = strtoul(field, &end, 8);
+    return end != field && !(mode & O_PATH) && (mode & O_ACCMODE) != O_WRONLY &&
+        strtoull(number + sizeof("\nino:") - 1, NULL, 10) == inode;
+}
+
+static int reopen_memfd(uint32_t pid, uint64_t fd, unsigned int guest_uid)
+{
+    // The kernel supplies the notification PID. It is a descendant in this
+    // session and never comes from the caller's argument.
+    if (!pid || fd > INT_MAX) return -1;
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%u", pid);
+    int task = open(path, O_DIRECTORY | O_PATH | O_CLOEXEC | O_NOFOLLOW);
+    if (task < 0) return -1;
+    struct stat owner;
+    int pinned = -1;
+    if (!fstat(task, &owner) && owner.st_uid == guest_uid) {
+        snprintf(path, sizeof(path), "fd/%u", (unsigned int)fd);
+        // O_PATH pins the file without opening a driver or invoking file I/O.
+        pinned = openat(task, path, O_PATH | O_CLOEXEC);
+    }
+    if (pinned < 0) {
+        close(task);
+        return -1;
+    }
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", pinned);
+    static const char name[] = "/memfd:" WORKSPACE_CLIENT_MEMFD_NAME " (deleted)";
+    char target[sizeof(name)];
+    int result = -1;
+    struct stat file;
+    struct statfs system;
+    if (!fstat(pinned, &file) && S_ISREG(file.st_mode) && !fstatfs(pinned, &system) &&
+        system.f_type == TMPFS_MAGIC && readlink(path, target, sizeof(target)) == sizeof(name) - 1 &&
+        !memcmp(target, name, sizeof(name) - 1) && original_fd_is_readable(task, (unsigned int)fd, file.st_ino)) {
+        result = open(path, O_RDONLY | O_CLOEXEC);
+        if (result >= 0 && fcntl(result, F_GET_SEALS) < 0) {
+            close(result);
+            result = -1;
+        }
+    }
+    close(pinned);
+    close(task);
+    return result;
+}
+
+int shm_handle(int listener, const char *path, unsigned int app_uid, unsigned int guest_uid)
 {
     struct seccomp_notif request = {0};
     if (ioctl(listener, SECCOMP_IOCTL_NOTIF_RECV, &request)) return -1;
     struct seccomp_notif_resp response = {.id = request.id, .error = -EINVAL};
-    if (request.data.nr == SYS_memfd_create && request.data.arch == AUDIT_ARCH_AARCH64) {
+    int buffer = -1;
+    bool cloexec = false;
+    if (request.data.arch == AUDIT_ARCH_AARCH64 && request.data.nr == SYS_memfd_create) {
         uint64_t flags = request.data.args[1];
         if (!(flags & ~(uint64_t)(MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL))) {
-            int buffer = request_memfd(path, uid, (uint32_t)flags);
-            if (buffer >= 0) {
-                struct seccomp_notif_addfd add = {.id = request.id, .flags = SECCOMP_ADDFD_FLAG_SEND,
-                    .srcfd = (uint32_t)buffer, .newfd_flags = flags & MFD_CLOEXEC ? O_CLOEXEC : 0};
-                int result = ioctl(listener, SECCOMP_IOCTL_NOTIF_ADDFD, &add);
-                close(buffer);
-                if (result >= 0 || errno == ENOENT) return 0;
-                response.error = -errno;
-            } else response.error = -EIO;
+            buffer = request_memfd(path, app_uid, (uint32_t)flags);
+            cloexec = flags & MFD_CLOEXEC;
+            if (buffer < 0) response.error = -EIO;
         } else {
             response.flags = SECCOMP_USER_NOTIF_FLAG_CONTINUE;
             response.error = 0;
         }
+    } else if (request.data.arch == AUDIT_ARCH_AARCH64 && request.data.nr == SYS_openat &&
+        (uint32_t)request.data.args[0] == (uint32_t)WORKSPACE_MEMFD_REOPEN_DIRFD &&
+        !(request.data.args[2] & ~(uint64_t)O_CLOEXEC)) {
+        buffer = reopen_memfd(request.pid, request.data.args[1], guest_uid);
+        cloexec = request.data.args[2] & O_CLOEXEC;
+        if (buffer < 0) response.error = -ENOENT;
+    }
+    if (buffer >= 0) {
+        struct seccomp_notif_addfd add = {.id = request.id, .flags = SECCOMP_ADDFD_FLAG_SEND,
+            .srcfd = (uint32_t)buffer, .newfd_flags = cloexec ? O_CLOEXEC : 0};
+        int result = ioctl(listener, SECCOMP_IOCTL_NOTIF_ADDFD, &add);
+        int error = errno;
+        close(buffer);
+        if (result >= 0 || error == ENOENT) return 0;
+        response.error = -error;
     }
     return ioctl(listener, SECCOMP_IOCTL_NOTIF_SEND, &response);
 }

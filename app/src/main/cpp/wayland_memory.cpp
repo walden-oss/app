@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wayland_memory.h"
+#include "shm_bridge.h"
 #include <linux/memfd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -12,7 +13,7 @@
 namespace {
 void supply(int peer, uint32_t flags) {
     if (flags & ~(uint32_t)(MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL)) return;
-    int shared = memfd_create("workspace-client", flags | MFD_CLOEXEC);
+    int shared = memfd_create(WORKSPACE_CLIENT_MEMFD_NAME, flags | MFD_CLOEXEC);
     if (shared < 0) return;
     char tag = 'F';
     iovec payload{&tag, sizeof(tag)};

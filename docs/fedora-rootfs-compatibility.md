@@ -13,6 +13,11 @@
 | 单独的 Firefox 启动器可能设置 `GLYCIN_DISABLE_SANDBOX`。已有日志还显示 Documents Portal 的 FUSE、RTKit、login1/locale1 等服务缺失。 | 这些情况来自 Android 内核、容器权限和会话服务覆盖范围。把例外复制给所有程序会改变它们的隔离条件。 | 用能力探测选择适配器，单独启动会话级服务。权限缺失时向应用呈现该功能不可用。保留已明确配置的单应用例外，继续评估可在现有约束下运行的图像加载和文件选择链路。 |
 | Fedora 最小镜像可能缺少 `procps-ng`，通过发行版包管理器装好。应用本身提供按会话 cgroup 隔离的只读 `/proc`、私有 `/dev` 和最小 `/sys` 视图。 | 软件包名和最小镜像内容不同。Android 的 PID namespace、FUSE 和系统统计可用性也随设备不同。 | 继续共用宿主适配。可用时优先让内核提供隔离的 procfs，缺少 PID namespace 时可使用受限的 FUSE 视图。PRoot 可通过 Shizuku 同步宿主统计。基础工具和桌面包放在发行版配方，提供按需安装动作。 |
 
+Chroot 会话为 POSIX 共享内存创建私有 `/dev/shm`，进程通过受限 proc 视图读取自身的
+`/proc/self/maps`。桌面内存代理可为同一进程已持有且可读的共享 memfd 返回真正的只读
+描述符，原有 seal 仍由内核执行。这些接口由启动层提供，因此 Fedora Firefox 可以继续使用发行版
+的软件包和内容进程的共享内存校验。
+
 ## 验收顺序
 
 1. 从官方镜像分别导入 Fedora、Alpine 和 Ubuntu。在新 rootfs 上启动普通会话，核对用户、DNS、PTY、`ps`、`df` 及同设备跨会话不可见性，检查导入前后改动范围。

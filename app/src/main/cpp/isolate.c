@@ -100,6 +100,8 @@ static void build_device_directory(int root, bool mali, bool kgsl, bool dma_heap
     if (fstatfs(device, &fs)) fail("check device mount");
     require(fs.f_type == 0x01021994, "Device targets must be on the private tmpfs");
     mount_guest_pty(device);
+    if (mkdirat(device, "shm", 01777)) fail("create guest shared memory directory");
+    tmp_mount(device, "shm", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=1777,size=256m");
     static const char *const names[] = {"null", "zero", "random", "urandom", "tty"};
     int host_dev = open("/dev", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (host_dev < 0) fail("open host device directory");
@@ -622,7 +624,7 @@ static int supervise(int container, const struct options *options)
                     relay[0] = waiters[3].fd = -1;
                     if (waiters[4].fd < 0) break;
                 }
-                if (waiters[4].revents & POLLIN) (void)shm_handle(waiters[4].fd, endpoint, options->app_uid);
+                if (waiters[4].revents & POLLIN) (void)shm_handle(waiters[4].fd, endpoint, options->app_uid, options->uid);
                 if (waiters[4].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
                 if (waiters[5].revents) {
                     char ready;

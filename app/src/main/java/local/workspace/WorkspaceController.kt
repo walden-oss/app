@@ -17,6 +17,8 @@ import local.workspace.model.Distribution
 import local.workspace.model.Appearance
 import local.workspace.font.FontDepot
 import local.workspace.font.NerdFont
+import local.workspace.appearance.OnlinePalette
+import local.workspace.appearance.OnlinePaletteDepot
 import local.workspace.font.WorkspaceFont
 import local.workspace.model.ProbePreset
 import local.workspace.model.RuntimeMode
@@ -100,6 +102,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val store = WorkspaceStore(context.filesDir)
     private val depot = MesaDepot(context.filesDir)
     private val fonts = FontDepot(context.filesDir)
+    private val onlinePalettes = OnlinePaletteDepot()
     private val rootfsDepot = RootfsDepot(context.cacheDir)
     private val chroot = ChrootEngine(context)
     private val engines = listOf(chroot, PRootEngine(context)).associateBy { it.mode }
@@ -322,6 +325,13 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             .onSuccess { state.update { it.copy(appearance = appearance) } }
             .onFailure { message(it.localizedMessage) }
     }
+
+    suspend fun onlineFonts(refresh: Boolean) = runInterruptible(Dispatchers.IO) { fonts.catalog(refresh) }
+
+    suspend fun onlineTerminalSchemes(refresh: Boolean) =
+        runInterruptible(Dispatchers.IO) { onlinePalettes.catalog(refresh) }
+
+    suspend fun loadTerminalScheme(entry: OnlinePalette) = runInterruptible(Dispatchers.IO) { onlinePalettes.load(entry) }
 
     fun downloadFont(family: NerdFont) = fontWork(family.label, terminal = true) {
         var last = -1

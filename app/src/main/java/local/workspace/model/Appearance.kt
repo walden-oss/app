@@ -1,5 +1,6 @@
 package local.workspace.model
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class ThemeMode { Auto, Light, Dark }
@@ -15,25 +16,61 @@ internal data class Appearance(
     val interfaceFont: String = "",
     val colorSpec: ThemeColorSpec = ThemeColorSpec.Material2025,
     val terminalColors: TerminalColorMode = TerminalColorMode.Classic,
-    val customTerminalPalette: TerminalPalette? = null,
+    val terminalSchemes: List<TerminalScheme> = emptyList(),
+    val activeTerminalScheme: String = "",
 ) {
+    fun selectedScheme() = terminalSchemes.firstOrNull { it.id == activeTerminalScheme }
+
+    fun saveScheme(scheme: TerminalScheme) = copy(terminalColors = TerminalColorMode.Custom, activeTerminalScheme = scheme.id,
+        terminalSchemes = if (terminalSchemes.any { it.id == scheme.id })
+            terminalSchemes.map { if (it.id == scheme.id) scheme else it } else terminalSchemes + scheme)
+
+    fun deleteScheme(id: String): Appearance {
+        val remaining = terminalSchemes.filterNot { it.id == id }
+        if (id != activeTerminalScheme) return copy(terminalSchemes = remaining)
+        return copy(terminalSchemes = remaining, terminalColors = TerminalColorMode.Monet, activeTerminalScheme = "")
+    }
+
     fun encode() = JSONObject().put("mode", mode.name).put("palette", palette.name)
-        .put("terminalColors", terminalColors.name).put("customTerminalPalette", customTerminalPalette?.encode())
+        .put("terminalColors", terminalColors.name).put("activeTerminalScheme", activeTerminalScheme)
+        .put("terminalSchemes", JSONArray(terminalSchemes.map(TerminalScheme::encode)))
         .put("colorSpec", colorSpec.name).put("tone", tone.name).put("terminalFont", terminalFont).put("interfaceFont", interfaceFont)
 
     companion object {
-        fun decode(json: JSONObject) = Appearance(
-            ThemeMode.entries.firstOrNull { it.name == json.optString("mode") } ?: ThemeMode.Auto,
-            ThemePalette.entries.firstOrNull { it.name == json.optString("palette") } ?: ThemePalette.Workspace,
-            when (val tone = json.optString("tone")) {
-                "Soft" -> ThemeTone.Neutral
-                "Vivid" -> ThemeTone.Vibrant
-                else -> ThemeTone.entries.firstOrNull { it.name == tone } ?: ThemeTone.TonalSpot
-            },
-            json.optString("terminalFont"), json.optString("interfaceFont"),
-            ThemeColorSpec.entries.firstOrNull { it.name == json.optString("colorSpec") } ?: ThemeColorSpec.Material2025,
-            TerminalColorMode.entries.firstOrNull { it.name == json.optString("terminalColors") } ?: TerminalColorMode.Classic,
-            json.optJSONObject("customTerminalPalette")?.let(TerminalPalette::decode),
-        )
+        fun decode(json: JSONObject): Appearance {
+            val previous = json.optJSONObject("customTerminalPalette")
+            val entries = json.optJSONArray("terminalSchemes")
+            val schemes = if (entries == null && previous != null) {
+                listOf(TerminalScheme("legacy", "", TerminalPalette.decode(previous)))
+            } else buildList<TerminalScheme> {
+                for (index in 0 until (entries?.length() ?: 0)) {
+                    val entry = entries?.optJSONObject(index) ?: continue
+                    val id = entry.optString("id")
+                    val palette = entry.optJSONObject("palette") ?: continue
+                    if (id.isNotBlank() && none { it.id == id })
+                        add(TerminalScheme(id, entry.optString("name"), TerminalPalette.decode(palette)))
+                }
+            }
+            val id = json.optString("activeTerminalScheme", schemes.firstOrNull()?.id.orEmpty())
+            val terminalMode = TerminalColorMode.entries.firstOrNull { it.name == json.optString("terminalColors") }
+                ?: TerminalColorMode.Classic
+            return Appearance(
+                mode = ThemeMode.entries.firstOrNull { it.name == json.optString("mode") } ?: ThemeMode.Auto,
+                palette = ThemePalette.entries.firstOrNull { it.name == json.optString("palette") } ?: ThemePalette.Workspace,
+                tone = when (val tone = json.optString("tone")) {
+                    "Soft" -> ThemeTone.Neutral
+                    "Vivid" -> ThemeTone.Vibrant
+                    else -> ThemeTone.entries.firstOrNull { it.name == tone } ?: ThemeTone.TonalSpot
+                },
+                terminalFont = json.optString("terminalFont"),
+                interfaceFont = json.optString("interfaceFont"),
+                colorSpec = ThemeColorSpec.entries.firstOrNull { it.name == json.optString("colorSpec") }
+                    ?: ThemeColorSpec.Material2025,
+                terminalColors = if (terminalMode == TerminalColorMode.Custom && schemes.none { it.id == id })
+                    TerminalColorMode.Monet else terminalMode,
+                terminalSchemes = schemes,
+                activeTerminalScheme = id,
+            )
+        }
     }
 }

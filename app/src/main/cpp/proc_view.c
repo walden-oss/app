@@ -18,7 +18,7 @@
 
 enum {
     ROOT = FUSE_ROOT_ID, SELF, THREAD_SELF, MOUNTS,
-    PROCESS, TASKS, THREAD, FDS, EXE, CWD, PROCESS_ROOT,
+    PROCESS, TASKS, THREAD, FDS, EXE, CWD, PROCESS_ROOT, MAPS,
     GLOBAL_FILE = 32, PROCESS_FILE = 64, FD_LINK = 1024,
 };
 static const char *const global_files[] = {
@@ -102,6 +102,7 @@ static mode_t kind_mode(unsigned int kind)
 {
     switch (kind) {
     case ROOT: case PROCESS: case TASKS: case THREAD: case FDS: return S_IFDIR | 0555;
+    case MAPS: return S_IFREG | 0400;
     case SELF: case THREAD_SELF: case MOUNTS: case EXE: case CWD: case PROCESS_ROOT: return S_IFLNK | 0777;
     default:
         if (kind >= FD_LINK) return S_IFLNK | 0777;
@@ -151,6 +152,7 @@ static uint64_t lookup(uint64_t parent, const char *name, int task)
         if (!strcmp(name, "exe")) return node(pid, EXE);
         if (!strcmp(name, "cwd")) return node(pid, CWD);
         if (!strcmp(name, "root")) return node(pid, PROCESS_ROOT);
+        if (!strcmp(name, "maps")) return node(pid, MAPS);
         if ((unsigned int)parent == PROCESS && !strcmp(name, "task")) return node(pid, TASKS);
         for (size_t i = 0; i < COUNT(process_files); ++i)
             if (!strcmp(name, process_files[i])) return node(pid, PROCESS_FILE + i);
@@ -217,6 +219,7 @@ static void listing(const struct view *view, uint64_t ino, int task, struct dire
     } else if (kind == PROCESS || kind == THREAD) {
         if (!add(dir, "fd", node(pid, FDS)) || !add(dir, "exe", node(pid, EXE)) ||
             !add(dir, "cwd", node(pid, CWD)) || !add(dir, "root", node(pid, PROCESS_ROOT)) ||
+            !add(dir, "maps", node(pid, MAPS)) ||
             (kind == PROCESS && !add(dir, "task", node(pid, TASKS)))) return;
         for (size_t i = 0; i < COUNT(process_files); ++i)
             if (!add(dir, process_files[i], node(pid, PROCESS_FILE + i))) return;
@@ -283,6 +286,106 @@ static int reply(int fuse, uint64_t unique, int error, const void *payload, size
     return sent < 0 ? -errno : 0;
 }
 
+// Each privileged launcher serves exactly one container. These handles hold
+// sanitized maps snapshots until the last guest reference closes the file.
+enum { MAP_LIMIT = 2 * 1024 * 1024 };
+static struct maps_snapshot {
+    uint64_t inode;
+    char *data;
+    size_t length;
+} map_files[12];
+
+static int maps_slot(uint64_t handle, uint64_t inode)
+{
+    if (!handle || handle > COUNT(map_files)) return -1;
+    const size_t slot = handle - 1;
+    return map_files[slot].data && map_files[slot].inode == inode ? (int)slot : -1;
+}
+
+static const char *mapped_path(const char *line)
+{
+    // The pathname follows address, permissions, offset, device, and inode.
+    for (unsigned int field = 0; field < 5 && *line; ++field) {
+        line += strcspn(line, " \t\n");
+        line += strspn(line, " \t");
+    }
+    return *line == '/' ? line : NULL;
+}
+
+static bool android_mapping(const char *path)
+{
+    static const char *const roots[] = {
+        "/data/", "/system/", "/apex/", "/vendor/", "/product/", "/odm/", "/storage/", "/metadata/",
+    };
+    for (size_t i = 0; i < COUNT(roots); ++i)
+        if (!strncmp(path, roots[i], strlen(roots[i]))) return true;
+    return false;
+}
+
+static int open_maps(const struct view *view, const struct fuse_in_header *in, int task, uint64_t *handle)
+{
+    int caller = open_task(view, in->pid);
+    struct stat requestor, target;
+    unsigned int group = caller < 0 ? 0 : task_group(caller);
+    bool own = group && task >= 0 && group == task_group(task) &&
+        !fstat(caller, &requestor) && !fstat(task, &target) &&
+        requestor.st_uid == in->uid && target.st_uid == in->uid;
+    if (caller >= 0) close(caller);
+    if (!own) return EACCES;
+    size_t slot = 0;
+    while (slot < COUNT(map_files) && map_files[slot].data) ++slot;
+    if (slot == COUNT(map_files)) return EMFILE;
+    int source = openat(task, "maps", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (source < 0) return errno;
+    FILE *file = fdopen(source, "r");
+    if (!file) {
+        int error = errno;
+        close(source);
+        return error;
+    }
+    char *line = NULL, *snapshot = NULL;
+    size_t capacity = 0, length = 0;
+    const size_t base = strlen(view->rootfs);
+    FILE *output = open_memstream(&snapshot, &length);
+    int error = 0;
+    size_t total = 0;
+    ssize_t count;
+    if (!output) error = errno;
+    while (!error && (count = getline(&line, &capacity, file)) >= 0) {
+        const char *path = mapped_path(line);
+        const char *visible = path;
+        if (path) {
+            if (!strncmp(path, view->rootfs, base) && path[base] == '/') visible = path + base;
+            else if (android_mapping(path)) visible = "[anon:workspace-mapping]\n";
+        }
+        size_t prefix = path ? (size_t)(path - line) : (size_t)count;
+        size_t suffix = visible ? strlen(visible) : 0;
+        if (prefix + suffix > MAP_LIMIT - total) { error = EFBIG; break; }
+        if (fwrite(line, 1, prefix, output) != prefix ||
+            (suffix && fwrite(visible, 1, suffix, output) != suffix)) { error = EIO; break; }
+        total += prefix + suffix;
+    }
+    if (ferror(file)) error = EIO;
+    if (output && fclose(output)) error = EIO;
+    fclose(file);
+    free(line);
+    if (error || !length) {
+        free(snapshot);
+        return error ? error : EIO;
+    }
+    map_files[slot] = (struct maps_snapshot){in->nodeid, snapshot, length};
+    *handle = slot + 1;
+    return 0;
+}
+
+static void close_maps(uint64_t handle, uint64_t inode)
+{
+    int slot = maps_slot(handle, inode);
+    if (slot < 0) return;
+    free(map_files[slot].data);
+    map_files[slot] = (struct maps_snapshot){0};
+}
+
 void serve_proc_view(int fuse, int proc, int group, const char *cgroup, const char *rootfs)
 {
     // The kernel constructs the request headers. Resolve every node against the session cgroup.
@@ -304,7 +407,7 @@ void serve_proc_view(int fuse, int proc, int group, const char *cgroup, const ch
     const unsigned int kind = in->nodeid;
     const unsigned int pid = in->nodeid >> 32;
     int task = pid ? open_task(&view, pid) : -1;
-    int error = pid && task < 0 ? ENOENT : 0;
+    int error = pid && task < 0 && in->opcode != FUSE_RELEASE ? ENOENT : 0;
     const void *data = NULL;
     size_t size = 0;
     union {
@@ -327,7 +430,15 @@ void serve_proc_view(int fuse, int proc, int group, const char *cgroup, const ch
         data = &out.attr; size = sizeof(out.attr);
         break;
     case FUSE_OPENDIR: case FUSE_OPEN:
-        if (in->opcode == FUSE_OPEN) out.open.open_flags = FOPEN_DIRECT_IO;
+        if (in->opcode == FUSE_OPEN) {
+            out.open.open_flags = FOPEN_DIRECT_IO;
+            if (kind == MAPS) {
+                uint64_t handle = 0;
+                error = open_maps(&view, in, task, &handle);
+                if (error) break;
+                out.open.fh = handle;
+            }
+        }
         data = &out.open; size = sizeof(out.open);
         break;
     case FUSE_READ: case FUSE_READDIR: {
@@ -338,6 +449,15 @@ void serve_proc_view(int fuse, int proc, int group, const char *cgroup, const ch
             struct directory dir = {out.text, 0, limit, read->offset, 0};
             listing(&view, in->nodeid, task, &dir);
             size = dir.length;
+        } else if (kind == MAPS) {
+            int slot = maps_slot(read->fh, in->nodeid);
+            if (slot < 0) { error = EBADF; break; }
+            const struct maps_snapshot *snapshot = &map_files[slot];
+            if (read->offset < snapshot->length) {
+                size = snapshot->length - read->offset;
+                if (size > limit) size = limit;
+                memcpy(out.text, snapshot->data + read->offset, size);
+            }
         } else {
             const char *name = NULL;
             int parent = proc;
@@ -368,10 +488,17 @@ void serve_proc_view(int fuse, int proc, int group, const char *cgroup, const ch
         out.statfs.st.namelen = NAME_MAX;
         data = &out.statfs; size = sizeof(out.statfs);
         break;
-    case FUSE_RELEASE: case FUSE_RELEASEDIR: case FUSE_FLUSH: case FUSE_ACCESS: break;
+    case FUSE_RELEASE: {
+        if (kind == MAPS && length >= sizeof(struct fuse_release_in))
+            close_maps(((const struct fuse_release_in *)body)->fh, in->nodeid);
+        break;
+    }
+    case FUSE_RELEASEDIR: case FUSE_FLUSH: case FUSE_ACCESS: break;
     case FUSE_DESTROY: return;
     default: error = ENOSYS;
     }
     if (task >= 0) close(task);
-    reply(fuse, in->unique, error, data, error ? 0 : size);
+    if (reply(fuse, in->unique, error, data, error ? 0 : size) < 0 && kind == MAPS &&
+        in->opcode == FUSE_OPEN && !error)
+        close_maps(out.open.fh, in->nodeid);
 }

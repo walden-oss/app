@@ -43,7 +43,8 @@ internal class ShizukuAccess(context: Context, private val statusChanged: (Strin
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
             this@ShizukuAccess.service = IHostBridge.Stub.asInterface(service)
             val uid = runCatching { this@ShizukuAccess.service?.identity() }.getOrNull()
-            if (uid == null) onStatus(tr(R.string.text_shizuku_connection_failed)) else onStatus("Shizuku UID $uid", authorized = true)
+            if (uid == null) onStatus(tr(R.string.text_shizuku_connection_failed))
+            else onStatus(tr(R.string.workspace_shizuku_authorized, uid), authorized = true)
         }
         override fun onServiceDisconnected(name: ComponentName) {
             disconnected()

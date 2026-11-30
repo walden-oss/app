@@ -12,16 +12,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,7 +33,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
 import local.workspace.bridge.AudioRoutes
 import local.workspace.bridge.UsbAccess
 import local.workspace.model.DevicePreferences
@@ -64,15 +65,20 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, aut
         denied = if (granted) "" else tr(R.string.text_camera_permission_denied)
     }
 
-    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer, shape = MaterialTheme.shapes.large) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (authorized) Icon(Icons.Default.Check, contentDescription = tr(R.string.text_authorized))
-            else SettingGlyph(SettingSection.Diagnostics, Modifier.size(22.dp))
-            Text(shizuku, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            if (!authorized) TextButton(onClick = connectShizuku) { Text(tr(R.string.text_connect_shizuku)) }
+    val shizukuIcon = remember(context, authorized) {
+        runCatching {
+            context.packageManager.getApplicationIcon("moe.shizuku.privileged.api").toBitmap(144, 144).asImageBitmap()
+        }.getOrNull()
+    }
+    WorkspaceHero("Shizuku", graphic = {
+        if (shizukuIcon != null) Image(shizukuIcon, contentDescription = null, Modifier.size(64.dp))
+        else SettingGlyph(SettingSection.Diagnostics, Modifier.size(44.dp))
+    }) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            if (authorized) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(shizuku, style = MaterialTheme.typography.labelLarge)
         }
+        if (!authorized) Button(onClick = connectShizuku) { Text(tr(R.string.text_connect)) }
     }
     SettingsPanel(tr(R.string.text_status_sync)) {
         ToggleRow(tr(R.string.text_wi_fi_bluetooth_and_usb), tr(R.string.text_read_only_status), preferences.status) {

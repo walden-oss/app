@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -54,6 +54,9 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -181,11 +184,18 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         return
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        val notices = remember { SnackbarHostState() }
+        LaunchedEffect(controller, notices) {
+            controller.notices.collect { message ->
+                notices.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Short)
+            }
+        }
         val expanded = maxWidth >= 840.dp
         val settingsTwoPane = maxWidth >= if (expanded) 930.dp else 822.dp
         val showSectionBack = page == Page.Settings && section != null && !settingsTwoPane
         val showBack = keyboardOpen || showSectionBack
         fun back() {
+            notices.currentSnackbarData?.dismiss()
             when {
                 keyboardOpen -> keyboardOpen = false
                 showSectionBack -> section = null
@@ -193,11 +203,13 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             }
         }
         fun navigate(destination: Page) {
+            notices.currentSnackbarData?.dismiss()
             page = destination
             keyboardOpen = false
         }
         BackHandler(enabled = page != Page.Home, onBack = ::back)
         Scaffold(
+            snackbarHost = { SnackbarHost(notices) },
             topBar = {
                 TopAppBar(
                     title = {
@@ -255,19 +267,6 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                                     },
                                     style = MaterialTheme.typography.headlineLarge,
                                 )
-                            }
-                            state.status?.let { status ->
-                                item {
-                                    Surface(color = MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = MaterialTheme.shapes.large) {
-                                        Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text(status, Modifier.weight(1f))
-                                            IconButton(onClick = { controller.message(null) }) {
-                                                Icon(Icons.Default.Close, tr(R.string.workspace_close))
-                                            }
-                                        }
-                                    }
-                                }
                             }
                             item {
                                 when (page) {
@@ -334,29 +333,20 @@ private fun ExtraKeys(input: DesktopInputPort, edge: ToolbarEdge, opacity: Float
 private fun Home(state: WorkspaceState, controller: WorkspaceController, onContainers: () -> Unit, onDesktop: () -> Unit,
     onSettings: (SettingSection) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            shape = RoundedCornerShape(30.dp)) {
-            Row(Modifier.fillMaxWidth().padding(25.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(state.selected?.name ?: tr(R.string.text_run_linux), style = MaterialTheme.typography.headlineMedium)
-                    if (state.selected == null) {
-                        Button(onClick = onContainers) { Text(tr(R.string.text_open_containers)) }
-                    } else {
-                        if (!state.running) Row(horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text(tr(R.string.text_ready), style = MaterialTheme.typography.labelLarge)
-                        }
-                        if (state.running) FilledTonalButton(onClick = controller::stop) { Text(tr(R.string.text_stop_session)) }
-                        else FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = onDesktop) { Text(tr(R.string.text_start_niri_desktop)) }
-                            FilledTonalButton(onClick = { controller.start() }) { Text(tr(R.string.text_open_terminal)) }
-                        }
-                    }
+        WorkspaceHero(state.selected?.name ?: tr(R.string.text_run_linux),
+            graphic = { SettingGlyph(SettingSection.Linux, Modifier.size(44.dp)) }) {
+            if (state.selected == null) {
+                Button(onClick = onContainers) { Text(tr(R.string.text_open_containers)) }
+            } else if (state.running) {
+                FilledTonalButton(onClick = controller::stop) { Text(tr(R.string.text_stop_session)) }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(tr(R.string.text_ready), style = MaterialTheme.typography.labelLarge)
                 }
-                Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = .30f), shape = RoundedCornerShape(24.dp)) {
-                    Box(Modifier.size(82.dp), contentAlignment = Alignment.Center) { SettingGlyph(SettingSection.Linux, Modifier.size(44.dp)) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = onDesktop) { Text(tr(R.string.text_start_niri_desktop)) }
+                    FilledTonalButton(onClick = { controller.start() }) { Text(tr(R.string.text_open_terminal)) }
                 }
             }
         }
@@ -377,6 +367,23 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
         }
         if (state.terminal != null) TerminalPane(state.terminal)
         else if (state.logs.isNotEmpty()) SessionLog(state.logs)
+    }
+}
+
+@Composable
+internal fun WorkspaceHero(title: String, graphic: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shape = RoundedCornerShape(30.dp)) {
+        Row(Modifier.fillMaxWidth().padding(25.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(title, style = MaterialTheme.typography.headlineMedium)
+                content()
+            }
+            Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = .30f), shape = RoundedCornerShape(24.dp)) {
+                Box(Modifier.size(82.dp), contentAlignment = Alignment.Center) { graphic() }
+            }
+        }
     }
 }
 

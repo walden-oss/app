@@ -10,6 +10,7 @@
     <string name="workspace_back_ime">用返回键切换软键盘</string>
     <string name="workspace_ime_with_hardware">连接实体键盘时仍允许返回键显示软键盘</string>
     <string name="workspace_extra_keys_enabled">启用快捷键栏</string>
+    <string name="workspace_shizuku_authorized">已授权（UID %1$d）</string>
     <string name="workspace_rootfs_no_arm64">没有可用的 ARM64 根文件系统</string>
     <string name="workspace_rootfs_catalog_error">无法加载根文件系统目录</string>
     <string name="workspace_rootfs_install_error">无法安装根文件系统</string>

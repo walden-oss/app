@@ -34,7 +34,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -49,7 +51,6 @@ internal data class WorkspaceState(
     val selected: Distribution? = null,
     val running: Boolean = false,
     val importing: Boolean = false,
-    val status: String? = null,
     val shizuku: String = tr(R.string.text_shizuku_not_connected),
     val shizukuAuthorized: Boolean = false,
     val logs: String = "",
@@ -89,6 +90,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     val usb = UsbAccess(context)
     @Volatile private var handle: SessionHandle? = null
     private val terminalInput = Channel<Pair<SessionHandle, ByteArray>>(256)
+    private val noticeQueue = Channel<String>(Channel.BUFFERED)
+    val notices = noticeQueue.receiveAsFlow()
     @Volatile var mediaForeground = false
         set(value) {
             field = value
@@ -136,8 +139,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     }) { store.import(release.name, it, release.source, downloadNameservers()) }.also(store::select)
                 }
                 val settings = store.settings(installed)
-                state.update { it.copy(distributions = store.distributions(), selected = installed, settings = settings,
-                    status = tr(R.string.text_root_filesystem_downloaded)) }
+                state.update { it.copy(distributions = store.distributions(), selected = installed, settings = settings) }
+                message(tr(R.string.text_root_filesystem_downloaded, release.name))
             } catch (error: kotlinx.coroutines.CancellationException) {
                 val distributions = store.distributions()
                 val selected = store.selected(distributions)
@@ -264,7 +267,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun save(settings: Settings, announce: Boolean = true) {
         runCatching { store.save(settings, state.value.selected) }
-            .onSuccess { state.update { it.copy(settings = settings, status = if (announce) tr(R.string.text_configuration_saved) else null) } }
+            .onSuccess {
+                state.update { it.copy(settings = settings) }
+                if (announce) message(tr(R.string.text_configuration_saved))
+            }
             .onFailure { message(it.localizedMessage) }
     }
 
@@ -278,7 +284,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         .also(store::select)
                 }
                 val settings = store.settings(result)
-                state.update { it.copy(distributions = store.distributions(), selected = result, settings = settings, status = tr(R.string.text_root_filesystem_imported)) }
+                state.update { it.copy(distributions = store.distributions(), selected = result, settings = settings) }
+                message(tr(R.string.text_root_filesystem_imported))
             } catch (error: Exception) {
                 message(error.localizedMessage)
             } finally {
@@ -289,13 +296,13 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun attachRootfs(name: String, path: String, user: String) {
         if (state.value.importing) return
-        state.update { it.copy(importing = true, status = tr(R.string.text_reading_existing_root_filesystem)) }
+        state.update { it.copy(importing = true) }
         scope.launch {
             try {
                 val entry = withContext(Dispatchers.IO) { store.attach(name, chroot.inspect(path, user)).also(store::select) }
                 val settings = store.settings(entry)
-                state.update { it.copy(distributions = store.distributions(), selected = entry, settings = settings,
-                    status = tr(R.string.text_root_filesystem_linked_chroot_only)) }
+                state.update { it.copy(distributions = store.distributions(), selected = entry, settings = settings) }
+                message(tr(R.string.text_root_filesystem_linked_chroot_only))
             } catch (error: Exception) {
                 message(error.localizedMessage)
             } finally {
@@ -377,7 +384,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             handle?.let { terminalInput.trySend(it to bytes) }
         } else null
         val previous = state.value.terminal
-        state.update { it.copy(running = true, status = null, logs = "", terminal = terminal) }
+        state.update { it.copy(running = true, logs = "", terminal = terminal) }
         previous?.close()
         session = scope.launch(Dispatchers.IO) {
             var exitCode: Int? = null
@@ -479,12 +486,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             finally {
                 terminal?.finish()
                 runCatching { store.saveLog(state.value.logs) }
-                state.update {
-                    val failed = it.running && exitCode != 0
-                    it.copy(running = false, status = if (failed) {
-                        exitCode?.let { code -> tr(R.string.text_session_exited_with_status_1_see_log, code) } ?: tr(R.string.text_unable_to_start_see_log)
-                    } else it.status)
-                }
+                if (state.getAndUpdate { it.copy(running = false) }.running && exitCode != 0)
+                    message(exitCode?.let { tr(R.string.text_session_exited_with_status_1_see_log, it) }
+                        ?: tr(R.string.text_unable_to_start_see_log))
             }
         }
     }
@@ -495,11 +499,14 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     }
 
     fun append(line: String) = state.update { it.copy(logs = (it.logs + line + "\n").takeLast(30000)) }
-    fun message(value: String?) = state.update { it.copy(status = value) }
+    fun message(value: String?) {
+        if (!value.isNullOrBlank()) noticeQueue.trySend(value)
+    }
 
     override fun close() {
         stop()
         scope.cancel()
+        noticeQueue.close()
         terminalInput.close()
         state.value.terminal?.close()
         usb.close()

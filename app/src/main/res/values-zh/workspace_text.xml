@@ -39,11 +39,11 @@
     <string name="text_probe_configurations">Probe 配置</string>
     <string name="text_root_authorization_is_required_to_read_this_root_filesystem">Root 未授权，无法读取这份 rootfs</string>
     <string name="text_shizuku_cpu_statistics_are_available">Shizuku CPU 统计已接入</string>
-    <string name="text_shizuku_disconnected">Shizuku 已断开</string>
-    <string name="text_shizuku_is_running_authorization_available">Shizuku 已运行 · 可授权 CPU 统计</string>
-    <string name="text_shizuku_is_stopped">Shizuku 当前未运行</string>
-    <string name="text_shizuku_authorization_denied">Shizuku 授权被拒绝</string>
-    <string name="text_shizuku_connection_failed">Shizuku 连接失败</string>
+    <string name="text_shizuku_disconnected">已断开</string>
+    <string name="text_shizuku_is_running_authorization_available">可授权</string>
+    <string name="text_shizuku_is_stopped">服务未运行</string>
+    <string name="text_shizuku_authorization_denied">授权被拒绝</string>
+    <string name="text_shizuku_connection_failed">连接失败</string>
     <string name="text_surfacecontrol_direct_output">SurfaceControl 直显</string>
     <string name="text_usb_devices">USB 外设</string>
     <string name="text_wayland_session_failed">Wayland 会话失败</string>
@@ -243,7 +243,7 @@
     <string name="text_local_archive">本地归档</string>
     <string name="text_standard">标准</string>
     <string name="text_verify_local_driver">校验本地驱动</string>
-    <string name="text_root_filesystem_downloaded">根文件系统已下载</string>
+    <string name="text_root_filesystem_downloaded">%1$s 下载完成</string>
     <string name="text_root_filesystem_imported">根文件系统已导入</string>
     <string name="text_root_filesystem_linked_chroot_only">根文件系统已连接 · 仅 Chroot</string>
     <string name="text_sync_plain_text_between_android_and_niri_while_the_desktop_is_in">桌面在前台时双向同步 Android 与 Niri，过滤受保护内容</string>
@@ -258,7 +258,6 @@
     <string name="text_landscape">横屏</string>
     <string name="text_downloading">正在下载</string>
     <string name="text_verifying_and_unpacking">正在校验并解包</string>
-    <string name="text_reading_existing_root_filesystem">正在读取现有 rootfs</string>
     <string name="text_this_archive_is_already_cached_for_a_different_distribution_or_gp">此归档已保存为另一发行版或 GPU</string>
     <string name="text_archive_does_not_contain_a_linux_shell">此归档未包含 Linux 根文件系统的 shell</string>
     <string name="text_log_every_1_seconds">每 %1$s 秒记录</string>
@@ -320,7 +319,6 @@
     <string name="text_this_root_filesystem_supports_chroot_only">这份 rootfs 仅支持 Chroot</string>
     <string name="text_hide_android_system_bars_on_the_desktop">进入桌面时隐藏 Android 系统栏</string>
     <string name="text_connect">连接</string>
-    <string name="text_connect_shizuku">连接 Shizuku</string>
     <string name="text_link_existing_root_filesystem">连接现有 rootfs</string>
     <string name="text_with_the_built_in_niri_configuration">适用于内置 Niri 配置</string>
     <string name="text_selected">选中</string>

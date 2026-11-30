@@ -1,5 +1,8 @@
 package local.workspace.ui
 
+import local.workspace.R
+import local.workspace.tr
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -118,10 +121,10 @@ internal fun KeyboardEditor(settings: Settings, save: (Settings) -> Unit) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(if (picking) "选择输出键" else "ANSI 104 键", style = MaterialTheme.typography.titleLarge)
+                        Text(if (picking) tr(R.string.text_choose_output_key) else tr(R.string.text_ansi_104_key_layout), style = MaterialTheme.typography.titleLarge)
                         Text(
-                            if (picking) "点击任意键帽，将它设为 Linux 输出"
-                            else "点击键帽，或按下要映射的实体键",
+                            if (picking) tr(R.string.text_tap_a_keycap_to_set_the_linux_output)
+                            else tr(R.string.text_tap_a_keycap_or_press_the_hardware_key_to_remap),
                             style = MaterialTheme.typography.bodyMedium, color = Legend,
                         )
                     }
@@ -130,7 +133,7 @@ internal fun KeyboardEditor(settings: Settings, save: (Settings) -> Unit) {
                         contentColor = if (listening) Signal else Legend,
                         shape = MaterialTheme.shapes.large,
                     ) {
-                        Text(if (listening) "检测开启" else "检测暂停",
+                        Text(if (listening) tr(R.string.text_detecting_keys) else tr(R.string.text_key_detection_paused),
                             Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.labelMedium)
                     }
@@ -156,60 +159,60 @@ internal fun KeyboardEditor(settings: Settings, save: (Settings) -> Unit) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("按键映射", style = MaterialTheme.typography.titleLarge)
+                        Text(tr(R.string.text_key_mappings), style = MaterialTheme.typography.titleLarge)
                         Text(
                             last?.let { event ->
-                                val scan = if (event.physicalCode > 0) "扫描码 ${event.physicalCode} · " else ""
+                                val scan = if (event.physicalCode > 0) tr(R.string.text_scan_code_1_202, event.physicalCode) else ""
                                 val device = event.deviceName.takeIf(String::isNotBlank)?.plus(" · ").orEmpty()
-                                "$device${scan}Android 键码 ${event.androidCode}"
-                            } ?: "映射会在 Linux 桌面生效",
+                                tr(R.string.text_1_2_android_keycode_3, device, scan, event.androidCode)
+                            } ?: tr(R.string.text_applies_in_the_linux_desktop),
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     TextButton(onClick = { listening = !listening }) {
-                        Text(if (listening) "暂停检测" else "开启检测")
+                        Text(if (listening) tr(R.string.text_pause_key_detection) else tr(R.string.text_start_key_detection))
                     }
                 }
                 if (source != null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        KeyAssignment("输入", source.keycap?.let { KeyboardLayout.label(it.code) } ?: source.label,
+                        KeyAssignment(tr(R.string.text_input), source.keycap?.let { KeyboardLayout.label(it.code) } ?: source.label,
                             Modifier.weight(1f), true)
                         Text("→", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                         val output = when {
                             runtimeBinding != null -> KeyboardLayout.label(runtimeBinding)
-                            source.keycap?.system == true -> "Android 默认"
-                            destination == null -> "默认"
+                            source.keycap?.system == true -> tr(R.string.text_android_default)
+                            destination == null -> tr(R.string.text_default)
                             else -> KeyboardLayout.label(destination)
                         }
                         KeyAssignment(
-                            if (picking) "在布局中选择输出" else "输出",
+                            if (picking) tr(R.string.text_choose_an_output_key) else tr(R.string.text_output),
                             output,
                             Modifier.weight(1f), false,
                             action = { picking = !picking },
                         )
                     }
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                        if (picking) FilledTonalButton(onClick = { picking = false }) { Text("取消选择") }
-                        else Button(onClick = { picking = true }) { Text("选择输出键") }
+                        if (picking) FilledTonalButton(onClick = { picking = false }) { Text(tr(R.string.text_clear_selection)) }
+                        else Button(onClick = { picking = true }) { Text(tr(R.string.text_choose_output_key)) }
                         TextButton(onClick = {
                             save(source.bind(settings, 0))
                             picking = false
-                        }, enabled = runtimeBinding != 0) { Text("忽略此键") }
+                        }, enabled = runtimeBinding != 0) { Text(tr(R.string.text_ignore_this_key)) }
                         TextButton(onClick = {
                             save(source.bind(settings, null))
                             picking = false
-                        }, enabled = runtimeBinding != null) { Text("恢复默认") }
+                        }, enabled = runtimeBinding != null) { Text(tr(R.string.text_reset_to_default)) }
                     }
                 } else {
-                    Text("选中一个键即可设置输出", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text(tr(R.string.text_select_a_key_to_set_its_output), color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyLarge)
                 }
             }
         }
         if (mappings.isNotEmpty()) {
             Column(Modifier.padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("已配置的映射", style = MaterialTheme.typography.titleMedium)
+                Text(tr(R.string.text_configured_mappings), style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((input, target) in mappings) {
                         FilledTonalButton(onClick = { selected = input; picking = false }) {
@@ -234,7 +237,7 @@ private fun KeyboardBoard(
         val scrollNeeded = width > maxWidth
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (scrollNeeded) {
-                Text("左右滑动查看完整布局", color = Legend, style = MaterialTheme.typography.labelSmall)
+                Text(tr(R.string.text_swipe_sideways_to_view_the_full_layout), color = Legend, style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.height(8.dp))
             }
             Box(Modifier.horizontalScroll(rememberScrollState())) {
@@ -277,11 +280,11 @@ private fun KeyFace(
         onClick = { onKey(cap) },
         modifier = modifier.semantics {
             role = Role.Button
-            contentDescription = if (picking) "输出键 $title" else "按键 $title"
+            contentDescription = if (picking) tr(R.string.text_output_key_1, title) else tr(R.string.text_key_1, title)
             val states = listOfNotNull(
-                if (selected) "选中" else null,
-                if (pressed) "按下" else null,
-                binding?.let { "映射至 ${KeyboardLayout.label(it)}" },
+                if (selected) tr(R.string.text_selected) else null,
+                if (pressed) tr(R.string.text_pressed) else null,
+                binding?.let { tr(R.string.text_mapped_to_1, KeyboardLayout.label(it)) },
             )
             if (states.isNotEmpty()) stateDescription = states.joinToString("，")
         },
@@ -324,7 +327,7 @@ private fun KeyAssignment(label: String, value: String, modifier: Modifier, inpu
                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(value, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (action != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "更改输出")
+            if (action != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, tr(R.string.text_change_output))
         }
     }
     val shape = RoundedCornerShape(15.dp)

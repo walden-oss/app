@@ -1,4 +1,23 @@
 <resources>
-    <string name="workspace_key_service">Workspace 实体键转发</string>
-    <string name="workspace_key_service_summary">在 Workspace 桌面或键盘映射窗口获得焦点时转发实体按键。</string>
+    <string name="workspace_app_name">Wayland Workspace</string>
+    <string name="workspace_key_service">Workspace hardware keyboard forwarding</string>
+    <string name="workspace_key_service_summary">Forward hardware keys while the Workspace desktop or keyboard editor has focus.</string>
+    <string name="workspace_language">App language</string>
+    <string name="workspace_close">Close</string>
+    <string name="workspace_render_scale">Render scale</string>
+    <string name="workspace_picture_in_picture">Picture-in-picture on Home</string>
+    <string name="workspace_terminal_accessibility_label">Linux terminal</string>
+    <string name="workspace_soft_keyboard">Android keyboard</string>
+    <string name="workspace_back_ime">Use Back to toggle the keyboard</string>
+    <string name="workspace_ime_with_hardware">Allow Back to show the keyboard with hardware attached</string>
+    <string name="workspace_extra_keys_enabled">Enable the shortcut bar</string>
+    <string name="workspace_rootfs_no_arm64">No ARM64 root filesystem is available</string>
+    <string name="workspace_rootfs_catalog_error">Could not load the root filesystem catalog</string>
+    <string name="workspace_rootfs_install_error">Could not install the root filesystem</string>
+    <string name="workspace_rootfs_archive_limit">Archive exceeds the expected size</string>
+    <string name="workspace_rootfs_incomplete">Download incomplete</string>
+    <string name="workspace_rootfs_checksum">Could not verify the SHA-256 checksum</string>
+    <string name="workspace_rootfs_format">Unsupported %1$s archive format</string>
+    <string name="workspace_rootfs_host">Unexpected download redirect</string>
+    <string name="workspace_rootfs_http">%1$s returned HTTP %2$d</string>
 </resources>

@@ -1,5 +1,8 @@
 package local.workspace.display
 
+import local.workspace.R
+import local.workspace.tr
+
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.view.KeyEvent
@@ -15,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
 import local.workspace.model.Settings
+import local.workspace.model.DesktopOrientation
 import local.workspace.model.TouchMode
 import local.workspace.input.DesktopKeys
 import local.workspace.input.KeyboardLayout
@@ -31,12 +35,18 @@ internal object NativeDisplay {
 
 @Composable
 internal fun OutputWindow(settings: Settings) {
-    val window = (LocalContext.current as? Activity)?.window
-    DisposableEffect(window, settings.fullscreen, settings.displayModeId, settings.hdr) {
+    val activity = LocalContext.current as? Activity
+    val window = activity?.window
+    DisposableEffect(window, settings.fullscreen, settings.displayModeId, settings.hdr, settings.desktop) {
         val oldMode = window?.attributes?.preferredDisplayModeId
         val oldColorMode = window?.colorMode
         val keepOn = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val previousOrientation = activity?.requestedOrientation
+        if (settings.desktop.keepAwake) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (activity != null && settings.desktop.orientation != DesktopOrientation.Auto) {
+            activity.requestedOrientation = if (settings.desktop.orientation == DesktopOrientation.Landscape)
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        }
         if (window != null) window.attributes = window.attributes.apply {
             preferredDisplayModeId = settings.displayModeId
         }
@@ -48,7 +58,9 @@ internal fun OutputWindow(settings: Settings) {
                 preferredDisplayModeId = oldMode
             }
             if (window != null && oldColorMode != null) window.colorMode = oldColorMode
-            if (!keepOn) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (!keepOn && settings.desktop.keepAwake) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (activity != null && previousOrientation != null && settings.desktop.orientation != DesktopOrientation.Auto)
+                activity.requestedOrientation = previousOrientation
         }
     }
 }
@@ -60,7 +72,7 @@ internal fun GraphicsProbe(settings: Settings, onEvent: (String) -> Unit, onComp
     AndroidView(factory = { context ->
         object : SurfaceView(context) {
             private val keys = DesktopKeys(settings) { action, code ->
-                val label = if (action == KeyEvent.ACTION_DOWN) "按下" else "释放"
+                val label = if (action == KeyEvent.ACTION_DOWN) tr(R.string.text_pressed) else tr(R.string.text_released)
                 onEvent("Linux ${KeyboardLayout.label(code)} ($code) $label")
             }
             private var listener: AutoCloseable? = null
@@ -97,7 +109,7 @@ internal fun GraphicsProbe(settings: Settings, onEvent: (String) -> Unit, onComp
                             NativeDisplay.run(holder.surface, settings.display.ordinal, width, height,
                                 settings.refreshHz, settings.frameCapHz, settings.buffers, settings.acquireFence,
                                 settings.benchmarkSeconds, session)
-                        }.fold({ it }, { it.localizedMessage ?: "显示探针失败" })
+                        }.fold({ it }, { it.localizedMessage ?: tr(R.string.text_display_probe_failed) })
                         post { if (token == session) onComplete(result) }
                     }
                 }

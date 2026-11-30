@@ -1,5 +1,8 @@
 package local.workspace.bridge
 
+import local.workspace.R
+import local.workspace.tr
+
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
@@ -29,12 +32,12 @@ internal object AudioRoutes {
         context.getSystemService(AudioManager::class.java).getDevices(flags).sortedBy { it.id }
 
     fun label(device: AudioDeviceInfo): String = when (device.type) {
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "内置扬声器"
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> "内置扬声器 · 安全路由"
-        AudioDeviceInfo.TYPE_BUILTIN_MIC -> "内置麦克风 · ${device.id}"
-        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "听筒"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> tr(R.string.text_built_in_speaker)
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> tr(R.string.text_built_in_speaker_safe_route)
+        AudioDeviceInfo.TYPE_BUILTIN_MIC -> tr(R.string.text_built_in_microphone_1, device.id)
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> tr(R.string.text_earpiece)
         else -> (device.productName?.toString()?.filterNot(Char::isISOControl)?.take(60))
-            .orEmpty().ifEmpty { "Android 音频设备" } + " · ${device.id}"
+            .orEmpty().ifEmpty { tr(R.string.text_android_audio_device) } + " · ${device.id}"
     }
 }
 

@@ -1,5 +1,8 @@
 package local.workspace.runtime
 
+import local.workspace.R
+import local.workspace.tr
+
 import android.content.Context
 import android.os.Process
 import local.workspace.bridge.DeviceBridge
@@ -37,7 +40,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     @Volatile private var speakerEnabled = settings.devices.speaker.enabledFor(
         if (requestedRuntime == RuntimeMode.Auto) RuntimeMode.Chroot else requestedRuntime)
     private val deviceBridge = if (with(settings.devices) {
-        status || speakerEnabled || microphone || camera || clipboard || usbDevice.isNotEmpty()
+        status || speakerEnabled || microphone || camera || clipboard || usbAuto || usbDevice.isNotEmpty()
     }) runCatching {
         DeviceBridge(context, File(storage, "workspace-host"), settings.devices, guestUid, foreground) { speakerEnabled }
     }
@@ -47,7 +50,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
 
     fun stagePRootDriver(): File? = driver?.let {
         File(storage, "workspace-driver").also { target ->
-            check(target.mkdir() && it.directory.copyRecursively(target, overwrite = true)) { "无法复制会话驱动" }
+            check(target.mkdir() && it.directory.copyRecursively(target, overwrite = true)) { tr(R.string.text_could_not_stage_the_session_driver) }
         }
     }
 
@@ -132,7 +135,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             add("XDG_RUNTIME_DIR=$runtime")
             add("WAYLAND_DISPLAY=${socket.name}")
             if (preset.dbus) addAll(listOf("/usr/bin/dbus-run-session", "--"))
-            require(preset.program.startsWith('/') && !preset.program.any(Char::isISOControl)) { "客体程序须使用绝对路径" }
+            require(preset.program.startsWith('/') && !preset.program.any(Char::isISOControl)) { tr(R.string.text_guest_programs_must_use_absolute_paths) }
             add(preset.program)
             if (preset.niriConfig.isNotEmpty()) addAll(listOf("--config", preset.niriConfig))
             addAll(preset.args)
@@ -173,7 +176,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                 if command -v python3 >/dev/null; then
                     python3 /tmp/workspace-host/workspace-device.py prepare ${'$'}WORKSPACE_BRIDGE_OPTIONS &
                 else
-                    echo "Workspace 设备集成需要 Python 3" >&2
+                    echo "Workspace device integration requires Python 3" >&2
                 fi
             fi
             exec "${'$'}1" --config "${'$'}2"
@@ -194,16 +197,16 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                     esac
                     [ "${'$'}target" = "${'$'}WORKSPACE_DRIVER_TARGET" ]
                 ); then
-                    echo "LFDev 驱动适用于 ${'$'}WORKSPACE_DRIVER_TARGET，请选择与客体发行版匹配的归档" >&2
+                    echo "LFDev driver target ${'$'}WORKSPACE_DRIVER_TARGET does not match this distribution" >&2
                     exit 78
                 fi
             fi
             if [ ! -x "${'$'}1" ]; then
-                echo "Niri 未安装或不可执行：${'$'}1" >&2
+                echo "Niri executable is unavailable at ${'$'}1" >&2
                 exit 127
             fi
             if [ -f /etc/alpine-release ] && [ ! -r /usr/lib/libwayland-server.so.0 ]; then
-                echo "Alpine 缺少 Niri 的 Wayland 服务端库。需要软件包 wayland-libs-server。" >&2
+                echo "Install wayland-libs-server to run Niri on Alpine" >&2
                 exit 78
             fi
             config=${'$'}2
@@ -217,7 +220,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             if command -v dbus-run-session >/dev/null; then
                 exec dbus-run-session -- /bin/sh -c "${'$'}4" workspace-desktop "${'$'}1" "${'$'}config"
             fi
-            echo "缺少 dbus-run-session，桌面应用可能无法启动" >&2
+            echo "dbus-run-session is unavailable" >&2
             exec /bin/sh -c "${'$'}4" workspace-desktop "${'$'}1" "${'$'}config"
         """.trimIndent()
 

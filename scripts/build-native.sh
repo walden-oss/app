@@ -57,19 +57,36 @@ cxx="$sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-andro
 "$compiler" -std=c17 -Wall -Wextra -Werror -O2 -pie \
     "$repo/app/src/main/cpp/terminal.c" -o "$out/libworkspace_pty.so"
 
+curl -fsSL --retry 2 'https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz' -o "$stage/libvterm.tar.gz"
+printf '%s  %s\n' 09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226e0 "$stage/libvterm.tar.gz" | sha256sum -c -
+tar -xzf "$stage/libvterm.tar.gz" -C "$stage"
+vterm="$stage/libvterm-0.3.3"
+for source in "$vterm"/src/*.c; do
+    "$compiler" -std=c99 -D_GNU_SOURCE -O2 -fPIC -I"$vterm/include" -I"$vterm/src" \
+        -c "$source" -o "$stage/libvterm-$(basename "$source" .c).o"
+done
+"$cxx" -std=c++20 -O2 -shared -fPIC -static-libstdc++ -I"$vterm/include" \
+    "$repo/app/src/main/cpp/terminal_screen.cpp" "$stage"/libvterm-*.o -o "$out/libworkspace_terminal.so"
+mkdir -p "$3"
+install -m 644 "$vterm/LICENSE" "$3/libvterm-LICENSE"
+
 protocols=${WORKSPACE_WAYLAND_PROTOCOLS:-/usr/share/wayland-protocols}
 xdg="$protocols/stable/xdg-shell/xdg-shell.xml"
 dmabuf=$(find "$protocols" -name linux-dmabuf-v1.xml -o -name linux-dmabuf-unstable-v1.xml | head -n 1)
 wayland-scanner server-header "$xdg" "$stage/xdg-shell-server.h"
 wayland-scanner private-code "$xdg" "$stage/xdg-shell.c"
+text_input="$protocols/unstable/text-input/text-input-unstable-v3.xml"
+wayland-scanner server-header "$text_input" "$stage/text-input-v3-server.h"
+wayland-scanner private-code "$text_input" "$stage/text-input-v3.c"
 wayland-scanner server-header "$dmabuf" "$stage/linux-dmabuf-server.h"
 wayland-scanner private-code "$dmabuf" "$stage/linux-dmabuf.c"
 "$compiler" -I"$from/include" -fPIC -c "$stage/xdg-shell.c" -o "$stage/xdg-shell.o"
+"$compiler" -I"$from/include" -fPIC -c "$stage/text-input-v3.c" -o "$stage/text-input-v3.o"
 "$compiler" -I"$from/include" -fPIC -c "$stage/linux-dmabuf.c" -o "$stage/linux-dmabuf.o"
 "$cxx" -std=c++20 -Wall -Wextra -Werror -O2 -shared -fPIC -static-libstdc++ \
     -I"$from/include" -I"$stage" "$repo/app/src/main/cpp/wayland_host.cpp" "$repo/app/src/main/cpp/wayland_ahb.cpp" \
     "$repo/app/src/main/cpp/wayland_memory.cpp" \
-    "$stage/xdg-shell.o" "$stage/linux-dmabuf.o" -L"$out" -lwayland-server -landroid -lnativewindow -ldl -llog \
+    "$stage/xdg-shell.o" "$stage/text-input-v3.o" "$stage/linux-dmabuf.o" -L"$out" -lwayland-server -landroid -lnativewindow -ldl -llog \
     -Wl,-rpath,'$ORIGIN' \
     -o "$out/libworkspace_wayland.so"
 mkdir -p "$3"

@@ -1,0 +1,84 @@
+package local.workspace.model
+
+import local.workspace.R
+import local.workspace.tr
+
+import org.json.JSONObject
+
+internal enum class DesktopOrientation(private val caption: () -> String) {
+    Auto({ tr(R.string.text_auto) }), Landscape({ tr(R.string.text_landscape) }), Portrait({ tr(R.string.text_portrait) });
+    val label get() = caption()
+}
+internal enum class ToolbarEdge(private val caption: () -> String) {
+    Top({ tr(R.string.text_top) }), Bottom({ tr(R.string.text_bottom) }), Left({ tr(R.string.text_left) }), Right({ tr(R.string.text_right) });
+    val label get() = caption()
+}
+internal enum class PointerAxes(private val caption: () -> String) {
+    Normal({ tr(R.string.text_standard) }), InvertY({ tr(R.string.text_invert_y_axis) }), Swap({ tr(R.string.text_swap_axes) });
+    val label get() = caption()
+}
+
+internal data class DesktopPreferences(
+    val keepAwake: Boolean = true,
+    val avoidCutout: Boolean = false,
+    val preserveAspect: Boolean = false,
+    val orientation: DesktopOrientation = DesktopOrientation.Auto,
+    val invertScroll: Boolean = false,
+    val tapToMove: Boolean = true,
+    val pointerCapture: Boolean = false,
+    val pointerSpeed: Int = 100,
+    val pointerAxes: PointerAxes = PointerAxes.Normal,
+    val stylusAsMouse: Boolean = false,
+    val stylusBarrelClick: Boolean = true,
+    val preferScanCodes: Boolean = true,
+    val ignoreGamepad: Boolean = false,
+    val pauseShortcutsWithEsc: Boolean = false,
+    val toolbarEnabled: Boolean = true,
+    val toolbarInitiallyVisible: Boolean = false,
+    val toolbarEdge: ToolbarEdge = ToolbarEdge.Top,
+    val toolbarOpacity: Int = 100,
+    val renderScale: Int = 100,
+    val backShowsKeyboard: Boolean = false,
+    val keyboardWithHardware: Boolean = true,
+    val pictureInPicture: Boolean = false,
+) {
+    fun encode() = JSONObject().put("keepAwake", keepAwake).put("avoidCutout", avoidCutout)
+        .put("preserveAspect", preserveAspect).put("orientation", orientation.name).put("invertScroll", invertScroll)
+        .put("tapToMove", tapToMove).put("pointerCapture", pointerCapture).put("pointerSpeed", pointerSpeed)
+        .put("pointerAxes", pointerAxes.name).put("stylusAsMouse", stylusAsMouse).put("stylusBarrelClick", stylusBarrelClick)
+        .put("preferScanCodes", preferScanCodes).put("ignoreGamepad", ignoreGamepad)
+        .put("pauseShortcutsWithEsc", pauseShortcutsWithEsc).put("toolbarEnabled", toolbarEnabled)
+        .put("toolbarInitiallyVisible", toolbarInitiallyVisible)
+        .put("toolbarEdge", toolbarEdge.name).put("toolbarOpacity", toolbarOpacity)
+        .put("renderScale", renderScale).put("backShowsKeyboard", backShowsKeyboard)
+        .put("keyboardWithHardware", keyboardWithHardware)
+        .put("pictureInPicture", pictureInPicture)
+
+    companion object {
+        fun decode(json: JSONObject?) = if (json == null) DesktopPreferences() else DesktopPreferences(
+            keepAwake = json.optBoolean("keepAwake", true),
+            avoidCutout = json.optBoolean("avoidCutout"),
+            preserveAspect = json.optBoolean("preserveAspect"),
+            orientation = DesktopOrientation.entries.firstOrNull { it.name == json.optString("orientation") }
+                ?: DesktopOrientation.Auto,
+            invertScroll = json.optBoolean("invertScroll"),
+            tapToMove = json.optBoolean("tapToMove", true),
+            pointerCapture = json.optBoolean("pointerCapture"),
+            pointerSpeed = json.optInt("pointerSpeed", 100).coerceIn(25, 300),
+            pointerAxes = PointerAxes.entries.firstOrNull { it.name == json.optString("pointerAxes") } ?: PointerAxes.Normal,
+            stylusAsMouse = json.optBoolean("stylusAsMouse"),
+            stylusBarrelClick = json.optBoolean("stylusBarrelClick", true),
+            preferScanCodes = json.optBoolean("preferScanCodes", true),
+            ignoreGamepad = json.optBoolean("ignoreGamepad"),
+            pauseShortcutsWithEsc = json.optBoolean("pauseShortcutsWithEsc"),
+            toolbarEnabled = json.optBoolean("toolbarEnabled", true),
+            toolbarInitiallyVisible = json.optBoolean("toolbarInitiallyVisible"),
+            toolbarEdge = ToolbarEdge.entries.firstOrNull { it.name == json.optString("toolbarEdge") } ?: ToolbarEdge.Top,
+            toolbarOpacity = json.optInt("toolbarOpacity", 100).coerceIn(25, 100),
+            renderScale = json.optInt("renderScale", 100).coerceIn(30, 300),
+            backShowsKeyboard = json.optBoolean("backShowsKeyboard"),
+            keyboardWithHardware = json.optBoolean("keyboardWithHardware", true),
+            pictureInPicture = json.optBoolean("pictureInPicture"),
+        )
+    }
+}

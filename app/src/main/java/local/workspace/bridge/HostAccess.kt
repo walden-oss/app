@@ -1,5 +1,8 @@
 package local.workspace.bridge
 
+import local.workspace.R
+import local.workspace.tr
+
 import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
@@ -17,7 +20,8 @@ class HostService : IHostBridge.Stub() {
     override fun destroy() = kotlin.system.exitProcess(0)
 }
 
-internal class ShizukuAccess(context: Context, private val onStatus: (String) -> Unit) : Closeable {
+internal class ShizukuAccess(context: Context, private val statusChanged: (String, Boolean) -> Unit) : Closeable {
+    private fun onStatus(message: String, authorized: Boolean = false) = statusChanged(message, authorized)
     private val args = Shizuku.UserServiceArgs(ComponentName(context.packageName, HostService::class.java.name))
         .processNameSuffix("workspace_bridge").daemon(false).version(3)
     private var bound = false
@@ -25,21 +29,21 @@ internal class ShizukuAccess(context: Context, private val onStatus: (String) ->
     private val permission = Shizuku.OnRequestPermissionResultListener { code, result ->
         if (code == REQUEST) {
             if (result == PackageManager.PERMISSION_GRANTED) bind()
-            else onStatus("Shizuku 授权被拒绝")
+            else onStatus(tr(R.string.text_shizuku_authorization_denied))
         }
     }
     private val binderReady = Shizuku.OnBinderReceivedListener {
         runCatching {
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) bind()
-            else onStatus("Shizuku 已运行 · 可授权 CPU 统计")
-        }.onFailure { onStatus("Shizuku 连接失败") }
+            else onStatus(tr(R.string.text_shizuku_is_running_authorization_available))
+        }.onFailure { onStatus(tr(R.string.text_shizuku_connection_failed)) }
     }
     private val binderDead = Shizuku.OnBinderDeadListener { disconnected() }
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
             this@ShizukuAccess.service = IHostBridge.Stub.asInterface(service)
-            val status = runCatching { this@ShizukuAccess.service?.identity() }
-            onStatus(status.fold({ "Shizuku UID $it" }, { "Shizuku 连接失败" }))
+            val uid = runCatching { this@ShizukuAccess.service?.identity() }.getOrNull()
+            if (uid == null) onStatus(tr(R.string.text_shizuku_connection_failed)) else onStatus("Shizuku UID $uid", authorized = true)
         }
         override fun onServiceDisconnected(name: ComponentName) {
             disconnected()
@@ -55,11 +59,11 @@ internal class ShizukuAccess(context: Context, private val onStatus: (String) ->
     fun connect() {
         runCatching {
             when {
-                !Shizuku.pingBinder() -> onStatus("Shizuku 当前未运行")
+                !Shizuku.pingBinder() -> onStatus(tr(R.string.text_shizuku_is_stopped))
                 Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> bind()
                 else -> Shizuku.requestPermission(REQUEST)
             }
-        }.onFailure { onStatus(it.localizedMessage ?: "Shizuku 连接失败") }
+        }.onFailure { onStatus(it.localizedMessage ?: tr(R.string.text_shizuku_connection_failed)) }
     }
 
     fun procSnapshot(): Map<String, String> {
@@ -73,7 +77,7 @@ internal class ShizukuAccess(context: Context, private val onStatus: (String) ->
     private fun disconnected() {
         bound = false
         service = null
-        onStatus("Shizuku 已断开")
+        onStatus(tr(R.string.text_shizuku_disconnected))
     }
 
     private fun bind() {

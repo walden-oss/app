@@ -134,9 +134,11 @@ internal class DeviceBridge(
                 return
             }
             if (command == "usb") {
-                check(preferences.usbDevice.isNotEmpty() && foreground()) { "No USB device selected or workspace is in the background" }
+                check((preferences.usbAuto || preferences.usbDevice.isNotEmpty()) && foreground()) {
+                    "No USB device selected or workspace is in the background"
+                }
                 val manager = usb ?: error("USB host mode is unavailable")
-                val device = manager.deviceList[preferences.usbDevice] ?: error("USB device disconnected")
+                val device = manager.bridgeDevice(preferences) ?: error("No authorized USB device is connected")
                 check(manager.hasPermission(device)) { "Android USB permission has not been granted" }
                 val connection = checkNotNull(manager.openDevice(device)) { "Android could not open the USB device" }
                 try {

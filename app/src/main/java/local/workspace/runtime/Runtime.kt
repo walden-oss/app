@@ -1,5 +1,8 @@
 package local.workspace.runtime
 
+import local.workspace.R
+import local.workspace.tr
+
 import android.content.Context
 import android.os.Process
 import local.workspace.model.Distribution
@@ -34,8 +37,8 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
     fun inspect(path: String, user: String): ExternalRootfs {
         val root = path.trim().trimEnd('/')
         val name = user.trim()
-        require(root.startsWith("/data/local/") && !root.any(Char::isISOControl)) { "填写 /data/local 下的 rootfs 绝对路径" }
-        require(Regex("[A-Za-z_][A-Za-z0-9_.-]{0,63}").matches(name)) { "填写客体 /etc/passwd 中的用户名" }
+        require(root.startsWith("/data/local/") && !root.any(Char::isISOControl)) { tr(R.string.text_enter_the_absolute_root_filesystem_path_under_data_local) }
+        require(Regex("[A-Za-z_][A-Za-z0-9_.-]{0,63}").matches(name)) { tr(R.string.text_enter_the_guest_username_from_etc_passwd) }
         val file = File.createTempFile("rootfs-", ".log", context.cacheDir)
         try {
             val process = ProcessBuilder("/system/bin/su", "-c", command("inspect", listOf("--inspect", "--rootfs", root, name)))
@@ -43,12 +46,12 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
             process.outputStream.close()
             if (!process.waitFor(25, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
-                error("等待 Root 授权超时")
+                error(tr(R.string.text_timed_out_waiting_for_root_permission))
             }
             val output = file.readLines()
             val result = output.firstOrNull { it.startsWith("WORKSPACE_ROOTFS\t") }?.split('\t')
             require(process.exitValue() == 0 && result?.size == 4) {
-                output.lastOrNull(String::isNotBlank) ?: "Root 未授权，无法读取这份 rootfs"
+                output.lastOrNull(String::isNotBlank) ?: tr(R.string.text_root_authorization_is_required_to_read_this_root_filesystem)
             }
             val info = checkNotNull(result)
             val encoded = output.firstOrNull { it.startsWith("WORKSPACE_OS_RELEASE\t") }?.substringAfter('\t')
@@ -85,7 +88,7 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
 internal class PRootEngine(private val context: Context) : GuestEngine {
     override val mode = RuntimeMode.PRoot
     override fun start(request: SessionRequest): ProcessBuilder {
-        require(!request.distribution.chrootOnly) { "这份 rootfs 仅支持 Chroot" }
+        require(!request.distribution.chrootOnly) { tr(R.string.text_this_root_filesystem_supports_chroot_only) }
         val bin = File(context.applicationInfo.nativeLibraryDir)
         val arguments = mutableListOf(File(bin, "libworkspace_pty.so").path, File(bin, "libworkspace_proot.so").path,
             "--kill-on-exit", "-0", "-r", request.rootfs.path, "-w", "/")
@@ -116,7 +119,7 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
                 put("PROOT_NO_SECCOMP", "1")
                 put("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin")
                 put("HOME", "/root")
-                put("TERM", "dumb")
+                put("TERM", "xterm-256color")
                 put("LANG", "C.UTF-8")
                 put("container", "workspace-proot")
             }
@@ -125,12 +128,10 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
 }
 
 internal class SessionHandle(val process: java.lang.Process) : Closeable {
-    private val writer = process.outputStream.bufferedWriter()
     @Synchronized
-    fun send(command: String) {
-        require(!command.contains('\u0000'))
-        writer.appendLine(command)
-        writer.flush()
+    fun send(bytes: ByteArray) {
+        process.outputStream.write(bytes)
+        process.outputStream.flush()
     }
 
     override fun close() {

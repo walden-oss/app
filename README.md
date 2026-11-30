@@ -6,7 +6,9 @@ Android 上的 Linux 工作台。打开应用进入首页，导入发行版并�
 
 ## 使用
 
-1. 在「容器」导入 ARM64 rootfs 的 tar 或 tar.gz，或选择「连接现有 rootfs」。
+1. 在「容器」下载 Fedora、Alpine 或 Ubuntu 的官方 ARM64 rootfs，导入本地
+   tar 或 tar.gz，或选择「连接现有 rootfs」。下载经 SHA-256 校验后原子导入。
+   最小镜像先提供 shell，桌面软件按发行版安装。
    导入的 rootfs 可在 Chroot 和 PRoot 间切换。连接现有 rootfs 时填写
    `/data/local` 下的目录和客体内已有的普通用户，并以「仅 Chroot」启动。
    填写 rootfs 的绝对路径和容器中已有的非 root 用户。
@@ -14,6 +16,8 @@ Android 上的 Linux 工作台。打开应用进入首页，导入发行版并�
    内置配置会尝试启动它。使用自己的 KDL 时，可在 KDL 里添加自动启动项。
    运行方式、桌面配置、显示和驱动参数按发行版保存。
 3. 在首页点「启动 Niri 桌面」。屏幕上方提供结束会话操作；启动日志回到首页可读。
+   「启动终端」提供 `xterm-256color`、滚动历史和实体键输入。点击终端获得
+   焦点，点击栏外归还焦点。聚焦时显示主题色边框。
 
 Alpine 客体准备桌面时应安装 `niri`、`dbus`、`wayland-libs-server`、
 `mesa-egl` 和 `mesa-dri-gallium`。可安装 `foot` 作为桌面终端。
@@ -36,8 +40,9 @@ Android 的 `WorkspaceWayland` 日志按配置间隔报告 SHM/AHB 帧数、被�
 ### 驱动包
 
 「设置 › 驱动包」读取 LFDev 发布索引，按 Mali/PanVK 和 Adreno/Turnip
-分组。发行版筛选取自该组最新发布的 ARM64 归档，也可浏览历史发布。应用
-读取所选 rootfs 的 `os-release` 匹配 ABI，容器列表同时显示识别结果。
+分组。用「发行版」和「变体或版本」选择 ARM64 ABI。两栏从发布索引、
+已安装驱动和识别到的本地 rootfs 生成，并可加载历史发布。应用读取
+`os-release` 自动匹配当前客体。
 下载按照发布元数据校验大小和 SHA‑256。本地 tar.gz 也可按当前 GPU 和 ABI
 导入，归档只提取对应的 ARM64 Vulkan ICD 和库文件。
 
@@ -79,10 +84,12 @@ Noctalia 5 还会自动注册只读 Android 状态插件。插件服务可通过
 相机节点需要 GStreamer 的 JPEG 解码和 PipeWire 插件。
 USB 桥接只传递 Android 为所选设备授权的 usbfs 描述符。存储设备的
 文件访问由支持 usbfs 描述符的客体工具处理。
+USB 自动模式在 Workspace 处于前台时向 Android 请求新外设的权限。
+键盘、鼠标等 HID 输入走 Android 的输入栈，接入后即可在桌面转发。
 剪贴板同步使用客体的 `wl-copy`、`wl-paste` 和 Python 3，在 Android 窗口
 有焦点时双向传输纯文本，每次最多 256 KiB，并跳过标记为敏感的数据。
 
-PRoot 的「设置 › 设备桥接 › PRoot 系统统计」可连接 Shizuku。授权后，
+「设置 › 设备桥接」顶部显示 Shizuku 授权状态，「状态同步」内控制 PRoot 系统统计。授权后，
 Workspace 每 750 ms 更新客体中的 `/proc/stat`、`meminfo`、`loadavg`
 和 `uptime`。客体依然使用普通 Android 应用 UID。Chroot 直接挂载相应的
 只读统计文件。无线 ADB 或 root 启动的 Shizuku 可提供固件允许其读取的文件。
@@ -118,6 +125,15 @@ Workspace 每 750 ms 更新客体中的 `/proc/stat`、`meminfo`、`loadavg`
 「设置 › 键盘与触控」可选模拟触屏或触控板。双指横纵滚动、双指轻点右键、
 三指轻点中键和三指下滑显示快捷键栏在桌面内生效。
 
+桌面输入还支持外接鼠标捕获、指针速度和轴向变换、反向滚动、触控笔鼠标
+模式、扫描码偏好、Esc 暂停辅助拦截、自定义快捷键栏位置和透明度，以及
+Android 软键盘。Wayland 客体支持 text-input-v3 时可接收组合文本。
+显示页提供相对分辨率、比例、方向、保持亮屏、避开开孔和画中画。
+[Termux:X11 设置定义](https://github.com/termux/termux-x11/blob/master/lorie/src/main/res/xml/preferences.xml)
+
+应用提供中文和英文资源。可从 Android 的应用语言设置或 Workspace 的
+「设置 › 诊断 › 应用语言」切换。
+
 已实现的能力、设备验收范围和待接入功能见[可用性检查](docs/release-audit.md)。
 
 ## 构建
@@ -138,6 +154,7 @@ PRoot 是单独的可执行程序。
 [PRoot 源码](https://github.com/termux/proot/tree/v5.1.107.102)
 [Termux 配方](https://github.com/termux/termux-packages/tree/master/packages/proot)
 [Wayland 源码](https://gitlab.freedesktop.org/wayland/wayland)
+[libvterm 源码与 MIT 许可](https://www.leonerd.org.uk/code/libvterm/)
 
 ## 致谢
 

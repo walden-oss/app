@@ -1,5 +1,8 @@
 package local.workspace.driver
 
+import local.workspace.R
+import local.workspace.tr
+
 import android.system.Os
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.json.JSONArray
@@ -42,7 +45,7 @@ internal class MesaDepot(files: File) {
 
     fun releases(page: Int): MesaCatalogPage = open("$URL_API&page=$page") { input ->
         val data = input.readNBytes(2 * 1024 * 1024 + 1)
-        require(data.size <= 2 * 1024 * 1024) { "LFDev 发布索引过大" }
+        require(data.size <= 2 * 1024 * 1024) { tr(R.string.text_lfdev_release_catalog_is_too_large) }
         val releases = JSONArray(data.toString(Charsets.UTF_8))
         val supported = buildList {
             for (i in 0 until releases.length()) {
@@ -96,13 +99,13 @@ internal class MesaDepot(files: File) {
 
     @Synchronized
     fun import(input: InputStream, target: String, gpu: MesaGpu): MesaInstall =
-        install(input, "本地归档", target, gpu, null, null) {}
+        install(input, tr(R.string.text_local_archive), target, gpu, null, null) {}
 
     private fun install(
         input: InputStream, label: String, target: String, gpu: MesaGpu, expected: String?, length: Long?,
         progress: (Long) -> Unit,
     ): MesaInstall {
-        require(validTarget(target)) { "无效的发行版 ABI" }
+        require(validTarget(target)) { tr(R.string.text_invalid_distribution_abi) }
         val stage = Files.createTempDirectory(root.toPath(), ".mesa-").toFile()
         try {
             val archive = File(stage, "archive.tar.gz")
@@ -115,16 +118,16 @@ internal class MesaDepot(files: File) {
                     val count = input.read(bytes)
                     if (count < 0) break
                     size += count
-                    require(size <= (length ?: COMPRESSED_LIMIT)) { "驱动归档超过预期大小" }
+                    require(size <= (length ?: COMPRESSED_LIMIT)) { tr(R.string.text_driver_archive_exceeds_the_expected_size) }
                     digest.update(bytes, 0, count)
                     output.write(bytes, 0, count)
                     progress(size)
                 }
             }
             val id = digest.digest().joinToString("") { "%02x".format(it) }
-            require((length == null || size == length) && (expected == null || id == expected)) { "驱动 SHA‑256 或大小校验失败" }
+            require((length == null || size == length) && (expected == null || id == expected)) { tr(R.string.text_driver_sha_256_or_size_verification_failed) }
             find(id)?.let {
-                require(it.target == target && it.gpu == gpu) { "此归档已保存为另一发行版或 GPU" }
+                require(it.target == target && it.gpu == gpu) { tr(R.string.text_this_archive_is_already_cached_for_a_different_distribution_or_gp) }
                 return it
             }
             val payload = File(stage, "payload").apply { mkdir() }
@@ -149,8 +152,8 @@ internal class MesaDepot(files: File) {
                 val entry = tar.nextEntry ?: break
                 val path = entry.name.removePrefix("./")
                 expanded += entry.size
-                require(++entries <= 4096 && expanded in 0..(512L * 1024 * 1024)) { "驱动归档展开大小异常" }
-                require(!path.startsWith('/') && path.split('/').none { it == ".." }) { "无效的驱动归档路径" }
+                require(++entries <= 4096 && expanded in 0..(512L * 1024 * 1024)) { tr(R.string.text_unexpected_unpacked_driver_size) }
+                require(!path.startsWith('/') && path.split('/').none { it == ".." }) { tr(R.string.text_invalid_driver_archive_path) }
                 if (!entry.isFile || entry.isSymbolicLink || entry.isLink) continue
                 when {
                     path.matches(Regex("usr/(lib|lib64)(/[a-z0-9_-]+)?/${Regex.escape(gpu.library)}")) -> {
@@ -164,14 +167,14 @@ internal class MesaDepot(files: File) {
                 }
             }
         }
-        require(library.isFile) { "归档缺少 ${gpu.library}" }
+        require(library.isFile) { tr(R.string.text_archive_is_missing_1, gpu.library) }
         val elf = library.inputStream().use { it.readNBytes(20) }
         require(elf.size == 20 && elf[0] == 0x7f.toByte() && elf.copyOfRange(1, 7)
             .contentEquals(byteArrayOf(69, 76, 70, 2, 1, 1)) && elf[16] == 3.toByte() &&
-            elf[17] == 0.toByte() && elf[18] == 183.toByte() && elf[19] == 0.toByte()) { "驱动须为 ARM64 ELF 共享库" }
-        val manifest = checkNotNull(icd) { "归档缺少 ${gpu.manifest}" }
+            elf[17] == 0.toByte() && elf[18] == 183.toByte() && elf[19] == 0.toByte()) { tr(R.string.text_driver_must_be_an_arm64_elf_shared_library) }
+        val manifest = checkNotNull(icd) { tr(R.string.text_archive_is_missing_1, gpu.manifest) }
         val driver = manifest.getJSONObject("ICD")
-        require(driver.getString("library_path").substringAfterLast('/') == gpu.library) { "ICD 指向其他库" }
+        require(driver.getString("library_path").substringAfterLast('/') == gpu.library) { tr(R.string.text_icd_points_to_a_different_library) }
         driver.put("library_path", "${MesaInstall.guestDirectory}/${gpu.library}")
         File(output, "driver.json").writeText(manifest.toString())
         library.setReadable(true, false)
@@ -182,7 +185,7 @@ internal class MesaDepot(files: File) {
         var uri = URI(url)
         repeat(6) {
             require(uri.scheme == "https" && uri.userInfo == null && uri.port == -1 && uri.host in allowedHosts) {
-                "不受支持的 LFDev 下载地址"
+                tr(R.string.text_unsupported_lfdev_download_address)
             }
             val connection = uri.toURL().openConnection() as HttpsURLConnection
             try {
@@ -194,14 +197,14 @@ internal class MesaDepot(files: File) {
                 if (status in listOf(301, 302, 303, 307, 308)) {
                     uri = uri.resolve(checkNotNull(connection.getHeaderField("Location")))
                 } else {
-                    require(status == 200) { "LFDev 发布服务返回 HTTP $status" }
+                    require(status == 200) { tr(R.string.text_lfdev_returned_http_1, status) }
                     return connection.inputStream.use(consume)
                 }
             } finally {
                 connection.disconnect()
             }
         }
-        error("LFDev 下载重定向次数过多")
+        error(tr(R.string.text_too_many_lfdev_download_redirects))
     }
 
     companion object {

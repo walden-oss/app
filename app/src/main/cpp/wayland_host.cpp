@@ -4,6 +4,7 @@
 #include <jni.h>
 #include <wayland-server.h>
 #include "xdg-shell-server.h"
+#include "text-input-v3-server.h"
 #include "wayland_ahb.h"
 #include "wayland_memory.h"
 #include <sys/eventfd.h>
@@ -13,6 +14,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <cstring>
@@ -38,11 +40,12 @@ uint32_t timestamp(Clock::time_point now = Clock::now()) {
 }
 
 struct Input {
-    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop } type;
+    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text } type;
     int action;
     int code;
     double x;
     double y;
+    std::string text{};
 };
 
 struct WindowTarget {
@@ -78,6 +81,13 @@ struct WindowTarget {
 };
 
 class Host;
+struct TextInput {
+    Host* host;
+    wl_resource* resource;
+    uint32_t commits = 0;
+    int pending = -1;
+    bool enabled = false;
+};
 struct BufferRef {
     wl_listener watch{};
     wl_resource* resource = nullptr;
@@ -146,6 +156,8 @@ public:
     std::deque<Input> events;
     std::vector<SeatDevice*> seats;
     std::vector<wl_resource*> outputs;
+    std::vector<TextInput*> editors;
+    std::atomic_bool accepts_text = false;
     Surface* shown = nullptr;
     std::set<uint32_t> keys;
     std::set<int> touches;
@@ -201,6 +213,11 @@ public:
         return shown && wl_resource_get_client(shown->resource) == wl_resource_get_client(r);
     }
     void enter(SeatDevice& device);
+    void refresh_text() {
+        accepts_text = std::any_of(editors.begin(), editors.end(), [this](const TextInput* editor) {
+            return editor->enabled && owns(editor->resource);
+        });
+    }
     void modifiers(wl_resource* resource, uint32_t serial);
     uint32_t serial() { return wl_display_next_serial(display); }
     void create_device(wl_client* client, wl_resource* seat, uint32_t id,
@@ -373,6 +390,47 @@ const struct wl_keyboard_interface keyboard_methods = {destroy};
 const struct wl_touch_interface touch_methods = {destroy};
 const struct wl_output_interface output_methods = {destroy};
 
+TextInput* editor_of(wl_resource* resource) {
+    return static_cast<TextInput*>(wl_resource_get_user_data(resource));
+}
+
+const struct zwp_text_input_v3_interface text_methods = {
+    destroy,
+    [](wl_client*, wl_resource* r) { editor_of(r)->pending = 1; },
+    [](wl_client*, wl_resource* r) { editor_of(r)->pending = 0; },
+    [](wl_client*, wl_resource*, const char*, int32_t, int32_t) {},
+    no_serial,
+    [](wl_client*, wl_resource*, uint32_t, uint32_t) {},
+    no_region,
+    [](wl_client*, wl_resource* r) {
+        auto* editor = editor_of(r);
+        ++editor->commits;
+        if (editor->pending >= 0) {
+            editor->enabled = editor->pending && editor->host->owns(r);
+            editor->pending = -1;
+            editor->host->refresh_text();
+        }
+    }
+};
+
+const struct zwp_text_input_manager_v3_interface text_manager_methods = {
+    destroy,
+    [](wl_client* client, wl_resource* parent, uint32_t id, wl_resource*) {
+        auto* host = static_cast<Host*>(wl_resource_get_user_data(parent));
+        auto* r = wl_resource_create(client, &zwp_text_input_v3_interface, 1, id);
+        if (!r) { wl_client_post_no_memory(client); return; }
+        auto* editor = new TextInput{host, r};
+        host->editors.push_back(editor);
+        wl_resource_set_implementation(r, &text_methods, editor, [](wl_resource* resource) {
+            auto* editor = editor_of(resource);
+            std::erase(editor->host->editors, editor);
+            editor->host->refresh_text();
+            delete editor;
+        });
+        if (host->owns(r)) zwp_text_input_v3_send_enter(r, host->shown->resource);
+    }
+};
+
 const struct wl_seat_interface seat_methods = {
     [](wl_client* c, wl_resource* r, uint32_t id) {
         static_cast<Host*>(wl_resource_get_user_data(r))->create_device(c, r, id, wl_pointer_interface, &pointer_methods, Input::Pointer);
@@ -448,8 +506,14 @@ void Host::forget(Surface& surface) {
         if (seat->kind == Input::Touch && !touches.empty()) wl_touch_send_cancel(seat->resource);
     }
     touches.clear();
+    for (auto* editor : editors) if (owns(editor->resource)) {
+        zwp_text_input_v3_send_leave(editor->resource, surface.resource);
+        editor->enabled = false;
+        editor->pending = -1;
+    }
     pointer_inside = false;
     shown = nullptr;
+    refresh_text();
 }
 
 void Host::configure(Surface& surface) {
@@ -476,6 +540,8 @@ void Host::commit(Surface& surface) {
                 shown = &surface;
                 for (auto* r : outputs) if (owns(r)) wl_surface_send_enter(surface.resource, r);
                 for (auto* device : seats) if (owns(device->resource)) enter(*device);
+                for (auto* editor : editors) if (owns(editor->resource))
+                    zwp_text_input_v3_send_enter(editor->resource, surface.resource);
             }
             if (shown == &surface) surface.ready.set(surface.pending.resource);
             else surface.pending.release();
@@ -526,6 +592,20 @@ void Host::stats() {
 void Host::input(Input event) {
     if (event.type == Input::Stop) { wl_display_terminate(display); return; }
     if (!shown) return;
+    if (event.type == Input::Text) {
+        for (auto* editor : editors) if (editor->enabled && owns(editor->resource)) {
+            auto* r = editor->resource;
+            if (event.action == 0) {
+                zwp_text_input_v3_send_preedit_string(r, nullptr, 0, 0);
+                if (!event.text.empty()) zwp_text_input_v3_send_commit_string(r, event.text.c_str());
+            } else {
+                const int32_t cursor = event.text.size();
+                zwp_text_input_v3_send_preedit_string(r, event.text.empty() ? nullptr : event.text.c_str(), cursor, cursor);
+            }
+            zwp_text_input_v3_send_done(r, editor->commits);
+        }
+        return;
+    }
     uint32_t tick = serial(), when = timestamp();
     auto x = wl_fixed_from_double(event.x), y = wl_fixed_from_double(event.y);
     if (event.type == Input::Cancel) {
@@ -614,6 +694,8 @@ bool Host::start(int listener) {
         bind(client, data, v, id, wl_subcompositor_interface, subcompositor_methods);
     }) && wl_global_create(display, &xdg_wm_base_interface, 1, this, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
         bind(client, data, v, id, xdg_wm_base_interface, wm_methods);
+    }) && wl_global_create(display, &zwp_text_input_manager_v3_interface, 1, this, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
+        bind(client, data, v, id, zwp_text_input_manager_v3_interface, text_manager_methods);
     }) && wl_global_create(display, &wl_seat_interface, 5, this, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
         auto* r = wl_resource_create(client, &wl_seat_interface, v, id);
         if (!r) { wl_client_post_no_memory(client); return; }
@@ -712,4 +794,17 @@ Java_local_workspace_display_DesktopSurface_event(JNIEnv*, jobject, jint type, j
     std::lock_guard lock(active_mutex);
     if (active && type >= Input::Stop && type <= Input::AxisStop)
         active->enqueue({static_cast<Input::Type>(type), action, code, x, y});
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_local_workspace_display_DesktopSurface_editText(JNIEnv* env, jobject, jbyteArray utf8, jboolean preedit) {
+    std::lock_guard lock(active_mutex);
+    if (!active || !active->accepts_text) return JNI_FALSE;
+    const auto length = env->GetArrayLength(utf8);
+    if (length > 16384) return JNI_FALSE;
+    std::string text(static_cast<size_t>(length), '\0');
+    env->GetByteArrayRegion(utf8, 0, length, reinterpret_cast<jbyte*>(text.data()));
+    if (text.find('\0') != std::string::npos) return JNI_FALSE;
+    active->enqueue({Input::Text, preedit ? 1 : 0, 0, 0, 0, std::move(text)});
+    return JNI_TRUE;
 }

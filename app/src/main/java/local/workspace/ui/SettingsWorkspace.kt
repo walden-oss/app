@@ -1,7 +1,14 @@
 package local.workspace.ui
 
+import local.workspace.R
+import local.workspace.tr
+
 import android.content.Intent
+import android.net.Uri
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
+import android.provider.Settings.ACTION_APP_LOCALE_SETTINGS
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
@@ -29,7 +36,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +60,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,15 +70,21 @@ import local.workspace.model.DisplayPath
 import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
 import local.workspace.model.TouchMode
+import local.workspace.model.DesktopOrientation
+import local.workspace.model.PointerAxes
+import local.workspace.model.ToolbarEdge
 import local.workspace.input.DesktopKeyService
 
-internal enum class SettingSection(val title: String, val summary: String) {
-    Display("显示与渲染", "分辨率、刷新率与缓冲"),
-    Input("键盘与触控", "实体键映射、触屏行为"),
-    Linux("Linux 会话", "运行方式、Niri 与驱动"),
-    Drivers("驱动包", "LFDev 发布、下载与切换"),
-    Devices("设备桥接", "Android 状态、音频与相机"),
-    Diagnostics("诊断", "显示探针与帧统计"),
+internal enum class SettingSection(private val titleId: Int, private val summaryId: Int) {
+    Display(R.string.text_display_and_rendering, R.string.text_resolution_refresh_rate_and_buffers),
+    Input(R.string.text_keyboard_and_touch, R.string.text_key_mapping_and_touch_input),
+    Linux(R.string.text_linux_session, R.string.text_runtime_niri_and_drivers),
+    Drivers(R.string.text_drivers, R.string.text_browse_and_switch_lfdev_drivers),
+    Devices(R.string.text_device_bridge, R.string.text_android_status_audio_and_camera),
+    Diagnostics(R.string.text_diagnostics, R.string.text_display_probes_and_frame_statistics);
+
+    val title get() = tr(titleId)
+    val summary get() = tr(summaryId)
 }
 
 @Composable
@@ -132,7 +145,8 @@ private fun SettingsDetail(
             SettingSection.Input -> InputSettings(settings, save, keyboard)
             SettingSection.Linux -> LinuxSettings(settings, save)
             SettingSection.Drivers -> DriverSettings(state, controller)
-            SettingSection.Devices -> DeviceSettings(settings.devices, state.shizuku, controller::shizuku) {
+            SettingSection.Devices -> DeviceSettings(settings.devices, state.shizuku, state.shizukuAuthorized,
+                controller.usb, controller::shizuku) {
                 save(settings.copy(devices = it))
             }
             SettingSection.Diagnostics -> DiagnosticSettings(settings, save, debug)
@@ -142,20 +156,21 @@ private fun SettingsDetail(
 
 @Composable
 private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
+    val supportsPip = LocalContext.current.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     var dialogue by remember { mutableStateOf<DisplayDialog?>(null) }
-    SettingsPanel("桌面输出") {
+    SettingsPanel(tr(R.string.text_desktop_output)) {
         DisplayPreview(settings)
-        Text("客体分辨率", style = MaterialTheme.typography.titleSmall)
-        val presets = listOf("native" to "原生", "1920x1280" to "1920 × 1280", "2560x1708" to "2560 × 1708")
+        Text(tr(R.string.text_guest_resolution), style = MaterialTheme.typography.titleSmall)
+        val presets = listOf("native" to tr(R.string.text_native), "1920x1280" to "1920 × 1280", "2560x1708" to "2560 × 1708")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((value, title) in presets) {
                 FilterChip(settings.resolution == value, onClick = { save(settings.copy(resolution = value)) },
                     label = { Text(title) })
             }
             FilterChip(presets.none { it.first == settings.resolution }, onClick = { dialogue = DisplayDialog.Resolution },
-                label = { Text("自定义") })
+                label = { Text(tr(R.string.text_custom)) })
         }
-        Text("刷新率", style = MaterialTheme.typography.titleSmall)
+        Text(tr(R.string.text_refresh_rate), style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val rates = listOf(60, 90, 120, 144)
             for (rate in rates) {
@@ -163,37 +178,54 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
                     label = { Text("$rate Hz") })
             }
             FilterChip(settings.refreshHz !in rates, onClick = { dialogue = DisplayDialog.Refresh },
-                label = { Text("自定义") })
+                label = { Text(tr(R.string.text_custom)) })
         }
     }
-    SettingsPanel("显示行为") {
-        ToggleRow("全屏", "进入桌面时隐藏 Android 系统栏", settings.fullscreen) {
+    SettingsPanel(tr(R.string.text_display_behavior)) {
+        if (settings.resolution == "native") CatalogSelect(tr(R.string.workspace_render_scale), settings.desktop.renderScale,
+            listOf(30, 50, 75, 100, 125, 150, 200, 250, 300), { "$it%" }) {
+            save(settings.copy(desktop = settings.desktop.copy(renderScale = it)))
+        }
+        ToggleRow(tr(R.string.text_fullscreen), tr(R.string.text_hide_android_system_bars_on_the_desktop), settings.fullscreen) {
             save(settings.copy(fullscreen = it))
         }
-        HorizontalDivider()
-        ToggleRow("HDR 显示模式", "请求 Android 为此窗口使用 HDR 模式", settings.hdr) {
+        ToggleRow(tr(R.string.text_hdr_output), tr(R.string.text_request_android_hdr_for_this_window), settings.hdr) {
             save(settings.copy(hdr = it))
         }
-        HorizontalDivider()
-        SettingAction("缓冲与显示模式", "${settings.buffers} 个缓冲 · " +
-            if (settings.frameCapHz == 0) "跟随刷新率" else "上限 ${settings.frameCapHz} Hz",
+        ToggleRow(tr(R.string.text_keep_screen_awake), "", settings.desktop.keepAwake) {
+            save(settings.copy(desktop = settings.desktop.copy(keepAwake = it)))
+        }
+        ToggleRow(tr(R.string.text_avoid_display_cutout), "", settings.desktop.avoidCutout) {
+            save(settings.copy(desktop = settings.desktop.copy(avoidCutout = it)))
+        }
+        ToggleRow(tr(R.string.text_preserve_aspect_ratio), "", settings.desktop.preserveAspect) {
+            save(settings.copy(desktop = settings.desktop.copy(preserveAspect = it)))
+        }
+        if (supportsPip) ToggleRow(tr(R.string.workspace_picture_in_picture), "", settings.desktop.pictureInPicture) {
+            save(settings.copy(desktop = settings.desktop.copy(pictureInPicture = it)))
+        }
+        CatalogSelect(tr(R.string.text_screen_orientation), settings.desktop.orientation, DesktopOrientation.entries, { it.label }) {
+            save(settings.copy(desktop = settings.desktop.copy(orientation = it)))
+        }
+        SettingAction(tr(R.string.text_buffers_and_display_mode), tr(R.string.text_1_buffers, settings.buffers) +
+            if (settings.frameCapHz == 0) tr(R.string.text_follow_refresh_rate) else tr(R.string.text_cap_1_hz, settings.frameCapHz),
             onClick = { dialogue = DisplayDialog.Buffers })
     }
     when (dialogue) {
-        DisplayDialog.Resolution -> EditDialog("自定义分辨率",
-            listOf(EditField("宽 × 高", settings.resolution, "例如 1920x1280，或输入 native")),
+        DisplayDialog.Resolution -> EditDialog(tr(R.string.text_custom_resolution),
+            listOf(EditField(tr(R.string.text_width_height), settings.resolution, tr(R.string.text_for_example_1920x1280_or_native))),
             { dialogue = null }) { (value) ->
             settings.copy(resolution = value.trim().lowercase().replace("×", "x").replace(" ", "")).validate().also(save)
         }
-        DisplayDialog.Refresh -> EditDialog("自定义刷新率",
-            listOf(EditField("刷新率（Hz）", settings.refreshHz.toString(), numeric = true)), { dialogue = null }) { (value) ->
+        DisplayDialog.Refresh -> EditDialog(tr(R.string.text_custom_refresh_rate),
+            listOf(EditField(tr(R.string.text_refresh_rate_hz), settings.refreshHz.toString(), numeric = true)), { dialogue = null }) { (value) ->
             settings.copy(refreshHz = value.toInt()).validate().also(save)
         }
-        DisplayDialog.Buffers -> EditDialog("缓冲与显示模式",
+        DisplayDialog.Buffers -> EditDialog(tr(R.string.text_buffers_and_display_mode),
             listOf(
-                EditField("帧率上限（Hz）", settings.frameCapHz.toString(), "0 跟随刷新率", numeric = true),
-                EditField("缓冲数量", settings.buffers.toString(), "2–8", numeric = true),
-                EditField("Android 显示模式 ID", settings.displayModeId.toString(), "0 由系统选择", numeric = true),
+                EditField(tr(R.string.text_frame_cap_hz), settings.frameCapHz.toString(), tr(R.string.text_0_follows_the_refresh_rate), numeric = true),
+                EditField(tr(R.string.text_number_of_buffers), settings.buffers.toString(), "2–8", numeric = true),
+                EditField(tr(R.string.text_android_display_mode_id), settings.displayModeId.toString(), tr(R.string.text_0_uses_the_system_default), numeric = true),
             ), { dialogue = null }) { (cap, buffers, mode) ->
             settings.copy(frameCapHz = cap.toInt(), buffers = buffers.toInt(), displayModeId = mode.toInt()).validate().also(save)
         }
@@ -206,7 +238,18 @@ private enum class DisplayDialog { Resolution, Refresh, Buffers }
 @Composable
 private fun DisplayPreview(settings: Settings) {
     val view = LocalView.current
-    val native = view.display?.mode?.let { it.physicalWidth to it.physicalHeight } ?: (1920 to 1280)
+    val configuration = LocalConfiguration.current
+    val portrait = when (settings.desktop.orientation) {
+        DesktopOrientation.Auto -> configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        DesktopOrientation.Landscape -> false
+        DesktopOrientation.Portrait -> true
+    }
+    val (panelWidth, panelHeight) = view.display?.mode?.let { it.physicalWidth to it.physicalHeight } ?: (1920 to 1280)
+    val shortEdge = minOf(panelWidth, panelHeight)
+    val longEdge = maxOf(panelWidth, panelHeight)
+    val edgeScale = settings.desktop.renderScale / 100f
+    val native = if (portrait) (shortEdge * edgeScale).toInt() to (longEdge * edgeScale).toInt()
+        else (longEdge * edgeScale).toInt() to (shortEdge * edgeScale).toInt()
     val (width, height) = settings.dimensions ?: native
     val ratio = (width.toFloat() / height).coerceIn(.66f, 3.2f)
     val palette = MaterialTheme.colorScheme
@@ -219,8 +262,11 @@ private fun DisplayPreview(settings: Settings) {
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("$width × $height", style = MaterialTheme.typography.headlineSmall)
-                Text("${settings.refreshHz} Hz · " + if (settings.dimensions == null) "原生分辨率" else "客体分辨率",
-                    style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("${settings.refreshHz} Hz", style = MaterialTheme.typography.labelMedium)
+                    Text(if (settings.dimensions == null) tr(R.string.text_native_resolution) else tr(R.string.text_guest_resolution),
+                        style = MaterialTheme.typography.labelMedium)
+                }
             }
             BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 val screenWidth = minOf(maxWidth, 112.dp * ratio)
@@ -245,20 +291,22 @@ private fun DisplayPreview(settings: Settings) {
 @Composable
 private fun InputSettings(settings: Settings, save: (Settings) -> Unit, keyboard: () -> Unit) {
     val count = settings.keyMap.size + settings.androidKeyMap.size
+    val input = settings.desktop
+    val saveInput: (local.workspace.model.DesktopPreferences) -> Unit = { save(settings.copy(desktop = it)) }
     Surface(onClick = keyboard, color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer, shape = RoundedCornerShape(24.dp)) {
         Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             SettingGlyph(SettingSection.Input, Modifier.size(34.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("键盘映射", style = MaterialTheme.typography.titleLarge)
-                Text(if (count == 0) "检测和重新映射实体键、音量键" else "$count 条自定义映射",
+                Text(tr(R.string.text_keyboard_mapping), style = MaterialTheme.typography.titleLarge)
+                Text(if (count == 0) tr(R.string.text_detect_and_remap_hardware_and_volume_keys) else tr(R.string.text_1_custom_mappings, count),
                     style = MaterialTheme.typography.bodyMedium)
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
         }
     }
-    SettingsPanel("触控方式") {
+    SettingsPanel(tr(R.string.text_touch_mode)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (mode in TouchMode.entries) {
                 FilterChip(mode == settings.touch, onClick = { save(settings.copy(touch = mode)) },
@@ -266,13 +314,59 @@ private fun InputSettings(settings: Settings, save: (Settings) -> Unit, keyboard
             }
         }
         Text(when (settings.touch) {
-            TouchMode.Direct -> "将多点触控事件发送到 Linux 桌面。"
-            TouchMode.Pointer -> "触摸位置对应指针位置。轻触点击，长按拖动，双指滚动。"
-            TouchMode.Disabled -> "触屏不会驱动桌面，鼠标与触控板仍可使用。"
-            TouchMode.Trackpad -> "单指相对移动，双指滚动，双指或三指轻触触发右键或中键。"
+            TouchMode.Direct -> tr(R.string.text_send_multitouch_events_directly_to_the_linux_desktop)
+            TouchMode.Pointer -> tr(R.string.text_touch_sets_the_pointer_position_tap_to_click_hold_to_drag_and_scr)
+            TouchMode.Disabled -> tr(R.string.text_mouse_and_trackpad_input_remain_available)
+            TouchMode.Trackpad -> tr(R.string.text_move_with_one_finger_scroll_with_two_and_tap_with_two_or_three_to)
         }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    SettingsPanel("实体键快捷键") { AccessibilityKeyboardSetting() }
+    SettingsPanel(tr(R.string.text_mouse_and_stylus)) {
+        ToggleRow(tr(R.string.text_invert_scrolling), "", input.invertScroll) { saveInput(input.copy(invertScroll = it)) }
+        if (settings.touch == TouchMode.Pointer)
+            ToggleRow(tr(R.string.text_move_pointer_on_tap), "", input.tapToMove) { saveInput(input.copy(tapToMove = it)) }
+        ToggleRow(tr(R.string.text_capture_external_mouse), tr(R.string.text_click_the_desktop_to_capture_press_esc_to_release), input.pointerCapture) {
+            saveInput(input.copy(pointerCapture = it))
+        }
+        if (input.pointerCapture) CatalogSelect(tr(R.string.text_captured_pointer_axes), input.pointerAxes, PointerAxes.entries, { it.label }) {
+            saveInput(input.copy(pointerAxes = it))
+        }
+        if (input.pointerCapture || settings.touch == TouchMode.Trackpad)
+            CatalogSelect(tr(R.string.text_pointer_speed), input.pointerSpeed, listOf(25, 50, 75, 100, 125, 150, 200, 250, 300), { "$it%" }) {
+                saveInput(input.copy(pointerSpeed = it))
+            }
+        ToggleRow(tr(R.string.text_use_stylus_as_mouse), "", input.stylusAsMouse) { saveInput(input.copy(stylusAsMouse = it)) }
+        if (input.stylusAsMouse) ToggleRow(tr(R.string.text_use_barrel_button_for_right_click), "", input.stylusBarrelClick) {
+            saveInput(input.copy(stylusBarrelClick = it))
+        }
+    }
+    SettingsPanel(tr(R.string.text_hardware_shortcuts)) {
+        AccessibilityKeyboardSetting()
+        ToggleRow(tr(R.string.text_prefer_scan_codes), "", input.preferScanCodes) { saveInput(input.copy(preferScanCodes = it)) }
+        ToggleRow(tr(R.string.text_ignore_gamepad_buttons), "", input.ignoreGamepad) { saveInput(input.copy(ignoreGamepad = it)) }
+        ToggleRow(tr(R.string.text_pause_accessibility_interception_with_esc), tr(R.string.text_tap_the_desktop_to_resume), input.pauseShortcutsWithEsc) {
+            saveInput(input.copy(pauseShortcutsWithEsc = it))
+        }
+    }
+    SettingsPanel(tr(R.string.workspace_soft_keyboard)) {
+        ToggleRow(tr(R.string.workspace_back_ime), "", input.backShowsKeyboard) {
+            saveInput(input.copy(backShowsKeyboard = it))
+        }
+        if (input.backShowsKeyboard) ToggleRow(tr(R.string.workspace_ime_with_hardware), "", input.keyboardWithHardware) {
+            saveInput(input.copy(keyboardWithHardware = it))
+        }
+    }
+    SettingsPanel(tr(R.string.text_extra_keys_bar)) {
+        ToggleRow(tr(R.string.workspace_extra_keys_enabled), "", input.toolbarEnabled) { saveInput(input.copy(toolbarEnabled = it)) }
+        if (input.toolbarEnabled) {
+            ToggleRow(tr(R.string.text_show_at_startup), "", input.toolbarInitiallyVisible) { saveInput(input.copy(toolbarInitiallyVisible = it)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CatalogSelect(tr(R.string.text_position), input.toolbarEdge, ToolbarEdge.entries, { it.label }) { saveInput(input.copy(toolbarEdge = it)) }
+                CatalogSelect(tr(R.string.text_opacity), input.toolbarOpacity, listOf(25, 50, 75, 100), { "$it%" }) {
+                    saveInput(input.copy(toolbarOpacity = it))
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -289,8 +383,8 @@ private fun AccessibilityKeyboardSetting() {
         manager.addAccessibilityServicesStateChangeListener(context.mainExecutor, observer)
         onDispose { manager.removeAccessibilityServicesStateChangeListener(observer) }
     }
-    SettingAction(if (granted) "无障碍键盘转发已启用" else "设置无障碍键盘转发",
-        "桌面或键盘映射窗口获得焦点时接收 Android 提供的实体键") {
+    SettingAction(if (granted) tr(R.string.text_accessibility_keyboard_forwarding_enabled) else tr(R.string.text_configure_accessibility_keyboard_forwarding),
+        tr(R.string.text_forward_hardware_keys_while_the_desktop_or_keyboard_editor_has_fo)) {
         context.startActivity(Intent(ACTION_ACCESSIBILITY_SETTINGS))
     }
 }
@@ -300,7 +394,7 @@ private enum class LinuxDialog { Niri, Driver, Environment }
 @Composable
 private fun LinuxSettings(settings: Settings, save: (Settings) -> Unit) {
     var dialogue by remember { mutableStateOf<LinuxDialog?>(null) }
-    SettingsPanel("容器运行方式") {
+    SettingsPanel(tr(R.string.text_container_runtime)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (mode in RuntimeMode.entries) {
                 FilterChip(mode == settings.runtime, onClick = { save(settings.copy(runtime = mode)) },
@@ -308,56 +402,53 @@ private fun LinuxSettings(settings: Settings, save: (Settings) -> Unit) {
             }
         }
         Text(when (settings.runtime) {
-            RuntimeMode.Auto -> "优先使用 Chroot，无法启动时回落到 PRoot。"
-            RuntimeMode.Chroot -> "使用已授权的 Root 启动独立挂载空间。"
-            RuntimeMode.PRoot -> "以 Android 应用身份运行，无需 Root。"
+            RuntimeMode.Auto -> tr(R.string.text_starts_with_chroot_and_falls_back_to_proot)
+            RuntimeMode.Chroot -> tr(R.string.text_starts_an_isolated_mount_namespace_with_authorized_root)
+            RuntimeMode.PRoot -> tr(R.string.text_runs_with_the_android_app_s_credentials)
         }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    SettingsPanel("Fedora 桌面") {
-        SettingAction("Niri 程序与配置", if (settings.niriConfig.isEmpty()) "使用内置 KDL" else settings.niriConfig,
+    SettingsPanel(tr(R.string.text_fedora_desktop)) {
+        SettingAction(tr(R.string.text_niri_executable_and_configuration), if (settings.niriConfig.isEmpty()) tr(R.string.text_use_built_in_kdl) else settings.niriConfig,
             onClick = { dialogue = LinuxDialog.Niri })
-        HorizontalDivider()
-        ToggleRow("启动 Noctalia", "适用于内置 Niri 配置", settings.startNoctalia) {
+        ToggleRow(tr(R.string.text_start_noctalia), tr(R.string.text_with_the_built_in_niri_configuration), settings.startNoctalia) {
             save(settings.copy(startNoctalia = it))
         }
-        HorizontalDivider()
-        SettingAction("环境变量", "${settings.guestEnvironment.size} 个自定义变量",
+        SettingAction(tr(R.string.text_environment_variables), tr(R.string.text_1_custom_variables, settings.guestEnvironment.size),
             onClick = { dialogue = LinuxDialog.Environment })
     }
-    SettingsPanel("图形驱动") {
-        SettingAction("Mesa 驱动文件", settings.panvkIcd.ifEmpty { "使用软件渲染" },
+    SettingsPanel(tr(R.string.text_graphics_driver)) {
+        SettingAction(tr(R.string.text_mesa_driver_file), settings.panvkIcd.ifEmpty { tr(R.string.text_use_software_rendering) },
             onClick = { dialogue = LinuxDialog.Driver })
-        HorizontalDivider()
-        ToggleRow("AHB 直显", "对兼容的 PanVK WSI 交换链启用", settings.desktopAhb) {
+        ToggleRow(tr(R.string.text_direct_ahb_output), tr(R.string.text_enable_for_compatible_panvk_wsi_swapchains), settings.desktopAhb) {
             save(settings.copy(desktopAhb = it))
         }
-        ToggleRow("异步获取栅栏", "在驱动支持时异步交帧", settings.acquireFence) {
+        ToggleRow(tr(R.string.text_asynchronous_acquire_fences), tr(R.string.text_submit_frames_asynchronously_when_supported_by_the_driver), settings.acquireFence) {
             save(settings.copy(acquireFence = it))
         }
-        ToggleRow("内层 DMA heap", "允许嵌套 Wayland 使用指定的分配设备", settings.nestedDmaHeap) {
+        ToggleRow(tr(R.string.text_nested_dma_heap), tr(R.string.text_allow_the_nested_compositor_to_use_the_specified_allocator), settings.nestedDmaHeap) {
             save(settings.copy(nestedDmaHeap = it))
         }
     }
     when (dialogue) {
-        LinuxDialog.Niri -> EditDialog("Niri 程序与配置", listOf(
-            EditField("客体家目录", settings.guestHome),
-            EditField("Niri 可执行文件", settings.niriProgram),
-            EditField("Niri KDL", settings.niriConfig, "留空使用内置配置"),
+        LinuxDialog.Niri -> EditDialog(tr(R.string.text_niri_executable_and_configuration), listOf(
+            EditField(tr(R.string.text_guest_home_directory), settings.guestHome),
+            EditField(tr(R.string.text_niri_executable), settings.niriProgram),
+            EditField("Niri KDL", settings.niriConfig, tr(R.string.text_leave_blank_to_use_the_built_in_configuration)),
         ), { dialogue = null }) { (home, program, config) ->
             settings.copy(guestHome = home.trim(), niriProgram = program.trim(), niriConfig = config.trim()).validate().also(save)
         }
-        LinuxDialog.Driver -> EditDialog("Mesa 驱动文件", listOf(
-            EditField("PanVK ICD 文件", settings.panvkIcd, "客体绝对路径，留空使用软件渲染"),
-            EditField("Mesa EGL vendor 文件", settings.mesaEglVendor, "可选的客体绝对路径"),
+        LinuxDialog.Driver -> EditDialog(tr(R.string.text_mesa_driver_file), listOf(
+            EditField(tr(R.string.text_panvk_icd_file), settings.panvkIcd, tr(R.string.text_absolute_guest_path_leave_blank_for_software_rendering)),
+            EditField(tr(R.string.text_mesa_egl_vendor_file), settings.mesaEglVendor, tr(R.string.text_optional_absolute_guest_path)),
         ), { dialogue = null }) { (icd, egl) ->
             settings.copy(panvkIcd = icd.trim(), mesaEglVendor = egl.trim()).validate().also(save)
         }
-        LinuxDialog.Environment -> EditDialog("客体环境变量", listOf(EditField("环境变量",
+        LinuxDialog.Environment -> EditDialog(tr(R.string.text_guest_environment_variables), listOf(EditField(tr(R.string.text_environment_variables),
             settings.guestEnvironment.entries.joinToString("\n") { "${it.key}=${it.value}" },
-            "每行一个 NAME=VALUE", multiline = true)), { dialogue = null }) { (text) ->
+            tr(R.string.text_one_name_value_per_line), multiline = true)), { dialogue = null }) { (text) ->
             val variables = text.lineSequence().filter(String::isNotBlank).associate { line ->
                 val sides = line.split('=', limit = 2)
-                require(sides.size == 2) { "每行应包含变量名和一个等号" }
+                require(sides.size == 2) { tr(R.string.text_each_line_must_contain_a_variable_name_and_an_equals_sign) }
                 sides[0].trim() to sides[1]
             }
             settings.copy(guestEnvironment = variables).validate().also(save)
@@ -368,24 +459,29 @@ private fun LinuxSettings(settings: Settings, save: (Settings) -> Unit) {
 
 @Composable
 private fun DiagnosticSettings(settings: Settings, save: (Settings) -> Unit, debug: () -> Unit) {
+    val context = LocalContext.current
+    SettingsPanel(tr(R.string.workspace_language)) {
+        TextButton(onClick = {
+            context.startActivity(Intent(ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+        }) { Text(tr(R.string.workspace_language)) }
+    }
     var advanced by remember { mutableStateOf(false) }
-    SettingsPanel("显示诊断") {
-        Text("使用的后端", style = MaterialTheme.typography.titleSmall)
+    SettingsPanel(tr(R.string.text_display_diagnostics)) {
+        Text(tr(R.string.text_backend), style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (item in DisplayPath.entries) {
                 FilterChip(item == settings.display, onClick = { save(settings.copy(display = item)) },
                     label = { Text(item.label) })
             }
         }
-        SettingAction("探针时长与日志", "${settings.benchmarkSeconds} 秒 · " +
-            if (settings.statisticsSeconds == 0) "帧统计关闭" else "每 ${settings.statisticsSeconds} 秒记录",
+        SettingAction(tr(R.string.text_probe_duration_and_logs), tr(R.string.text_1_s, settings.benchmarkSeconds) +
+            if (settings.statisticsSeconds == 0) tr(R.string.text_frame_statistics_off) else tr(R.string.text_log_every_1_seconds, settings.statisticsSeconds),
             onClick = { advanced = true })
-        HorizontalDivider()
-        SettingAction("打开调试工作台", "运行探针、管理配置或者连接 Shizuku", onClick = debug)
+        SettingAction(tr(R.string.text_open_debug_workspace), tr(R.string.text_run_probes_and_manage_configurations), onClick = debug)
     }
-    if (advanced) EditDialog("探针时长与日志", listOf(
-        EditField("探针时长（秒）", settings.benchmarkSeconds.toString(), numeric = true),
-        EditField("帧统计间隔（秒）", settings.statisticsSeconds.toString(), "0 关闭", numeric = true),
+    if (advanced) EditDialog(tr(R.string.text_probe_duration_and_logs), listOf(
+        EditField(tr(R.string.text_probe_duration_seconds), settings.benchmarkSeconds.toString(), numeric = true),
+        EditField(tr(R.string.text_frame_statistics_interval_seconds), settings.statisticsSeconds.toString(), tr(R.string.text_0_disables), numeric = true),
     ), { advanced = false }) { (seconds, interval) ->
         settings.copy(benchmarkSeconds = seconds.toInt(), statisticsSeconds = interval.toInt()).validate().also(save)
     }
@@ -396,7 +492,7 @@ internal data class EditField(val label: String, val initial: String, val hint: 
 
 @Composable
 internal fun EditDialog(title: String, fields: List<EditField>, close: () -> Unit,
-    confirmLabel: String = "保存", submit: (List<String>) -> Unit) {
+    confirmLabel: String = tr(R.string.text_save), submit: (List<String>) -> Unit) {
     val values = remember(fields) { mutableStateListOf<String>().apply { addAll(fields.map(EditField::initial)) } }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
@@ -418,19 +514,24 @@ internal fun EditDialog(title: String, fields: List<EditField>, close: () -> Uni
         confirmButton = {
             TextButton(onClick = {
                 runCatching { submit(values.toList()) }.onSuccess { close() }.onFailure {
-                    error = if (it is NumberFormatException) "请输入有效数字" else it.localizedMessage ?: "请检查配置"
+                    error = if (it is NumberFormatException) tr(R.string.text_enter_a_valid_number) else it.localizedMessage ?: tr(R.string.text_check_the_configuration)
                 }
             }) { Text(confirmLabel) }
         },
-        dismissButton = { TextButton(onClick = close) { Text("取消") } },
+        dismissButton = { TextButton(onClick = close) { Text(tr(R.string.text_cancel)) } },
     )
 }
 
 @Composable
-internal fun SettingsPanel(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsPanel(title: String, action: (@Composable () -> Unit)? = null,
+                           content: @Composable ColumnScope.() -> Unit) {
     Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
+            if (action == null) Text(title, style = MaterialTheme.typography.titleLarge)
+            else Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                action()
+            }
             content()
         }
     }
@@ -458,7 +559,8 @@ internal fun ToggleRow(title: String, detail: String, value: Boolean, onChange: 
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            if (detail.isNotEmpty())
+                Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         Switch(value, onChange)
     }

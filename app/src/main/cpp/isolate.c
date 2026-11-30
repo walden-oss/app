@@ -427,7 +427,7 @@ static void launch_guest(int container, const struct options *options, int gate,
         setenv("USER", options->guest_user, 1);
         setenv("LOGNAME", options->guest_user, 1);
     }
-    setenv("TERM", "dumb", 1);
+    setenv("TERM", "xterm-256color", 1);
     setenv("LANG", "C.UTF-8", 1);
     setenv("container", "workspace-chroot", 1);
     setenv("LD_PRELOAD", "/tmp/libworkspace_guest_exe.so", 1);

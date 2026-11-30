@@ -1,21 +1,40 @@
 package local.workspace.display
 
+import local.workspace.R
+import local.workspace.tr
+
 import android.view.MotionEvent
 import android.view.InputDevice
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.KeyEvent
+import android.view.KeyCharacterMap
+import android.text.InputType
+import android.content.res.Configuration
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import androidx.annotation.Keep
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.viewinterop.AndroidView
 import local.workspace.model.TouchMode
 import local.workspace.model.DisplayPath
+import local.workspace.model.PointerAxes
 import local.workspace.runtime.DesktopSession
 import local.workspace.input.DesktopKeys
+import local.workspace.input.KeyboardLayout
 import local.workspace.input.LocalHardwareInputRouter
 import local.workspace.input.PointerGestures
 import kotlin.concurrent.thread
@@ -26,6 +45,7 @@ private class DesktopSurface(private val onReady: () -> Unit) {
     external fun run(surface: Surface?, socket: String, ahb: String, width: Int, height: Int, hz: Int,
         cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int, guestUid: Int): String
     external fun event(type: Int, action: Int, code: Int, x: Double, y: Double)
+    external fun editText(utf8: ByteArray, preedit: Boolean): Boolean
 
     companion object {
         const val STOP = 0
@@ -41,6 +61,8 @@ private class DesktopSurface(private val onReady: () -> Unit) {
 
 internal class DesktopInputPort {
     var send: ((Int, Int) -> Unit)? = null
+    var releaseCapture: (() -> Boolean)? = null
+    var toggleIme: ((Boolean) -> Boolean)? = null
 
     fun tap(vararg codes: Int) {
         val output = send ?: return
@@ -79,12 +101,23 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
     }
     OutputWindow(settings)
     val keyboard = LocalHardwareInputRouter.current
-    AndroidView(factory = { context ->
+    val options = settings.desktop
+    val ratio = settings.dimensions?.let { (w, h) -> w.toFloat() / h }
+    val surfaceSize = if (options.preserveAspect && ratio != null) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()
+    val insets = if (options.avoidCutout) Modifier.windowInsetsPadding(WindowInsets.displayCutout) else Modifier
+    Box(Modifier.fillMaxSize().then(insets), contentAlignment = Alignment.Center) {
+      AndroidView(factory = { context ->
         object : SurfaceView(context) {
             @Volatile private var disposed = false
             private var running = false
             private var guestWidth = 0
             private var guestHeight = 0
+            private val scrollDirection = if (options.invertScroll) -1 else 1
+            private var shortcutsEnabled = true
+            private var pointerX = Float.NaN
+            private var pointerY = Float.NaN
+            private var buttons = 0
+            private var contactButton = 272
             private val host: DesktopSurface = DesktopSurface {
                 post {
                     if (!disposed) onReady()
@@ -96,9 +129,11 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             }
             private var keyListener: AutoCloseable? = null
             private val gestures = PointerGestures(this, settings.touch == TouchMode.Trackpad,
+                options.pointerSpeed / 100f, options.tapToMove,
                 move = { x, y -> sendMotion(x, y, DesktopSurface.POINTER, 0, 0) },
                 button = { code, down -> host.event(DesktopSurface.BUTTON, if (down) 0 else 1, code, 0.0, 0.0) },
-                scroll = { x, y -> host.event(DesktopSurface.AXIS, 0, 1, x.toDouble(), y.toDouble()) },
+                scroll = { x, y -> host.event(DesktopSurface.AXIS, 0, 1,
+                    x.toDouble() * scrollDirection, y.toDouble() * scrollDirection) },
                 endScroll = { host.event(DesktopSurface.AXIS_STOP, 0, 0, 0.0, 0.0) },
                 toggleToolbar = onToolbarToggle,
             )
@@ -116,7 +151,9 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                     }
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                         if (running || width < 1 || height < 1) return
-                        val (renderWidth, renderHeight) = settings.dimensions ?: (width to height)
+                        val (renderWidth, renderHeight) = settings.dimensions ?: (
+                            (width.toLong() * options.renderScale / 100).coerceIn(64, 8192).toInt() to
+                                (height.toLong() * options.renderScale / 100).coerceIn(64, 8192).toInt())
                         guestWidth = renderWidth
                         guestHeight = renderHeight
                         running = true
@@ -126,7 +163,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                                     renderWidth, renderHeight, settings.refreshHz, settings.frameCapHz, settings.buffers,
                                     settings.acquireFence, true, session.keymap, settings.statisticsSeconds, session.guestUid)
                             } catch (error: Exception) {
-                                error.localizedMessage ?: "Wayland 会话失败"
+                                error.localizedMessage ?: tr(R.string.text_wayland_session_failed)
                             }
                             post { onEnd(result) }
                         }
@@ -140,14 +177,26 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
 
             override fun onAttachedToWindow() {
                 super.onAttachedToWindow()
-                keyListener = keyboard.listen(throughAccessibility = true, handler = keys::handle)
+                keyListener = keyboard.listen(throughAccessibility = true, accessibilityEnabled = { shortcutsEnabled }) { stroke ->
+                    if (stroke.androidCode == KeyEvent.KEYCODE_ESCAPE && stroke.down && stroke.repeat == 0) {
+                        if (hasPointerCapture()) releasePointerCapture()
+                        if (options.pauseShortcutsWithEsc) shortcutsEnabled = false
+                    }
+                    keys.handle(stroke)
+                }
                 input.send = { action, code -> host.event(DesktopSurface.KEY, action, code, 0.0, 0.0) }
+                input.releaseCapture = {
+                    hasPointerCapture().also { if (it) releasePointerCapture() }
+                }
+                input.toggleIme = { manual -> toggleIme(manual) }
             }
 
             override fun onDetachedFromWindow() {
                 keyListener?.close()
                 keyListener = null
                 input.send = null
+                input.releaseCapture = null
+                input.toggleIme = null
                 keys.clear()
                 gestures.cancel()
                 super.onDetachedFromWindow()
@@ -156,6 +205,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
                 super.onWindowFocusChanged(hasWindowFocus)
                 if (!hasWindowFocus) {
+                    if (hasPointerCapture()) releasePointerCapture()
                     keys.clear()
                     gestures.cancel()
                     host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
@@ -175,7 +225,10 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             }
 
             override fun onTouchEvent(event: MotionEvent): Boolean {
-                val mouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
+                val stylus = options.stylusAsMouse && (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
+                    event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER)
+                val mouse = event.isFromSource(InputDevice.SOURCE_MOUSE) || stylus
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) shortcutsEnabled = true
                 if (settings.touch == TouchMode.Disabled && !mouse)
                     return false
                 if (!mouse && (settings.touch == TouchMode.Pointer || settings.touch == TouchMode.Trackpad))
@@ -197,11 +250,110 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                     gestures.sync(event.x, event.y)
                     motion(event, idx, DesktopSurface.POINTER, 0)
                     when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> motion(event, idx, DesktopSurface.BUTTON, 0, 272)
-                        MotionEvent.ACTION_UP -> motion(event, idx, DesktopSurface.BUTTON, 1, 272)
+                        MotionEvent.ACTION_DOWN -> {
+                            contactButton = if (stylus && options.stylusBarrelClick &&
+                                event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0) 273 else 272
+                            motion(event, idx, DesktopSurface.BUTTON, 0, contactButton)
+                            if (event.isFromSource(InputDevice.SOURCE_MOUSE) && options.pointerCapture) {
+                                pointerX = event.x
+                                pointerY = event.y
+                                buttons = event.buttonState
+                                requestPointerCapture()
+                            }
+                        }
+                        MotionEvent.ACTION_UP -> motion(event, idx, DesktopSurface.BUTTON, 1, contactButton)
                     }
                 }
                 return true
+            }
+
+            override fun onPointerCaptureChange(hasCapture: Boolean) {
+                super.onPointerCaptureChange(hasCapture)
+                if (!hasCapture && buttons != 0) {
+                    host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
+                    buttons = 0
+                }
+            }
+
+            private fun toggleIme(manual: Boolean): Boolean {
+                val manager = context.getSystemService(InputMethodManager::class.java)
+                if (!manual && !options.keyboardWithHardware && resources.configuration.keyboard != Configuration.KEYBOARD_NOKEYS)
+                    return false
+                return if (rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true) {
+                    manager.hideSoftInputFromWindow(windowToken, 0)
+                    true
+                } else {
+                    requestFocus()
+                    manager.showSoftInput(this, 0)
+                    true
+                }
+            }
+
+            override fun onCheckIsTextEditor() = true
+
+            override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+                outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                return object : BaseInputConnection(this, false) {
+                    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                        host.editText(text?.toString().orEmpty().toByteArray(), true)
+                        return true
+                    }
+
+                    override fun finishComposingText(): Boolean {
+                        host.editText(byteArrayOf(), true)
+                        return true
+                    }
+
+                    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                        if (!hasWindowFocus()) return false
+                        val committed = text?.toString().orEmpty()
+                        if (host.editText(committed.toByteArray(), false)) return true
+                        val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+                            .getEvents(committed.toCharArray()) ?: return false
+                        for (event in events) KeyboardLayout.byAndroid[event.keyCode]?.let {
+                            host.event(DesktopSurface.KEY, event.action, it.code, 0.0, 0.0)
+                        }
+                        return true
+                    }
+
+                    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                        repeat(beforeLength.coerceIn(0, 80)) { input.tap(14) }
+                        repeat(afterLength.coerceIn(0, 80)) { input.tap(111) }
+                        return true
+                    }
+                }
+            }
+
+            override fun onCapturedPointerEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+                    wheel(event)
+                    return true
+                }
+                val dx = event.x * options.pointerSpeed / 100f
+                val dy = event.y * options.pointerSpeed / 100f
+                pointerX = (pointerX + if (options.pointerAxes == PointerAxes.Swap) dy else dx).coerceIn(0f, width.toFloat())
+                pointerY = (pointerY + when (options.pointerAxes) {
+                    PointerAxes.Swap -> dx
+                    PointerAxes.InvertY -> -dy
+                    PointerAxes.Normal -> dy
+                }).coerceIn(0f, height.toFloat())
+                gestures.sync(pointerX, pointerY)
+                sendMotion(pointerX, pointerY, DesktopSurface.POINTER, 0, 0)
+                for ((mask, linux) in mouseButtons) {
+                    if ((buttons xor event.buttonState) and mask != 0)
+                        sendMotion(pointerX, pointerY, DesktopSurface.BUTTON, if (event.buttonState and mask != 0) 0 else 1, linux)
+                }
+                buttons = event.buttonState
+                return true
+            }
+
+            private val mouseButtons = listOf(MotionEvent.BUTTON_PRIMARY to 272, MotionEvent.BUTTON_SECONDARY to 273,
+                MotionEvent.BUTTON_TERTIARY to 274, MotionEvent.BUTTON_BACK to 275, MotionEvent.BUTTON_FORWARD to 276)
+
+            private fun wheel(event: MotionEvent) {
+                host.event(DesktopSurface.AXIS, 0, 0, -10.0 * scrollDirection * event.getAxisValue(MotionEvent.AXIS_HSCROLL),
+                    -10.0 * scrollDirection * event.getAxisValue(MotionEvent.AXIS_VSCROLL))
             }
 
             override fun onGenericMotionEvent(event: MotionEvent): Boolean {
@@ -210,9 +362,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                         gestures.sync(event.x, event.y)
                         motion(event, 0, DesktopSurface.POINTER, 0)
                     }
-                    MotionEvent.ACTION_SCROLL -> host.event(DesktopSurface.AXIS, 0, 0,
-                        -10.0 * event.getAxisValue(MotionEvent.AXIS_HSCROLL),
-                        -10.0 * event.getAxisValue(MotionEvent.AXIS_VSCROLL))
+                    MotionEvent.ACTION_SCROLL -> wheel(event)
                     MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
                         val code = when (event.actionButton) {
                             MotionEvent.BUTTON_SECONDARY -> 273
@@ -229,5 +379,6 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 return true
             }
         }
-    }, modifier = Modifier.fillMaxSize())
+      }, modifier = surfaceSize)
+    }
 }

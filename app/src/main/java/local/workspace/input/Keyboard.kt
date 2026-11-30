@@ -1,6 +1,10 @@
 package local.workspace.input
 
+import local.workspace.R
+import local.workspace.tr
+
 import android.view.KeyEvent
+import android.view.InputDevice
 import androidx.compose.runtime.staticCompositionLocalOf
 import local.workspace.model.Settings
 
@@ -22,7 +26,7 @@ internal data class SourceKey(val namespace: KeyNamespace, val code: Int) {
 
     val label: String
         get() = keycap?.label ?: when (namespace) {
-            KeyNamespace.Evdev -> "扫描码 $code"
+            KeyNamespace.Evdev -> tr(R.string.text_scan_code_1, code)
             KeyNamespace.Android -> KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_").replace('_', ' ')
         }
 
@@ -41,6 +45,7 @@ internal data class HardwareStroke(
     val deviceName: String,
     val action: Int,
     val repeat: Int,
+    val gamepad: Boolean = false,
 ) {
     val down get() = action == KeyEvent.ACTION_DOWN
     val id get() = Triple(deviceId, physicalCode, androidCode)
@@ -55,7 +60,9 @@ internal data class HardwareStroke(
         if (scan != null) {
             SourceKey(KeyNamespace.Evdev, scan).binding(settings)?.let { return it }
         }
-        return effectiveDefault.takeUnless { KeyboardLayout.byAndroid[androidCode]?.system == true }
+        val fallback = if (settings.desktop.preferScanCodes) effectiveDefault
+            else KeyboardLayout.byAndroid[androidCode]?.code ?: effectiveDefault
+        return fallback.takeUnless { KeyboardLayout.byAndroid[androidCode]?.system == true }
     }
 
     companion object {
@@ -71,7 +78,8 @@ internal data class HardwareStroke(
                 else -> SourceKey(KeyNamespace.Android, event.keyCode)
             }
             return HardwareStroke(source, physical, event.keyCode, event.deviceId,
-                event.device?.takeUnless { it.isVirtual }?.name.orEmpty(), event.action, event.repeatCount)
+                event.device?.takeUnless { it.isVirtual }?.name.orEmpty(), event.action, event.repeatCount,
+                event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK))
         }
 
         private val reservedAndroid = setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_HOME,
@@ -81,18 +89,20 @@ internal data class HardwareStroke(
 
 /** Handles keys before they reach focused Compose controls or Android volume handling. */
 internal class HardwareInputRouter {
-    private data class Listener(val throughAccessibility: Boolean, val handler: (HardwareStroke) -> Boolean)
+    private data class Listener(val throughAccessibility: Boolean, val handler: (HardwareStroke) -> Boolean,
+                                val accessibilityEnabled: () -> Boolean)
     private var listener: Listener? = null
     private val claimed = mutableSetOf<Triple<Int, Int, Int>>()
 
-    fun listen(throughAccessibility: Boolean = false, handler: (HardwareStroke) -> Boolean): AutoCloseable {
-        val registered = Listener(throughAccessibility, handler)
+    fun listen(throughAccessibility: Boolean = false, accessibilityEnabled: () -> Boolean = { true },
+               handler: (HardwareStroke) -> Boolean): AutoCloseable {
+        val registered = Listener(throughAccessibility, handler, accessibilityEnabled)
         listener = registered
         return AutoCloseable { if (listener === registered) listener = null }
     }
 
     fun dispatch(event: KeyEvent, fromAccessibility: Boolean = false): Boolean {
-        val current = listener?.takeIf { !fromAccessibility || it.throughAccessibility }
+        val current = listener?.takeIf { !fromAccessibility || it.throughAccessibility && it.accessibilityEnabled() }
         if (fromAccessibility && current == null) return false
         val stroke = HardwareStroke.from(event) ?: return false
         val id = stroke.id
@@ -119,6 +129,7 @@ internal class DesktopKeys(private val settings: Settings, private val emit: (In
     private val routing = mutableMapOf<Triple<Int, Int, Int>, Int>()
 
     fun handle(stroke: HardwareStroke): Boolean {
+        if (settings.desktop.ignoreGamepad && stroke.gamepad) return true
         if (stroke.down) {
             val output = stroke.target(settings) ?: return false
             if (stroke.repeat == 0 && stroke.id !in routing) {
@@ -137,7 +148,7 @@ internal class DesktopKeys(private val settings: Settings, private val emit: (In
 
 internal data class Keycap(
     val code: Int,
-    val label: String,
+    val rawLabel: String,
     val android: Int,
     val x: Float,
     val y: Float,
@@ -145,7 +156,9 @@ internal data class Keycap(
     val height: Float = 1f,
     val secondary: String = "",
     val system: Boolean = false,
+    val labelResource: Int = 0,
 ) {
+    val label get() = if (labelResource == 0) rawLabel else tr(labelResource)
     val source get() = if (system && android > 0) SourceKey(KeyNamespace.Android, android)
         else SourceKey(KeyNamespace.Evdev, code)
     val displayName get() = if (secondary.isNotEmpty()) "$label $secondary" else label
@@ -159,6 +172,11 @@ internal object KeyboardLayout {
             height: Float = 1f, hint: String = "", system: Boolean = false) {
             keys += Keycap(code, cap, KeyEvent.keyCodeFromString("KEYCODE_$android"),
                 x, y, width, height, hint, system)
+        }
+
+        fun key(code: Int, label: Int, android: String, x: Float, y: Float, system: Boolean) {
+            keys += Keycap(code, "", KeyEvent.keyCodeFromString("KEYCODE_$android"), x, y,
+                system = system, labelResource = label)
         }
 
         fun row(y: Float, x: Float, code: Int, labels: String) =
@@ -232,14 +250,14 @@ internal object KeyboardLayout {
         key(83, ".", "NUMPAD_DOT", 21f, 5.35f)
 
         key(464, "Fn", "FUNCTION", 0f, 0f)
-        key(113, "静音", "VOLUME_MUTE", 0f, 0f, system = true)
-        key(114, "音量减", "VOLUME_DOWN", 0f, 0f, system = true)
-        key(115, "音量加", "VOLUME_UP", 0f, 0f, system = true)
-        key(165, "上一曲", "MEDIA_PREVIOUS", 0f, 0f, system = true)
-        key(164, "播放/暂停", "MEDIA_PLAY_PAUSE", 0f, 0f, system = true)
-        key(163, "下一曲", "MEDIA_NEXT", 0f, 0f, system = true)
-        key(224, "亮度减", "BRIGHTNESS_DOWN", 0f, 0f, system = true)
-        key(225, "亮度加", "BRIGHTNESS_UP", 0f, 0f, system = true)
+        key(113, R.string.text_mute, "VOLUME_MUTE", 0f, 0f, system = true)
+        key(114, R.string.text_volume_down, "VOLUME_DOWN", 0f, 0f, system = true)
+        key(115, R.string.text_volume_up, "VOLUME_UP", 0f, 0f, system = true)
+        key(165, R.string.text_previous_track, "MEDIA_PREVIOUS", 0f, 0f, system = true)
+        key(164, R.string.text_play_pause, "MEDIA_PLAY_PAUSE", 0f, 0f, system = true)
+        key(163, R.string.text_next_track, "MEDIA_NEXT", 0f, 0f, system = true)
+        key(224, R.string.text_brightness_down, "BRIGHTNESS_DOWN", 0f, 0f, system = true)
+        key(225, R.string.text_brightness_up, "BRIGHTNESS_UP", 0f, 0f, system = true)
     }.keys
 
     val ansi = keys.take(104)
@@ -248,16 +266,16 @@ internal object KeyboardLayout {
     val byAndroid = keys.filter { it.android > 0 }.associateBy { it.android }
 
     fun label(code: Int): String = when (code) {
-        0 -> "已忽略"
-        29 -> "左 Ctrl"
-        97 -> "右 Ctrl"
-        42 -> "左 Shift"
-        54 -> "右 Shift"
-        56 -> "左 Alt"
-        100 -> "右 Alt"
-        125 -> "左 Super"
-        126 -> "右 Super"
-        in 71..83, 55, 96, 98 -> byEvdev[code]?.let { "小键盘 ${it.label}" } ?: "键 $code"
-        else -> byEvdev[code]?.label ?: "键 $code"
+        0 -> tr(R.string.text_ignored)
+        29 -> tr(R.string.text_left_ctrl)
+        97 -> tr(R.string.text_right_ctrl)
+        42 -> tr(R.string.text_left_shift)
+        54 -> tr(R.string.text_right_shift)
+        56 -> tr(R.string.text_left_alt)
+        100 -> tr(R.string.text_right_alt)
+        125 -> tr(R.string.text_left_super)
+        126 -> tr(R.string.text_right_super)
+        in 71..83, 55, 96, 98 -> byEvdev[code]?.let { tr(R.string.text_numpad_1, it.label) } ?: tr(R.string.text_key_1_336, code)
+        else -> byEvdev[code]?.label ?: tr(R.string.text_key_1_336, code)
     }
 }

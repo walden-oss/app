@@ -10,6 +10,8 @@ import kotlin.math.hypot
 internal class PointerGestures(
     private val view: View,
     private val relative: Boolean,
+    private val speed: Float,
+    private val tapToMove: Boolean,
     private val move: (Float, Float) -> Unit,
     private val button: (Int, Boolean) -> Unit,
     private val scroll: (Float, Float) -> Unit,
@@ -47,7 +49,7 @@ internal class PointerGestures(
                 cancel()
                 fingers = 1
                 anchor(event.x, event.y)
-                if (!relative) place(event.x, event.y)
+                if (!relative && (tapToMove || x.isNaN())) place(event.x, event.y)
                 else if (x.isNaN() || y.isNaN()) place(view.width / 2f, view.height / 2f)
                 val doubleTap = event.eventTime - lastTap in 1..ViewConfiguration.getDoubleTapTimeout().toLong() &&
                     hypot(event.x - lastTapX, event.y - lastTapY) <= slop * 3
@@ -71,8 +73,8 @@ internal class PointerGestures(
                     view.removeCallbacks(longPress)
                 }
                 if (fingers == 1) {
-                    if (relative) place(x + dx, y + dy)
-                    else place(cx, cy)
+                    if (relative) place(x + dx * speed, y + dy * speed)
+                    else if (moved || tapToMove) place(cx, cy)
                 } else if (event.pointerCount == 2 && fingers == 2 && moved) {
                     scrolling = true
                     scroll(-dx / density, -dy / density)

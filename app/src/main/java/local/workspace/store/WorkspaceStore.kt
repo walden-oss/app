@@ -1,5 +1,8 @@
 package local.workspace.store
 
+import local.workspace.R
+import local.workspace.tr
+
 import android.system.Os
 import android.os.Process
 import android.util.AtomicFile
@@ -122,7 +125,7 @@ internal class WorkspaceStore(files: File) {
 
     @Synchronized
     fun attach(name: String, source: ExternalRootfs): Distribution {
-        require(name.isNotBlank() && name.trim().length <= 80) { "发行版名称须为 1 至 80 个字符" }
+        require(name.isNotBlank() && name.trim().length <= 80) { tr(R.string.text_distribution_name_must_be_1_to_80_characters) }
         val current = distributions().firstOrNull { row ->
             row.external?.let { it.path == source.path && it.user == source.user } == true
         }
@@ -143,8 +146,9 @@ internal class WorkspaceStore(files: File) {
         return entry
     }
 
-    fun import(name: String, archive: InputStream): Distribution {
-        require(name.isNotBlank() && name.length <= 80) { "发行版名称须为 1 至 80 个字符" }
+    fun import(name: String, archive: InputStream, expected: RootfsSource? = null,
+               nameservers: List<String> = emptyList()): Distribution {
+        require(name.isNotBlank() && name.length <= 80) { tr(R.string.text_distribution_name_must_be_1_to_80_characters) }
         val id = UUID.randomUUID().toString()
         val stage = Files.createTempDirectory(distros.toPath(), ".import-")
         try {
@@ -153,19 +157,33 @@ internal class WorkspaceStore(files: File) {
             for (directory in listOf("dev", "tmp", "proc", "root")) {
                 val path = root.resolve(directory)
                 if (!Files.exists(path, NOFOLLOW_LINKS)) Files.createDirectory(path)
-                require(Files.isDirectory(path, NOFOLLOW_LINKS)) { "$directory 须为目录" }
+                require(Files.isDirectory(path, NOFOLLOW_LINKS)) { tr(R.string.text_1_must_be_a_directory, directory) }
             }
             require(listOf("bin/sh", "usr/bin/sh", "bin/bash", "usr/bin/bash").any {
                 Files.exists(root.resolve(it), NOFOLLOW_LINKS)
-            }) { "此归档未包含 Linux 根文件系统的 shell" }
+            }) { tr(R.string.text_archive_does_not_contain_a_linux_shell) }
+            val release = GuestRelease.read(root.toFile())
+            require(expected == null || release?.id == expected.id) { "Downloaded archive does not match its distribution" }
+            if (nameservers.isNotEmpty()) configureDns(root, nameservers)
             installGuestIdentity(root)
             Files.write(stage.resolve("metadata.json"), JSONObject().put("name", name.trim()).toString().toByteArray())
             Files.move(stage, distros.toPath().resolve(id), ATOMIC_MOVE)
-            return Distribution(id, name.trim(), release = GuestRelease.read(File(distros, "$id/rootfs")))
+            return Distribution(id, name.trim(), release = release)
         } finally {
             if (Files.exists(stage, NOFOLLOW_LINKS)) {
                 Files.walk(stage).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
             }
+        }
+    }
+
+    private fun configureDns(root: Path, nameservers: List<String>) {
+        val etc = root.resolve("etc")
+        if (!Files.isDirectory(etc, NOFOLLOW_LINKS)) return
+        val resolv = etc.resolve("resolv.conf")
+        if (Files.isSymbolicLink(resolv)) Files.delete(resolv)
+        if (!Files.exists(resolv, NOFOLLOW_LINKS) ||
+            (Files.isRegularFile(resolv, NOFOLLOW_LINKS) && Files.size(resolv) == 0L)) {
+            Files.writeString(resolv, nameservers.joinToString("\n", postfix = "\n") { "nameserver $it" })
         }
     }
 
@@ -194,17 +212,23 @@ internal class WorkspaceStore(files: File) {
         val gzip = source.read() == 0x1f && source.read() == 0x8b
         source.reset()
         val pendingLinks = mutableListOf<Pair<Path, Path>>()
+        var files = 0
+        var expanded = 0L
         TarArchiveInputStream(if (gzip) GZIPInputStream(source) else source).use { tar ->
             while (true) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val entry = tar.nextEntry ?: break
                 if (entry.name == "." || entry.name == "./") continue
+                require(++files <= 300000 && entry.size in 0..(4L * 1024 * 1024 * 1024 - expanded)) {
+                    "Root filesystem archive exceeds the unpacked size limit"
+                }
+                expanded += entry.size
                 val destination = entryPath(root, entry.name)
                 safeParents(root, destination.parent)
                 when {
                     entry.isDirectory -> {
                         if (!Files.exists(destination, NOFOLLOW_LINKS)) Files.createDirectory(destination)
-                        require(Files.isDirectory(destination, NOFOLLOW_LINKS)) { "目录被其他条目覆盖" }
+                        require(Files.isDirectory(destination, NOFOLLOW_LINKS)) { tr(R.string.text_another_archive_entry_occupies_this_directory) }
                     }
                     entry.isSymbolicLink -> Files.createSymbolicLink(destination, Path.of(entry.linkName))
                     entry.isLink -> pendingLinks += destination to entryPath(root, entry.linkName)
@@ -219,7 +243,7 @@ internal class WorkspaceStore(files: File) {
         for ((destination, origin) in pendingLinks) {
             safeParents(root, destination.parent)
             safeParents(root, origin.parent)
-            require(Files.isRegularFile(origin, NOFOLLOW_LINKS)) { "无效的硬链接目标" }
+            require(Files.isRegularFile(origin, NOFOLLOW_LINKS)) { tr(R.string.text_invalid_hard_link_target) }
             try {
                 Files.createLink(destination, origin)
             } catch (_: FileSystemException) {
@@ -230,7 +254,7 @@ internal class WorkspaceStore(files: File) {
 
     private fun entryPath(root: Path, name: String): Path {
         val relative = Path.of(name)
-        require(!relative.isAbsolute && relative.none { it.toString() == ".." }) { "归档条目越出 rootfs" }
+        require(!relative.isAbsolute && relative.none { it.toString() == ".." }) { tr(R.string.text_archive_entry_escapes_the_root_filesystem) }
         return root.resolve(relative).normalize().also { require(it != root && it.startsWith(root)) }
     }
 
@@ -239,7 +263,7 @@ internal class WorkspaceStore(files: File) {
         for (element in root.relativize(destination)) {
             cursor = cursor.resolve(element)
             if (!Files.exists(cursor, NOFOLLOW_LINKS)) Files.createDirectory(cursor)
-            require(Files.isDirectory(cursor, NOFOLLOW_LINKS)) { "归档目录经过符号链接" }
+            require(Files.isDirectory(cursor, NOFOLLOW_LINKS)) { tr(R.string.text_archive_directory_traverses_a_symbolic_link) }
         }
     }
 

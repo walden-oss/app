@@ -1,17 +1,23 @@
 package local.workspace.model
 
+import local.workspace.R
+import local.workspace.tr
+
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal enum class RuntimeMode(val label: String) {
-    Auto("自动"), Chroot("Chroot"), PRoot("PRoot")
+internal enum class RuntimeMode(private val caption: () -> String) {
+    Auto({ tr(R.string.text_auto) }), Chroot({ "Chroot" }), PRoot({ "PRoot" });
+    val label get() = caption()
 }
-internal enum class DisplayPath(val label: String) {
-    DirectSurface("SurfaceControl 直显"), Egl("EGL"), Software("软件输出"), Headless("无窗口"),
-    Vulkan("Android Vulkan WSI"), VulkanAhb("Android Vulkan AHB 直显"),
+internal enum class DisplayPath(private val caption: () -> String) {
+    DirectSurface({ tr(R.string.text_surfacecontrol_direct_output) }), Egl({ "EGL" }), Software({ tr(R.string.text_software_output) }), Headless({ tr(R.string.text_headless) }),
+    Vulkan({ "Android Vulkan WSI" }), VulkanAhb({ tr(R.string.text_android_vulkan_ahb_direct_output) });
+    val label get() = caption()
 }
-internal enum class TouchMode(val label: String) {
-    Direct("原生触控"), Pointer("模拟触屏"), Disabled("关闭"), Trackpad("触控板")
+internal enum class TouchMode(private val caption: () -> String) {
+    Direct({ tr(R.string.text_direct_touch) }), Pointer({ tr(R.string.text_simulated_touchscreen) }), Disabled({ tr(R.string.text_off) }), Trackpad({ tr(R.string.text_trackpad) });
+    val label get() = caption()
 }
 internal data class ExternalRootfs(val path: String, val user: String, val uid: Int, val home: String,
     val release: GuestRelease? = null)
@@ -50,27 +56,28 @@ internal data class Settings(
     val androidKeyMap: Map<Int, Int> = emptyMap(),
     val mesaPackage: String = "",
     val devices: DevicePreferences = DevicePreferences(),
+    val desktop: DesktopPreferences = DesktopPreferences(),
 ) {
     val dimensions: Pair<Int, Int>?
         get() = resolution.takeUnless { it == "native" }?.split('x')?.let { it[0].toInt() to it[1].toInt() }
 
     fun validate(): Settings {
         require(resolution == "native" || Regex("[1-9][0-9]{0,3}x[1-9][0-9]{0,3}").matches(resolution)) {
-            "分辨率使用 native 或 WIDTHxHEIGHT"
+            tr(R.string.text_use_native_or_widthxheight_for_resolution)
         }
         require(dimensions?.let { (w, h) -> w <= 8192 && h <= 8192 } != false)
-        require(refreshHz in 24..240 && frameCapHz in 0..240 && buffers in 2..8) { "刷新率或缓冲数量超出范围" }
-        require(keyMap.entries.all { (from, to) -> from in 1..767 && to in 0..767 }) { "扫描码超出范围" }
-        require(androidKeyMap.all { (from, to) -> from in 1..65535 && to in 0..767 }) { "Android 键码超出范围" }
-        require(displayModeId >= 0 && benchmarkSeconds in 1..300) { "Android 显示模式或测试时长无效" }
-        require(statisticsSeconds in 0..60) { "帧统计间隔须为 0 至 60 秒" }
-        require(mesaPackage.isEmpty() || mesaPackage.matches(Regex("[0-9a-f]{64}"))) { "驱动包 ID 无效" }
+        require(refreshHz in 24..240 && frameCapHz in 0..240 && buffers in 2..8) { tr(R.string.text_refresh_rate_or_buffer_count_out_of_range) }
+        require(keyMap.entries.all { (from, to) -> from in 1..767 && to in 0..767 }) { tr(R.string.text_scan_code_out_of_range) }
+        require(androidKeyMap.all { (from, to) -> from in 1..65535 && to in 0..767 }) { tr(R.string.text_android_keycode_out_of_range) }
+        require(displayModeId >= 0 && benchmarkSeconds in 1..300) { tr(R.string.text_invalid_android_display_mode_or_test_duration) }
+        require(statisticsSeconds in 0..60) { tr(R.string.text_frame_statistics_interval_must_be_0_to_60_seconds) }
+        require(mesaPackage.isEmpty() || mesaPackage.matches(Regex("[0-9a-f]{64}"))) { tr(R.string.text_invalid_driver_package_id) }
         require(guestEnvironment.all { (name, value) ->
             Regex("[A-Za-z_][A-Za-z_0-9]*").matches(name) && !value.contains('\u0000')
-        }) { "客体环境变量名称或内容无效" }
+        }) { tr(R.string.text_invalid_guest_environment_variable_name_or_value) }
         require(guestHome.startsWith('/') && niriProgram.startsWith('/') && listOf(niriConfig, panvkIcd, mesaEglVendor).all {
             it.isEmpty() || it.startsWith('/')
-        }) { "请使用客体内的绝对路径" }
+        }) { tr(R.string.text_use_absolute_paths_inside_the_guest) }
         require(listOf(guestHome, niriConfig, panvkIcd, mesaEglVendor, niriProgram).none { it.any(Char::isISOControl) })
         return this
     }
@@ -104,11 +111,12 @@ internal data class Settings(
         put("guestEnvironment", JSONObject(guestEnvironment))
         put("mesaPackage", mesaPackage)
         put("devices", devices.encode())
+        put("desktop", desktop.encode())
     }
 
     companion object {
         fun decode(json: JSONObject): Settings {
-            require(json.optInt("schema", 1) == 1) { "不支持此 Workspace 配置版本" }
+            require(json.optInt("schema", 1) == 1) { tr(R.string.text_unsupported_workspace_configuration_version) }
             val keys = json.optJSONObject("keyMap")
             val profiles = json.optJSONArray("probeProfiles")
             val env = json.optJSONObject("guestEnvironment")
@@ -133,6 +141,7 @@ internal data class Settings(
                 env?.keys()?.asSequence()?.associateWith { env.getString(it) }.orEmpty(),
                 androidKeys?.keys()?.asSequence()?.associate { it.toInt() to androidKeys.getInt(it) }.orEmpty(),
                 json.optString("mesaPackage"), DevicePreferences.decode(json.optJSONObject("devices")),
+                DesktopPreferences.decode(json.optJSONObject("desktop")),
             ).validate()
         }
     }

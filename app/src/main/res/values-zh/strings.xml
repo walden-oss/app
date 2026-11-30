@@ -1,0 +1,22 @@
+<resources>
+    <string name="workspace_key_service">Workspace 实体键转发</string>
+    <string name="workspace_key_service_summary">在 Workspace 桌面或键盘映射窗口获得焦点时转发实体按键。</string>
+    <string name="workspace_language">应用语言</string>
+    <string name="workspace_close">关闭</string>
+    <string name="workspace_render_scale">渲染比例</string>
+    <string name="workspace_picture_in_picture">返回主屏幕时进入画中画</string>
+    <string name="workspace_terminal_accessibility_label">Linux 终端</string>
+    <string name="workspace_soft_keyboard">Android 键盘</string>
+    <string name="workspace_back_ime">用返回键切换软键盘</string>
+    <string name="workspace_ime_with_hardware">连接实体键盘时仍允许返回键显示软键盘</string>
+    <string name="workspace_extra_keys_enabled">启用快捷键栏</string>
+    <string name="workspace_rootfs_no_arm64">没有可用的 ARM64 根文件系统</string>
+    <string name="workspace_rootfs_catalog_error">无法加载根文件系统目录</string>
+    <string name="workspace_rootfs_install_error">无法安装根文件系统</string>
+    <string name="workspace_rootfs_archive_limit">归档超出预期大小</string>
+    <string name="workspace_rootfs_incomplete">下载未完成</string>
+    <string name="workspace_rootfs_checksum">无法验证 SHA-256 校验和</string>
+    <string name="workspace_rootfs_format">不支持此 %1$s 归档格式</string>
+    <string name="workspace_rootfs_host">下载重定向异常</string>
+    <string name="workspace_rootfs_http">%1$s 返回 HTTP %2$d</string>
+</resources>

@@ -2,6 +2,7 @@ package local.workspace
 
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,6 +15,7 @@ import local.workspace.ui.WorkspaceScreen
 import local.workspace.input.HardwareInputRouter
 import local.workspace.input.FocusedWorkspaceKeyboard
 import local.workspace.input.LocalHardwareInputRouter
+import local.workspace.terminal.TerminalView
 import local.workspace.ui.workspaceColors
 
 class MainActivity : ComponentActivity() {
@@ -37,6 +39,12 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
         keyboard.dispatch(event) || super.dispatchKeyEvent(event)
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN)
+            (currentFocus as? TerminalView)?.clearWhenOutside(event)
+        return super.dispatchTouchEvent(event)
+    }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)

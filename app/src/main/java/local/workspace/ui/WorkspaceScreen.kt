@@ -1,5 +1,12 @@
 package local.workspace.ui
 
+import local.workspace.R
+import local.workspace.tr
+
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
+import android.util.Rational
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -44,7 +53,6 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -62,6 +71,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import local.workspace.WorkspaceController
@@ -71,11 +83,14 @@ import local.workspace.display.DesktopOutput
 import local.workspace.display.DesktopInputPort
 import local.workspace.model.DisplayPath
 import local.workspace.model.ProbePreset
+import local.workspace.model.ToolbarEdge
 import local.workspace.runtime.DesktopSession
+import local.workspace.terminal.TerminalPane
 
-private enum class Page(val label: String, val icon: ImageVector) {
-    Home("工作台", Icons.Default.Home), Containers("容器", Icons.AutoMirrored.Filled.List),
-    Settings("设置", Icons.Default.Settings), Debug("调试", Icons.Default.Build)
+private enum class Page(private val caption: () -> String, val icon: ImageVector) {
+    Home({ tr(R.string.text_workspace) }, Icons.Default.Home), Containers({ tr(R.string.text_containers) }, Icons.AutoMirrored.Filled.List),
+    Settings({ tr(R.string.text_settings) }, Icons.Default.Settings), Debug({ tr(R.string.text_debug) }, Icons.Default.Build);
+    val label get() = caption()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,8 +105,31 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         val current = checkNotNull(desktop)
         val close = { controller.stop(); desktop = null }
         val input = remember(current) { DesktopInputPort() }
-        var extraKeys by remember(current) { mutableStateOf(false) }
+        val options = current.settings.desktop
+        var extraKeys by remember(current) { mutableStateOf(options.toolbarInitiallyVisible) }
+        val toggleKeys = { if (options.toolbarEnabled) extraKeys = !extraKeys }
         var started by remember(current) { mutableStateOf(false) }
+        val activity = LocalContext.current as? ComponentActivity
+        var inPictureInPicture by remember(activity) { mutableStateOf(activity?.isInPictureInPictureMode == true) }
+        DisposableEffect(activity, current) {
+            val listener = androidx.core.util.Consumer<androidx.core.app.PictureInPictureModeChangedInfo> {
+                inPictureInPicture = it.isInPictureInPictureMode
+            }
+            activity?.addOnPictureInPictureModeChangedListener(listener)
+            val supported = activity?.packageManager?.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) == true
+            if (supported && options.pictureInPicture) {
+                val dimensions = current.settings.dimensions
+                val ratio = dimensions?.let { Rational(it.first, it.second) } ?: Rational(16, 9)
+                activity?.setPictureInPictureParams(PictureInPictureParams.Builder()
+                    .setAspectRatio(if (ratio.toFloat() in .42f..2.38f) ratio else Rational(16, 9))
+                    .setAutoEnterEnabled(true).build())
+            }
+            onDispose {
+                activity?.removeOnPictureInPictureModeChangedListener(listener)
+                if (supported && options.pictureInPicture)
+                    activity?.setPictureInPictureParams(PictureInPictureParams.Builder().setAutoEnterEnabled(false).build())
+            }
+        }
         LaunchedEffect(started, state.running) {
             if (started && !state.running) desktop = null
         }
@@ -101,9 +139,12 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 runCatching { current.close() }
             }
         }
-        BackHandler(onBack = close)
+        BackHandler {
+            if (input.releaseCapture?.invoke() != true &&
+                (!options.backShowsKeyboard || input.toggleIme?.invoke(false) != true)) close()
+        }
         Box(Modifier.fillMaxSize()) {
-            DesktopOutput(current, input, { extraKeys = !extraKeys }, {
+            DesktopOutput(current, input, toggleKeys, {
                 controller.startDesktop(current)
                 started = true
             }) {
@@ -111,8 +152,18 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 if (!started) controller.message(it)
                 desktop = null
             }
-            DesktopControls(input, extraKeys, { extraKeys = !extraKeys }, close,
-                Modifier.align(Alignment.TopEnd).padding(14.dp))
+            if (!inPictureInPicture) DesktopControls(extraKeys, toggleKeys.takeIf { options.toolbarEnabled }, { input.toggleIme?.invoke(true) },
+                close, Modifier.align(Alignment.TopEnd).padding(14.dp))
+            if (extraKeys && options.toolbarEnabled && !inPictureInPicture) {
+                val position = when (options.toolbarEdge) {
+                    ToolbarEdge.Top -> Alignment.TopCenter
+                    ToolbarEdge.Bottom -> Alignment.BottomCenter
+                    ToolbarEdge.Left -> Alignment.CenterStart
+                    ToolbarEdge.Right -> Alignment.CenterEnd
+                }
+                ExtraKeys(input, options.toolbarEdge, options.toolbarOpacity / 100f,
+                    Modifier.align(position).padding(14.dp))
+            }
         }
         return
     }
@@ -124,7 +175,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 graphics = false
             }
             TextButton(onClick = { graphics = false }, Modifier.align(Alignment.TopEnd).padding(36.dp)) {
-                Text("停止显示探针")
+                Text(tr(R.string.text_stop_display_probe))
             }
         }
         return
@@ -159,12 +210,12 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                             ) {
                                 Box(contentAlignment = Alignment.Center) { SettingGlyph(SettingSection.Linux, Modifier.size(20.dp)) }
                             }
-                            Text("Wayland Workspace", style = MaterialTheme.typography.titleLarge)
+                            Text(tr(R.string.workspace_app_name), style = MaterialTheme.typography.titleLarge)
                         }
                     },
                     navigationIcon = {
                         if (showBack) IconButton(onClick = ::back) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, tr(R.string.text_back))
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -198,7 +249,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                             item {
                                 Text(
                                     when {
-                                        keyboardOpen -> "键盘映射"
+                                        keyboardOpen -> tr(R.string.text_keyboard_mapping)
                                         showSectionBack -> checkNotNull(section).title
                                         else -> page.label
                                     },
@@ -211,7 +262,9 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                                         shape = MaterialTheme.shapes.large) {
                                         Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Text(status, Modifier.weight(1f))
-                                            TextButton(onClick = { controller.message(null) }) { Text("关闭") }
+                                            IconButton(onClick = { controller.message(null) }) {
+                                                Icon(Icons.Default.Close, tr(R.string.workspace_close))
+                                            }
                                         }
                                     }
                                 }
@@ -245,22 +298,35 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
 }
 
 @Composable
-private fun DesktopControls(input: DesktopInputPort, expanded: Boolean, toggle: () -> Unit, close: () -> Unit,
+private fun DesktopControls(expanded: Boolean, toggle: (() -> Unit)?, keyboard: () -> Unit, close: () -> Unit,
     modifier: Modifier) {
     Surface(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(19.dp)) {
-        Column(Modifier.padding(horizontal = 6.dp)) {
-            Row(Modifier.align(Alignment.End)) {
-                TextButton(onClick = toggle) { Text(if (expanded) "收起按键" else "快捷键") }
-                TextButton(onClick = close) { Text("结束桌面") }
+        Row(Modifier.padding(horizontal = 6.dp)) {
+            if (toggle != null) TextButton(onClick = toggle) { Text(if (expanded) tr(R.string.text_hide_extra_keys) else tr(R.string.text_extra_keys)) }
+            val imeLabel = tr(R.string.workspace_soft_keyboard)
+            IconButton(onClick = keyboard, modifier = Modifier.semantics { contentDescription = imeLabel }) {
+                Box(Modifier.size(22.dp)) {
+                    SettingGlyph(SettingSection.Input, Modifier.fillMaxSize())
+                }
             }
-            if (expanded) FlowRow(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                val keys = listOf("Esc" to 1, "Tab" to 15, "Super" to 125, "←" to 105, "↑" to 103,
-                    "↓" to 108, "→" to 106, "Enter" to 28)
-                for ((label, code) in keys) TextButton(onClick = { input.tap(code) }) { Text(label) }
-                TextButton(onClick = { input.tap(29, 46) }) { Text("Ctrl+C") }
-            }
+            TextButton(onClick = close) { Text(tr(R.string.text_end_desktop)) }
         }
+    }
+}
+
+@Composable
+private fun ExtraKeys(input: DesktopInputPort, edge: ToolbarEdge, opacity: Float, modifier: Modifier) {
+    val keys: @Composable () -> Unit = {
+        val keys = listOf("Esc" to 1, "Tab" to 15, "Super" to 125, "←" to 105, "↑" to 103,
+            "↓" to 108, "→" to 106, "Enter" to 28)
+        for ((label, code) in keys) TextButton(onClick = { input.tap(code) }) { Text(label) }
+        TextButton(onClick = { input.tap(29, 46) }) { Text("Ctrl+C") }
+    }
+    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = opacity),
+        shape = RoundedCornerShape(19.dp)) {
+        if (edge == ToolbarEdge.Left || edge == ToolbarEdge.Right) Column(content = { keys() })
+        else FlowRow(horizontalArrangement = Arrangement.spacedBy(3.dp), content = { keys() })
     }
 }
 
@@ -273,18 +339,19 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
             Row(Modifier.fillMaxWidth().padding(25.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(state.selected?.name ?: "运行 Linux", style = MaterialTheme.typography.headlineMedium)
+                    Text(state.selected?.name ?: tr(R.string.text_run_linux), style = MaterialTheme.typography.headlineMedium)
                     if (state.selected == null) {
-                        Text("导入发行版后，可以独立启动桌面或终端。", style = MaterialTheme.typography.bodyLarge)
-                        Button(onClick = onContainers) { Text("打开容器管理") }
+                        Button(onClick = onContainers) { Text(tr(R.string.text_open_containers)) }
                     } else {
-                        val condition = if (state.running) "会话正在运行" else "可以启动会话"
-                        val runtime = if (state.selected.chrootOnly) "仅 Chroot" else state.settings.runtime.label
-                        Text("$runtime · $condition", style = MaterialTheme.typography.bodyLarge)
-                        if (state.running) FilledTonalButton(onClick = controller::stop) { Text("停止会话") }
+                        if (!state.running) Row(horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text(tr(R.string.text_ready), style = MaterialTheme.typography.labelLarge)
+                        }
+                        if (state.running) FilledTonalButton(onClick = controller::stop) { Text(tr(R.string.text_stop_session)) }
                         else FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = onDesktop) { Text("启动 Niri 桌面") }
-                            FilledTonalButton(onClick = { controller.start() }) { Text("启动终端") }
+                            Button(onClick = onDesktop) { Text(tr(R.string.text_start_niri_desktop)) }
+                            FilledTonalButton(onClick = { controller.start() }) { Text(tr(R.string.text_open_terminal)) }
                         }
                     }
                 }
@@ -296,8 +363,8 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val count = state.settings.keyMap.size + state.settings.androidKeyMap.size
             val display = "${state.settings.refreshHz} Hz · " +
-                state.settings.resolution.takeUnless { it == "native" }?.replace("x", " × ").orEmpty().ifBlank { "原生分辨率" }
-            val input = if (count == 0) "设置实体键和触控方式" else "$count 条实体键映射"
+                state.settings.resolution.takeUnless { it == "native" }?.replace("x", " × ").orEmpty().ifBlank { tr(R.string.text_native_resolution) }
+            val input = if (count == 0) tr(R.string.text_hardware_keys_and_touch_controls) else tr(R.string.text_1_hardware_key_mappings, count)
             if (maxWidth >= 580.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     QuickSetting(SettingSection.Display, display, Modifier.weight(1f), onSettings)
@@ -308,7 +375,8 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
                 QuickSetting(SettingSection.Input, input, Modifier.fillMaxWidth(), onSettings)
             }
         }
-        if (state.running || state.logs.isNotEmpty()) Terminal(state, controller)
+        if (state.terminal != null) TerminalPane(state.terminal)
+        else if (state.logs.isNotEmpty()) SessionLog(state.logs)
     }
 }
 
@@ -330,19 +398,14 @@ private fun QuickSetting(section: SettingSection, detail: String, modifier: Modi
 }
 
 @Composable
-private fun Terminal(state: WorkspaceState, controller: WorkspaceController) {
-    var input by rememberSaveable { mutableStateOf("") }
+private fun SessionLog(logs: String) {
     val scroll = rememberScrollState()
-    LaunchedEffect(state.logs.length) { scroll.scrollTo(scroll.maxValue) }
+    LaunchedEffect(logs.length) { scroll.scrollTo(scroll.maxValue) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SelectionContainer {
-                Text(state.logs, Modifier.fillMaxWidth().height(210.dp).verticalScroll(scroll),
+                Text(logs, Modifier.fillMaxWidth().height(210.dp).verticalScroll(scroll),
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-            }
-            if (state.running) Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(input, { input = it }, Modifier.weight(1f), label = { Text("命令") }, singleLine = true)
-                TextButton(onClick = { controller.send(input); input = "" }, enabled = input.isNotBlank()) { Text("发送") }
             }
         }
     }
@@ -353,14 +416,12 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController) {
     var name by rememberSaveable { mutableStateOf("") }
     var naming by rememberSaveable { mutableStateOf(false) }
     var attaching by rememberSaveable { mutableStateOf(false) }
+    var downloading by rememberSaveable { mutableStateOf(false) }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { controller.importRootfs(it, name) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        SettingsPanel("发行版") {
-            if (state.distributions.isEmpty()) {
-                Text("导入 ARM64 根文件系统后即可启动 Linux。", style = MaterialTheme.typography.bodyMedium)
-            }
+        SettingsPanel(tr(R.string.text_distribution)) {
             for (distribution in state.distributions) {
                 val selected = distribution == state.selected
                 Surface(onClick = { controller.select(distribution) }, modifier = Modifier.fillMaxWidth(),
@@ -377,32 +438,34 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController) {
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             distribution.external?.let {
-                                Text("仅 Chroot · ${it.user} · ${it.path}",
+                                Text(tr(R.string.text_chroot_only_1_2, it.user, it.path),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        if (selected) Text("当前使用", style = MaterialTheme.typography.labelMedium)
+                        if (selected) Text(tr(R.string.text_active), style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { naming = true }, enabled = !state.importing) { Text("导入发行版") }
-                FilledTonalButton(onClick = { attaching = true }, enabled = !state.importing) { Text("连接现有 rootfs") }
+                Button(onClick = { downloading = true }, enabled = !state.running && !state.importing) { Text(tr(R.string.text_download_a_distribution)) }
+                FilledTonalButton(onClick = { naming = true }, enabled = !state.running && !state.importing) { Text(tr(R.string.text_import_local_archive)) }
+                TextButton(onClick = { attaching = true }, enabled = !state.running && !state.importing) { Text(tr(R.string.text_link_existing_root_filesystem)) }
             }
-            if (state.importing) CircularProgressIndicator()
+            if (state.importing && state.rootfs.downloading == null) CircularProgressIndicator()
         }
     }
-    if (naming) EditDialog("导入发行版", listOf(EditField("发行版名称", name, "接下来选择 tar 或 tar.gz 文件")),
-        { naming = false }, confirmLabel = "选择文件") { (value) ->
-        require(value.trim().length in 1..80) { "请输入 1 至 80 个字符" }
+    if (downloading) RootfsDownloadDialog(state, controller) { downloading = false }
+    if (naming) EditDialog(tr(R.string.text_import_distribution), listOf(EditField(tr(R.string.text_distribution_name), name, tr(R.string.text_choose_a_tar_or_tar_gz_file))),
+        { naming = false }, confirmLabel = tr(R.string.text_choose_file)) { (value) ->
+        require(value.trim().length in 1..80) { tr(R.string.text_enter_1_to_80_characters) }
         name = value.trim()
         open.launch(arrayOf("*/*"))
     }
-    if (attaching) EditDialog("连接现有 rootfs", listOf(
-        EditField("发行版名称", "Fedora"),
-        EditField("rootfs 路径", "/data/local/fedora-chroot/rootfs", "支持 /data/local 下的 Linux 根文件系统"),
-        EditField("Linux 用户名", "w57736e", "使用现有非 root 账号 · 仅 Chroot"),
-    ), { attaching = false }, confirmLabel = "连接") { (label, path, user) ->
+    if (attaching) EditDialog(tr(R.string.text_link_existing_root_filesystem), listOf(
+        EditField(tr(R.string.text_distribution_name), "Fedora"),
+        EditField(tr(R.string.text_root_filesystem_path), "/data/local/fedora-chroot/rootfs", tr(R.string.text_linux_root_filesystem_under_data_local)),
+        EditField(tr(R.string.text_linux_username), "w57736e", tr(R.string.text_use_an_existing_non_root_account_chroot_only)),
+    ), { attaching = false }, confirmLabel = tr(R.string.text_connect)) { (label, path, user) ->
         controller.attachRootfs(label, path, user)
     }
 }
@@ -437,7 +500,7 @@ private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGrap
     }
     var preset by remember(state.settings.retainedProbeProfiles) { mutableStateOf(0) }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        SettingsPanel("显示探针") {
+        SettingsPanel(tr(R.string.text_display_probe)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (path in DisplayPath.entries) {
                     FilterChip(state.settings.display == path, onClick = {
@@ -445,35 +508,31 @@ private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGrap
                     }, label = { Text(path.label) })
                 }
             }
-            Button(onClick = onGraphics, enabled = state.settings.display != DisplayPath.Headless) { Text("运行显示探针") }
+            Button(onClick = onGraphics, enabled = state.settings.display != DisplayPath.Headless) { Text(tr(R.string.text_run_display_probe)) }
         }
-        SettingsPanel("配置") {
+        SettingsPanel(tr(R.string.text_configuration)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = { importConfig.launch(arrayOf("application/json", "text/plain")) }) { Text("导入配置") }
-                FilledTonalButton(onClick = { exportConfig.launch("workspace.json") }) { Text("导出配置") }
+                FilledTonalButton(onClick = { importConfig.launch(arrayOf("application/json", "text/plain")) }) { Text(tr(R.string.text_import_configuration)) }
+                FilledTonalButton(onClick = { exportConfig.launch("workspace.json") }) { Text(tr(R.string.text_export_configuration)) }
             }
             val profiles = state.settings.retainedProbeProfiles
             if (profiles.isNotEmpty()) {
-                Choose("Probe 配置", preset, profiles.indices.toList(), { ProbePreset(profiles[it]).label }) { preset = it }
+                Choose(tr(R.string.text_probe_configurations), preset, profiles.indices.toList(), { ProbePreset(profiles[it]).label }) { preset = it }
                 val entry = ProbePreset(profiles[preset])
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilledTonalButton(onClick = { controller.applyPreset(preset) }) { Text("应用配置") }
+                    FilledTonalButton(onClick = { controller.applyPreset(preset) }) { Text(tr(R.string.text_apply_configuration)) }
                     Button(onClick = {
                         if (entry.isGuest) onGuestPreset(preset) else {
                             controller.applyPreset(preset)
                             onGraphics()
                         }
-                    }, enabled = !entry.isGuest || (state.selected != null && !state.running)) { Text("运行配置") }
+                    }, enabled = !entry.isGuest || (state.selected != null && !state.running)) { Text(tr(R.string.text_run_configuration)) }
                 }
             }
         }
-        SettingsPanel("Shizuku 桥接") {
-            Text(state.shizuku, style = MaterialTheme.typography.bodyMedium)
-            FilledTonalButton(onClick = controller::shizuku) { Text("连接 Shizuku") }
-        }
-        if (state.logs.isNotBlank()) SettingsPanel("会话日志") {
-            Terminal(state, controller)
-            TextButton(onClick = { exportLog.launch("workspace-session.log") }) { Text("导出日志") }
+        if (state.logs.isNotBlank()) SettingsPanel(tr(R.string.text_session_log)) {
+            SessionLog(state.logs)
+            TextButton(onClick = { exportLog.launch("workspace-session.log") }) { Text(tr(R.string.text_export_log)) }
         }
     }
 }

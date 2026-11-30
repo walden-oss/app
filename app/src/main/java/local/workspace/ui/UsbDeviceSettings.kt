@@ -1,64 +1,50 @@
 package local.workspace.ui
 
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.hardware.usb.UsbManager
+import local.workspace.R
+import local.workspace.tr
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import local.workspace.bridge.UsbAccess
+import local.workspace.model.DevicePreferences
 
 @Composable
-internal fun UsbDeviceSettings(selected: String, select: (String) -> Unit) {
-    val context = LocalContext.current
-    val manager = context.getSystemService(UsbManager::class.java) ?: return
-    val action = context.packageName + ".USB_BRIDGE_PERMISSION"
-    var refresh by remember { mutableIntStateOf(0) }
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) { refresh++ }
-        }
-        val filter = IntentFilter(action).apply {
-            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
-            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
-        }
-        context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        onDispose { context.unregisterReceiver(receiver) }
-    }
-    val devices = remember(refresh) { manager.deviceList.values.sortedBy { it.deviceId } }
-    SettingsPanel("USB 外设") {
+internal fun UsbDeviceSettings(preferences: DevicePreferences, usb: UsbAccess, save: (DevicePreferences) -> Unit) {
+    val devices by usb.devices.collectAsState()
+    SettingsPanel(tr(R.string.text_usb_devices), action = {
+        IconButton(onClick = usb::refresh) { Icon(Icons.Default.Refresh, tr(R.string.text_refresh_devices)) }
+    }) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected.isEmpty(), { select("") }, label = { Text("关闭") })
-            for (device in devices) {
-                val label = device.productName ?: "%04x:%04x".format(device.vendorId, device.productId)
-                FilterChip(selected == device.deviceName, { select(device.deviceName) }, label = { Text(label) })
+            FilterChip(!preferences.usbAuto && preferences.usbDevice.isEmpty(),
+                { save(preferences.copy(usbAuto = false, usbDevice = "")) }, label = { Text(tr(R.string.text_off)) })
+            FilterChip(preferences.usbAuto, { save(preferences.copy(usbAuto = true, usbDevice = "")) },
+                label = { Text(tr(R.string.text_auto)) })
+            for (device in devices.filterNot { it.input }) {
+                FilterChip(!preferences.usbAuto && preferences.usbDevice == device.path,
+                    { save(preferences.copy(usbAuto = false, usbDevice = device.path)) }, label = { Text(device.label) },
+                    leadingIcon = if (device.allowed) { { Icon(Icons.Default.Check, tr(R.string.text_authorized)) } } else null)
             }
         }
-        val device = devices.firstOrNull { it.deviceName == selected }
-        if (device != null) {
-            val authorized = remember(device, refresh) { manager.hasPermission(device) }
-            if (!authorized) TextButton(onClick = {
-                val request = PendingIntent.getBroadcast(context, device.deviceId,
-                    Intent(action).setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE)
-                manager.requestPermission(device, request)
-            }) { Text("通过 Android 授权此设备") }
-            else Text("已授权。客体可在下次会话中领取设备描述符。", style = MaterialTheme.typography.bodySmall)
-        } else if (devices.isEmpty()) {
-            Text("当前没有枚举到 USB 外设。", style = MaterialTheme.typography.bodySmall)
+        if (preferences.usbAuto) Text(tr(R.string.text_request_android_permission_when_a_usb_device_connects), style = MaterialTheme.typography.bodySmall)
+        val selected = devices.firstOrNull { it.path == preferences.usbDevice }
+        if (selected != null && !selected.allowed) {
+            TextButton(onClick = { usb.request(selected.path) }) { Text(tr(R.string.text_authorize_this_device)) }
         }
-        TextButton(onClick = { refresh++ }) { Text("刷新设备") }
+        for (device in devices.filter { it.input }) {
+            Text(tr(R.string.text_1_connected, device.label), style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

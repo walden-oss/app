@@ -1,5 +1,8 @@
 package local.workspace.ui
 
+import local.workspace.R
+import local.workspace.tr
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
@@ -7,11 +10,18 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,13 +32,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import local.workspace.bridge.AudioRoutes
+import local.workspace.bridge.UsbAccess
 import local.workspace.model.DevicePreferences
 import local.workspace.model.SpeakerMode
 
 @Composable
-internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, connectShizuku: () -> Unit,
+internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, authorized: Boolean,
+    usb: UsbAccess, connectShizuku: () -> Unit,
     save: (DevicePreferences) -> Unit) {
     val context = LocalContext.current
     val current by rememberUpdatedState(preferences)
@@ -39,32 +53,44 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, con
     }
     val bluetooth = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         bluetoothAllowed = granted
-        denied = if (granted) "" else "Android 未授权蓝牙状态"
+        denied = if (granted) "" else tr(R.string.text_bluetooth_permission_denied)
     }
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) update(current.copy(microphone = true))
-        denied = if (granted) "" else "Android 未授权麦克风"
+        denied = if (granted) "" else tr(R.string.text_microphone_permission_denied)
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) update(current.copy(camera = true))
-        denied = if (granted) "" else "Android 未授权相机"
+        denied = if (granted) "" else tr(R.string.text_camera_permission_denied)
     }
 
-    SettingsPanel("Android 状态") {
-        ToggleRow("发布 Wi‑Fi、蓝牙和 USB 状态", "会话内只读 IPC，Android 管理连接与开关", preferences.status) {
-            save(preferences.copy(status = it))
-        }
-        HorizontalDivider()
-        ToggleRow("接入桌面网络和蓝牙面板", "用只读 D‑Bus 状态接入 Noctalia 的原生界面", preferences.noctalia) {
-            save(preferences.copy(noctalia = it))
-        }
-        if (!bluetoothAllowed) TextButton(onClick = { bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) }) {
-            Text("授权读取蓝牙状态")
+    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer, shape = MaterialTheme.shapes.large) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (authorized) Icon(Icons.Default.Check, contentDescription = tr(R.string.text_authorized))
+            else SettingGlyph(SettingSection.Diagnostics, Modifier.size(22.dp))
+            Text(shizuku, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            if (!authorized) TextButton(onClick = connectShizuku) { Text(tr(R.string.text_connect_shizuku)) }
         }
     }
-    SettingsPanel("音频与相机") {
-        Text("扬声器", style = MaterialTheme.typography.titleSmall)
-        Text("自动模式在 Chroot 启用音频输出。PRoot 可手动开启。", style = MaterialTheme.typography.bodySmall)
+    SettingsPanel(tr(R.string.text_status_sync)) {
+        ToggleRow(tr(R.string.text_wi_fi_bluetooth_and_usb), tr(R.string.text_read_only_status), preferences.status) {
+            save(preferences.copy(status = it))
+        }
+        ToggleRow(tr(R.string.text_noctalia_panels), "", preferences.noctalia) {
+            save(preferences.copy(noctalia = it))
+        }
+        ToggleRow(tr(R.string.text_proot_system_statistics), tr(R.string.text_cpu_memory_and_load), preferences.syncStats) {
+            save(preferences.copy(syncStats = it))
+        }
+        if (!bluetoothAllowed) TextButton(onClick = { bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) }) {
+            Text(tr(R.string.text_authorize_bluetooth_status))
+        }
+    }
+    SettingsPanel(tr(R.string.text_audio_and_camera)) {
+        Text(tr(R.string.text_speakers), style = MaterialTheme.typography.titleSmall)
+        Text(tr(R.string.text_auto_enables_playback_in_chroot_proot_can_be_enabled_manually), style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (mode in SpeakerMode.entries) {
                 FilterChip(preferences.speaker == mode, { save(preferences.copy(speaker = mode)) },
@@ -73,28 +99,21 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, con
         }
         if (preferences.speaker != SpeakerMode.Disabled)
             AudioRouteChoices(true, preferences.audioOutput) { save(preferences.copy(audioOutput = it)) }
-        HorizontalDivider()
-        ToggleRow("麦克风", "桌面在前台时可用，启用后客体可选择 Workspace PipeWire 输入", preferences.microphone) {
+        ToggleRow(tr(R.string.text_microphone), tr(R.string.text_capture_while_the_desktop_is_in_the_foreground), preferences.microphone) {
             if (!it) save(preferences.copy(microphone = false))
             else microphone.launch(Manifest.permission.RECORD_AUDIO)
         }
         if (preferences.microphone) AudioRouteChoices(false, preferences.audioInput) { save(preferences.copy(audioInput = it)) }
-        HorizontalDivider()
-        ToggleRow("相机", "通过会话 IPC 捕获 JPEG 或 MJPEG", preferences.camera) {
+        ToggleRow(tr(R.string.text_camera), "JPEG / MJPEG", preferences.camera) {
             if (!it) save(preferences.copy(camera = false))
             else camera.launch(Manifest.permission.CAMERA)
         }
-        Text("更改在下次启动桌面时生效。", style = MaterialTheme.typography.bodySmall)
+        Text(tr(R.string.text_applies_the_next_time_the_desktop_starts), style = MaterialTheme.typography.bodySmall)
         if (denied.isNotEmpty()) Text(denied, color = MaterialTheme.colorScheme.error)
     }
-    SettingsPanel("PRoot 系统统计") {
-        Text(shizuku, style = MaterialTheme.typography.bodyMedium)
-        Text("授权 Shizuku 读取 Android CPU、内存与负载计数。", style = MaterialTheme.typography.bodySmall)
-        TextButton(onClick = connectShizuku) { Text("连接 Shizuku") }
-    }
-    UsbDeviceSettings(preferences.usbDevice) { save(preferences.copy(usbDevice = it)) }
-    SettingsPanel("共享剪贴板") {
-        ToggleRow("同步纯文本", "桌面在前台时双向同步 Android 与 Niri，过滤受保护内容", preferences.clipboard) {
+    UsbDeviceSettings(preferences, usb, save)
+    SettingsPanel(tr(R.string.text_shared_clipboard)) {
+        ToggleRow(tr(R.string.text_sync_plain_text), tr(R.string.text_sync_plain_text_between_android_and_niri_while_the_desktop_is_in), preferences.clipboard) {
             save(preferences.copy(clipboard = it))
         }
     }
@@ -120,16 +139,16 @@ private fun AudioRouteChoices(output: Boolean, selected: Int, select: (Int) -> U
         onDispose { audio.unregisterAudioDeviceCallback(callback) }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected == 0, { select(0) }, label = { Text("Android 默认") })
+        FilterChip(selected == 0, { select(0) }, label = { Text(tr(R.string.text_android_default)) })
         for (device in devices) FilterChip(device.id == selected, { select(device.id) },
             label = { Text(AudioRoutes.label(device)) })
     }
     if (selected != 0 && devices.none { it.id == selected })
-        Text("所选音频路由已断开", color = MaterialTheme.colorScheme.error)
+        Text(tr(R.string.text_selected_audio_route_disconnected), color = MaterialTheme.colorScheme.error)
     else if (output) {
         if (selected == 0 && defaultMedia.isNotEmpty())
-            Text("当前系统媒体路由 · ${defaultMedia.joinToString("、", transform = AudioRoutes::label)}",
+            Text(tr(R.string.text_current_media_route_1, defaultMedia.joinToString("、", transform = AudioRoutes::label)),
                 style = MaterialTheme.typography.bodySmall)
-        Text("输出保留左、右声道，内置扬声器组由 Android 混音。", style = MaterialTheme.typography.bodySmall)
+        Text(tr(R.string.text_stereo_is_preserved_android_mixes_the_built_in_speaker_array), style = MaterialTheme.typography.bodySmall)
     }
 }

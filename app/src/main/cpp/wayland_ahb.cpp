@@ -135,10 +135,10 @@ struct WaylandAhb::Impl {
         setTarget(nullptr, 0, 0);
     }
 
-    void setTarget(ANativeWindow* target, int w, int h) {
+    void setTarget(ANativeWindow* target, int w, int h, bool resize = false) {
         width = w;
         height = h;
-        if (target == window && layer) return;
+        if (target == window && layer && !resize) return;
         if (layer) {
             auto* change = ASurfaceTransaction_create();
             ASurfaceTransaction_reparent(change, layer, nullptr);
@@ -323,8 +323,9 @@ WaylandAhb::WaylandAhb(wl_display* display, ANativeWindow* window, int width, in
     : impl(std::make_unique<Impl>(display, window, width, height, image_limit, acquire, guest)) {}
 WaylandAhb::~WaylandAhb() = default;
 
-void WaylandAhb::setTarget(ANativeWindow* window, int width, int height) {
-    impl->setTarget(window, width, height);
+void WaylandAhb::setTarget(ANativeWindow* window, int width, int height, bool resize) {
+    // Release the last presented buffer before the guest recreates its swapchain.
+    impl->setTarget(window, width, height, resize);
 }
 
 bool WaylandAhb::start(const std::string& path) {

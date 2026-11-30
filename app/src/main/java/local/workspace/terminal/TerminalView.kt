@@ -34,8 +34,7 @@ import local.workspace.tr
 internal fun TerminalPane(terminal: TerminalBuffer) {
     val revision by terminal.revision.collectAsState()
     val colors = MaterialTheme.colorScheme
-    val palette = TerminalPalette(colors.surfaceContainerHigh.toArgb(), colors.onSurface.toArgb(),
-        colors.outlineVariant.toArgb(), colors.primary.toArgb())
+    val palette = TerminalPalette(colors.surfaceContainerHigh.toArgb(), colors.onSurface.toArgb(), colors.primary.toArgb())
     key(terminal) {
         AndroidView(factory = { TerminalView(it, terminal) }, modifier = Modifier.fillMaxWidth().height(340.dp),
             update = { it.update(revision, palette) })
@@ -56,7 +55,7 @@ internal fun TerminalHistory(log: String) {
     TerminalPane(history)
 }
 
-internal data class TerminalPalette(val background: Int, val foreground: Int, val outline: Int, val focus: Int)
+internal data class TerminalPalette(val background: Int, val foreground: Int, val focus: Int)
 
 internal class TerminalView(context: Context, private val terminal: TerminalBuffer) : View(context) {
     private val cells = IntArray(TerminalBuffer.header + TerminalBuffer.rows * TerminalBuffer.columns * TerminalBuffer.fields)
@@ -64,7 +63,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glyph = StringBuilder(8)
     private var currentRevision = -1
-    private var palette = TerminalPalette(0, 0, 0, 0)
+    private var palette = TerminalPalette(0, 0, 0)
     private var offset = 0
     private var scrollY = 0f
     private var scrollX = 0f
@@ -223,10 +222,5 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             }
         }
         canvas.restore()
-        fill.style = Paint.Style.STROKE
-        fill.strokeWidth = (if (focused) 2f else 1f) * resources.displayMetrics.density
-        fill.color = if (focused) palette.focus else palette.outline
-        val inset = fill.strokeWidth / 2
-        canvas.drawRoundRect(inset, inset, width - inset, height - inset, radius, radius, fill)
     }
 }

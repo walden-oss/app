@@ -27,6 +27,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "shm_bridge.h"
+#include "proc_view.h"
 
 static void fail(const char *what)
 {
@@ -183,6 +184,7 @@ struct options {
     const char *driver_path;
     const char *guest_user;
     char home[PATH_MAX];
+    char shell[PATH_MAX];
     uid_t app_uid, uid;
     gid_t gid;
     bool external;
@@ -192,6 +194,7 @@ struct options {
     bool ahb;
     bool devices;
     bool admin;
+    bool login_shell;
     char **command;
 };
 
@@ -259,6 +262,11 @@ static void read_identity(int root, struct options *options)
         options->uid = (uid_t)guest_id(uid, options->app_uid);
         options->gid = (gid_t)guest_id(gid, options->app_uid);
         strcpy(options->home, home);
+        if (cursor) {
+            cursor[strcspn(cursor, "\r\n")] = '\0';
+            if (cursor[0] == '/' && strlen(cursor) < sizeof(options->shell) && !strchr(cursor, ':'))
+                strcpy(options->shell, cursor);
+        }
         found = true;
         break;
     }
@@ -332,6 +340,22 @@ static void expose_system_metadata(int root)
     close(source);
 }
 
+static void build_sys_view(int root)
+{
+    struct stat st;
+    if (fstatat(root, "sys", &st, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(st.st_mode)) return;
+    tmp_mount(root, "sys", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0555,size=64k");
+    int sys = directory_at(root, "sys");
+    if (mkdirat(sys, "dev", 0555) || mkdirat(sys, "class", 0555) ||
+        mkdirat(sys, "dev/block", 0555) || mkdirat(sys, "class/block", 0555))
+        fail("create guest sysfs view");
+    char to[48];
+    fd_path(sys, &to);
+    if (mount(NULL, to, NULL, MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL))
+        fail("seal guest sysfs view");
+    close(sys);
+}
+
 static void mount_session_directory(int root, const char *path, const char *leaf, uid_t owner, bool executable)
 {
     int source = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
@@ -398,7 +422,8 @@ static void desktop_mount(int root, const struct options *options)
     close(source);
 }
 
-static void launch_guest(int container, const struct options *options, int gate, int notification)
+static void launch_guest(int container, const struct options *options, int gate, int notification,
+    int proc_device, int proc_ready)
 {
     uid_t uid = options->uid;
     const char *path = options->rootfs;
@@ -438,7 +463,7 @@ static void launch_guest(int container, const struct options *options, int gate,
         fail("restrict rootfs");
     if (fchdir(root)) fail("enter mounted rootfs");
     build_device_directory(root, options->mali, options->kgsl, options->dma_heap);
-    expose_system_metadata(root);
+    build_sys_view(root);
     tmp_mount(root, "tmp", MS_NOSUID | MS_NODEV, "mode=1777,size=256m");
     mount_guest_compatibility(root);
     if (options->desktop_path) desktop_mount(root, options);
@@ -448,6 +473,21 @@ static void launch_guest(int container, const struct options *options, int gate,
         char devices[224];
         snprintf(devices, sizeof(devices), "%s/workspace-host", options->desktop_path);
         mount_session_directory(root, devices, "workspace-host", options->app_uid, false);
+    }
+    bool scoped_proc = false;
+    if (proc_device >= 0) {
+        int target = directory_at(root, "proc");
+        char to[48];
+        fd_path(target, &to);
+        scoped_proc = mount_proc_view(proc_device, to);
+        close(target);
+        if (scoped_proc && write(proc_ready, "1", 1) != 1) fail("activate session proc view");
+    }
+    if (proc_ready >= 0) close(proc_ready);
+    if (proc_device >= 0) close(proc_device);
+    if (!scoped_proc) {
+        fputs("Workspace: scoped proc view unavailable; using read-only system statistics.\n", stderr);
+        expose_system_metadata(root);
     }
     if (syscall(SYS_pivot_root, ".", ".") ||
         umount2(".", MNT_DETACH) || chdir("/")) fail("detach Android root");
@@ -475,11 +515,18 @@ static void launch_guest(int container, const struct options *options, int gate,
         setenv("USER", options->guest_user, 1);
         setenv("LOGNAME", options->guest_user, 1);
     }
+    const char *shell = access(options->shell, X_OK) == 0 ? options->shell : "/bin/sh";
+    setenv("SHELL", shell, 1);
     setenv("TERM", "xterm-256color", 1);
     setenv("LANG", "C.UTF-8", 1);
     setenv("container", "workspace-chroot", 1);
     setenv("LD_PRELOAD", "/tmp/libworkspace_guest_exe.so", 1);
     fputs("WORKSPACE_READY chroot\n", stderr);
+    if (options->login_shell) {
+        char *const login[] = {(char *)shell, "-l", NULL};
+        execv(shell, login);
+        fail("execute guest login shell");
+    }
     execv(options->command[0], options->command);
     fail("execute guest command");
 }
@@ -512,8 +559,18 @@ static int supervise(int container, const struct options *options)
     if (mkdirat(groups, name, 0700)) fail("create session cgroup");
     int group = directory_at(groups, name);
     int gate[2] = {-1, -1}, relay[2] = {-1, -1};
+    int proc_gate[2] = {-1, -1};
+    int proc_device = open("/dev/fuse", O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    int host_proc = -1;
     pid_t child = -1;
     int status = 1 << 8;
+    if (proc_device >= 0) {
+        host_proc = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (host_proc < 0 || pipe2(proc_gate, O_CLOEXEC)) {
+            close(proc_device);
+            proc_device = -1;
+        }
+    }
     if (faccessat(group, "cgroup.kill", W_OK, 0) || pipe2(gate, O_CLOEXEC) ||
         (options->desktop_path && socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, relay))) {
         perror("prepare session cgroup");
@@ -523,12 +580,16 @@ static int supervise(int container, const struct options *options)
     if (child == 0) {
         close(gate[1]);
         if (relay[0] >= 0) close(relay[0]);
-        launch_guest(container, options, gate[0], relay[1]);
+        if (host_proc >= 0) close(host_proc);
+        if (proc_gate[0] >= 0) close(proc_gate[0]);
+        launch_guest(container, options, gate[0], relay[1], proc_device, proc_gate[1]);
     }
     close(gate[0]);
     gate[0] = -1;
     if (relay[1] >= 0) close(relay[1]);
     relay[1] = -1;
+    if (proc_gate[1] >= 0) close(proc_gate[1]);
+    proc_gate[1] = -1;
     if (child >= 0) {
         char pid[24];
         snprintf(pid, sizeof(pid), "%d", child);
@@ -538,11 +599,11 @@ static int supervise(int container, const struct options *options)
             close(gate[1]);
             gate[1] = -1;
             struct pollfd waiters[] = {{exited, POLLIN, 0}, {signaled, POLLIN, 0}, {STDIN_FILENO, 0, 0},
-                {relay[0], POLLIN, 0}, {-1, POLLIN, 0}};
+                {relay[0], POLLIN, 0}, {-1, POLLIN, 0}, {proc_gate[0], POLLIN, 0}, {-1, POLLIN, 0}};
             char endpoint[208];
             if (options->desktop_path) snprintf(endpoint, sizeof(endpoint), "%s/shm", options->desktop_path);
             for (;;) {
-                if (poll(waiters, 5, -1) < 0) {
+                if (poll(waiters, sizeof(waiters) / sizeof(waiters[0]), -1) < 0) {
                     if (errno == EINTR) continue;
                     break;
                 }
@@ -555,6 +616,15 @@ static int supervise(int container, const struct options *options)
                 }
                 if (waiters[4].revents & POLLIN) (void)shm_handle(waiters[4].fd, endpoint, options->app_uid);
                 if (waiters[4].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
+                if (waiters[5].revents) {
+                    char ready;
+                    if (read(waiters[5].fd, &ready, 1) == 1) waiters[6].fd = proc_device;
+                    close(waiters[5].fd);
+                    proc_gate[0] = waiters[5].fd = -1;
+                }
+                if (waiters[6].revents & POLLIN)
+                    serve_proc_view(proc_device, host_proc, group, name, options->rootfs);
+                if (waiters[6].revents & (POLLHUP | POLLERR | POLLNVAL)) waiters[6].fd = -1;
             }
             if (waiters[4].fd >= 0) close(waiters[4].fd);
         }
@@ -567,7 +637,10 @@ done:
     for (size_t i = 0; i < 2; ++i) {
         if (gate[i] >= 0) close(gate[i]);
         if (relay[i] >= 0) close(relay[i]);
+        if (proc_gate[i] >= 0) close(proc_gate[i]);
     }
+    if (proc_device >= 0) close(proc_device);
+    if (host_proc >= 0) close(host_proc);
     close(group);
     unlinkat(groups, name, AT_REMOVEDIR);
     close(groups);
@@ -590,7 +663,8 @@ int main(int argc, char **argv)
     require(!*end && uid >= 10000 && uid <= 99999, "Invalid session credentials");
     int first = 4;
     char desktop[192], driver[224];
-    struct options options = {.uid = (uid_t)uid, .gid = (gid_t)uid, .app_uid = (uid_t)uid, .home = "/root"};
+    struct options options = {.uid = (uid_t)uid, .gid = (gid_t)uid, .app_uid = (uid_t)uid,
+        .home = "/root", .shell = "/bin/sh"};
     bool inspect = false;
     if (first < argc && !strcmp(argv[first], "--inspect")) {
         ++first;
@@ -659,6 +733,12 @@ int main(int argc, char **argv)
         options.gid = 0;
         options.guest_user = "root";
         strcpy(options.home, "/root");
+        strcpy(options.shell, "/bin/sh");
+        ++first;
+    }
+    if (first < argc && !strcmp(argv[first], "--login-shell")) {
+        require(!options.desktop_path && !options.admin, "Login shell requires a regular terminal session");
+        options.login_shell = true;
         ++first;
     }
     require(!inspect && first < argc && argv[first][0] == '/', "Missing guest command");

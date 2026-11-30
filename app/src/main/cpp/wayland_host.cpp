@@ -184,7 +184,7 @@ public:
 
     Host(int w, int h, int refresh, int cap, bool full, std::string map, int stats) :
         width(w), height(h), hz(refresh), fullscreen(full), keymap(std::move(map)),
-        stats_seconds(stats),
+        cursor_x(w / 2.0), cursor_y(h / 2.0), stats_seconds(stats),
         frame_interval(std::chrono::nanoseconds(1000000000LL / (cap > 0 ? cap : refresh))) {}
     ~Host() {
         if (display) wl_display_destroy_clients(display);
@@ -693,13 +693,19 @@ void Host::change_output(Input& output) {
     const int view_width = output.x, view_height = output.y;
     if (!new_window && !resize && target_width == view_width && target_height == view_height) return;
     if (resize) {
+        cursor_x = std::clamp(cursor_x * output.action / width, 0.0, output.action - 1.0);
+        cursor_y = std::clamp(cursor_y * output.code / height, 0.0, output.code - 1.0);
         width = output.action;
         height = output.code;
+        if (shown) {
+            shown->ready.release();
+            shown->acknowledged = false;
+        }
         __android_log_print(ANDROID_LOG_DEBUG, "WorkspaceWayland", "Output resized to %d x %d", width, height);
     }
     target_width = view_width;
     target_height = view_height;
-    if (ahb) ahb->setTarget(output.window.get(), view_width, view_height);
+    if (ahb) ahb->setTarget(output.window.get(), view_width, view_height, resize);
     if (new_window || resize) target.set(std::move(output.window), width, height, hz);
     if (resize) {
         for (auto* resource : outputs) {

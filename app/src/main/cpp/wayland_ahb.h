@@ -15,7 +15,7 @@ public:
     WaylandAhb(wl_display* display, ANativeWindow* window, int width, int height, int image_limit, bool acquire, uid_t guest);
     ~WaylandAhb();
     bool start(const std::string& path);
-    void setTarget(ANativeWindow* window, int width, int height);
+    void setTarget(ANativeWindow* window, int width, int height, bool resize);
     bool present(wl_resource* buffer);
     void retire();
 

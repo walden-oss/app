@@ -115,7 +115,12 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             private val ui = Handler(Looper.getMainLooper())
             private var running = false
             private var surfaceAvailable = false
+            private var requestedResolution = guestSize
             private var resolution = guestSize
+            private val resizeOutput = Runnable {
+                resolution = requestedResolution
+                updateOutput()
+            }
             private val scrollDirection = if (options.invertScroll) -1 else 1
             private var shortcutsEnabled = true
             private var pointerX = Float.NaN
@@ -157,25 +162,32 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                         surfaceAvailable = true
                     }
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                        updateOutput()
+                        scheduleOutput()
                     }
                     override fun surfaceDestroyed(holder: SurfaceHolder) {
                         surfaceAvailable = false
+                        ui.removeCallbacks(resizeOutput)
                         updateOutput()
                     }
                 })
             }
 
             fun setResolution(size: Pair<Int, Int>) {
-                if (resolution != size) {
-                    resolution = size
-                    updateOutput()
+                if (requestedResolution != size) {
+                    requestedResolution = size
+                    scheduleOutput()
                 }
+            }
+
+            private fun scheduleOutput() {
+                ui.removeCallbacks(resizeOutput)
+                if (running) ui.postDelayed(resizeOutput, 120)
+                else resizeOutput.run()
             }
 
             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
                 super.onSizeChanged(w, h, oldw, oldh)
-                if (running) updateOutput()
+                if (running && surfaceAvailable && w > 0 && h > 0) scheduleOutput()
             }
 
             private fun updateOutput() {
@@ -225,6 +237,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 input.toggleIme = null
                 keys.clear()
                 gestures.cancel()
+                ui.removeCallbacks(resizeOutput)
                 hostStop()
                 super.onDetachedFromWindow()
             }

@@ -10,7 +10,8 @@ compiler="$sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-
 
 mkdir -p "$out"
 "$compiler" -std=c17 -Wall -Wextra -Werror -O2 -pie -Wl,-z,relro,-z,now \
-    "$repo/app/src/main/cpp/isolate.c" "$repo/app/src/main/cpp/shm_bridge.c" -o "$out/libworkspace_isolate.so"
+    "$repo/app/src/main/cpp/isolate.c" "$repo/app/src/main/cpp/shm_bridge.c" \
+    "$repo/app/src/main/cpp/proc_view.c" -o "$out/libworkspace_isolate.so"
 "$compiler" -std=c17 -Wall -Wextra -Werror -O2 -shared -fPIC -ffreestanding -fno-stack-protector -nostdlib \
     "$repo/app/src/main/cpp/guest_exe.c" -o "$out/libworkspace_guest_exe.so"
 

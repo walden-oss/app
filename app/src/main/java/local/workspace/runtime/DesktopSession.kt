@@ -59,6 +59,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         Os.chmod(x11.path, 0x3ff)
         File(storage, "niri.kdl").writeText(buildString {
             appendLine("output \"winit\" { scale 1.0; }")
+            appendLine("hotkey-overlay { skip-at-startup; }")
             if (settings.startNoctalia) appendLine(
                 """spawn-at-startup "/bin/sh" "-c" "if command -v noctalia >/dev/null; then exec noctalia; elif command -v noctalia-shell >/dev/null; then exec noctalia-shell; fi""""
             )
@@ -90,7 +91,8 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         } else {
             add("LIBGL_ALWAYS_SOFTWARE=1")
         }
-        if (driver == null && settings.mesaEglVendor.isNotEmpty() && !softwareFallback)
+        // Cached releases provide an ICD. EGL remains the distribution's configured vendor.
+        if (settings.mesaEglVendor.isNotEmpty() && !softwareFallback)
             add("__EGL_VENDOR_LIBRARY_FILENAMES=${settings.mesaEglVendor}")
         if (useAhb && !softwareFallback) {
             add("PROBE_WSI_AHB=1")

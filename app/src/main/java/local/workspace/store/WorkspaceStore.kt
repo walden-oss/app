@@ -37,6 +37,21 @@ internal class WorkspaceStore(files: File) {
     private val distros = File(files, "distros").apply { mkdirs() }
     private val selection = AtomicFile(File(files, "selected-distro"))
     private val sessionLog = AtomicFile(File(files, "last-session.log"))
+    private val pendingInstall = AtomicFile(File(files, "rootfs-install.json"))
+    val installTranscript = InstallTranscript(File(files, "rootfs-install.log"))
+    val images = RootfsImages(files)
+
+    @Synchronized
+    fun pendingRootfs(): InstallCheckpoint? = pendingInstall.readOrNull()?.let { InstallCheckpoint.decode(JSONObject(it)) }
+
+    @Synchronized
+    fun rememberRootfs(checkpoint: InstallCheckpoint) = pendingInstall.write(checkpoint.encode().toString())
+
+    @Synchronized
+    fun forgetRootfs(install: RootfsInstall) {
+        if (pendingRootfs()?.plan?.generation == install.generation) pendingInstall.delete()
+    }
+
 
     private val logHistory = AtomicFile(File(files, "session-history.json"))
 
@@ -204,9 +219,12 @@ internal class WorkspaceStore(files: File) {
                 ExternalRootfs(source.getString("path"), source.getString("user"), source.getInt("uid"), source.getString("home"),
                     GuestRelease.decode(source.optJSONObject("release")))
             }
-            val release = if (external != null) external.release else GuestRelease.read(File(it, "rootfs"))
+            val storageId = info.optString("storageId", it.name)
+            require(validId(storageId))
+            val release = if (external != null) external.release else GuestRelease.read(File(distros, "$storageId/rootfs"))
             Distribution(it.name, info.getString("name"), external, release,
-                info.optJSONObject("preset")?.let(GuestPreset::decode))
+                info.optJSONObject("preset")?.let(GuestPreset::decode),
+                info.optJSONObject("image")?.let(RootfsImage::decode), storageId)
         }
         .sortedBy { it.name.lowercase() }
 
@@ -227,9 +245,9 @@ internal class WorkspaceStore(files: File) {
     }
 
     fun rootfs(distribution: Distribution): File {
-        require(validId(distribution.id))
+        require(validId(distribution.id) && validId(distribution.storageId))
         distribution.external?.let { return File(it.path) }
-        return File(distros, "${distribution.id}/rootfs").also { require(Files.isDirectory(it.toPath(), NOFOLLOW_LINKS)) }
+        return File(distros, "${distribution.storageId}/rootfs").also { require(Files.isDirectory(it.toPath(), NOFOLLOW_LINKS)) }
     }
 
     @Synchronized
@@ -255,17 +273,31 @@ internal class WorkspaceStore(files: File) {
         return entry
     }
 
-    fun import(name: String, archive: InputStream, expected: String? = null,
-               nameservers: List<String> = emptyList(), preset: GuestPreset? = null,
-               provision: (Distribution, File) -> Unit = { _, _ -> }): Distribution {
-        require(name.isNotBlank() && name.length <= 80) { tr(R.string.text_distribution_name_must_be_1_to_80_characters) }
-        val id = UUID.randomUUID().toString()
-        val stage = Files.createTempDirectory(distros.toPath(), ".import-")
-        val installed = distros.toPath().resolve(id)
-        var published = false
+    fun install(plan: RootfsInstall, archive: File, nameservers: List<String>,
+                provision: (Distribution, File) -> Unit = { _, _ -> },
+                onPublish: () -> Unit = {}): Distribution {
+        require(plan.name.isNotBlank() && plan.name.length <= 80) { tr(R.string.text_distribution_name_must_be_1_to_80_characters) }
+        require(validId(plan.generation) && validId(plan.logicalId))
+        val entries = distributions()
+        val current = entries.firstOrNull { it.id == plan.logicalId }
+        if (current?.storageId == plan.generation) {
+            removeRetired(plan)
+            return current
+        }
+        if (plan.targetId != null) {
+            require(current != null && current.external == null && current.storageId == plan.retiredStorageId) {
+                tr(R.string.workspace_reset_container_changed)
+            }
+        } else require(current == null)
+        require(entries.none { it.id == plan.generation || it.storageId == plan.generation })
+        val generation = File(distros, plan.generation).toPath()
+        // A failed or interrupted script can have side effects. Resume from a fresh unpack of the verified image.
+        removeTree(generation)
+        Files.createDirectory(generation)
+        var publishing = false
         try {
-            val root = Files.createDirectory(stage.resolve("rootfs"))
-            extract(archive, root)
+            val root = Files.createDirectory(generation.resolve("rootfs"))
+            archive.inputStream().buffered().use { extract(it, root) }
             for (directory in listOf("dev", "tmp", "proc", "root", "run")) {
                 val path = root.resolve(directory)
                 if (!Files.exists(path, NOFOLLOW_LINKS)) Files.createDirectory(path)
@@ -276,29 +308,59 @@ internal class WorkspaceStore(files: File) {
                 Files.exists(root.resolve(it), NOFOLLOW_LINKS)
             }) { tr(R.string.text_archive_does_not_contain_a_linux_shell) }
             val release = GuestRelease.read(root.toFile())
-            require(expected == null || release?.id == expected) { "Downloaded archive does not match its distribution" }
-            if (nameservers.isNotEmpty()) configureDns(root, nameservers)
-            installGuestIdentity(root, preset != null)
-            val distribution = Distribution(id, name.trim(), release = release, preset = preset)
-            val metadata = JSONObject().put("name", distribution.name).put("preset", preset?.encode())
-            if (preset != null) {
-                // PRoot's emulated hard links embed the absolute path of the rootfs.
-                Files.move(stage, installed, ATOMIC_MOVE)
-                provision(distribution, installed.resolve("rootfs").toFile())
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                AtomicFile(installed.resolve("metadata.json").toFile()).write(metadata.toString())
-            } else {
-                Files.write(stage.resolve("metadata.json"), metadata.toString().toByteArray())
-                Files.move(stage, installed, ATOMIC_MOVE)
+            require(plan.expectedDistro == null || release?.id == plan.expectedDistro) {
+                tr(R.string.workspace_reset_wrong_distribution)
             }
-            published = true
+            if (nameservers.isNotEmpty()) configureDns(root, nameservers)
+            installGuestIdentity(root, plan.preset != null)
+            val distribution = Distribution(plan.logicalId, plan.name.trim(), release = release,
+                preset = plan.preset, image = plan.image, storageId = plan.generation)
+            if (plan.preset != null) provision(distribution, root.toFile())
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            onPublish()
+            val metadata = JSONObject().put("name", distribution.name).put("preset", plan.preset?.encode())
+                .put("image", plan.image.encode()).put("storageId", distribution.storageId)
+            val registration = AtomicFile(File(distros, "${distribution.id}/metadata.json"))
+            publishing = true
+            registration.write(metadata.toString())
+            check(registration.readOrNull()?.let { JSONObject(it).optString("storageId") } == plan.generation)
+            removeRetired(plan)
             return distribution
         } finally {
-            for (directory in listOfNotNull(stage, installed.takeUnless { published })) {
-                if (Files.exists(directory, NOFOLLOW_LINKS)) {
-                    Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
-                }
-            }
+            if (!publishing) removeTree(generation)
+        }
+    }
+
+    fun publishedRootfs(plan: RootfsInstall): Distribution? =
+        distributions().firstOrNull { it.id == plan.logicalId && it.storageId == plan.generation }
+            ?.also { removeRetired(plan) }
+
+    fun discardInstall(plan: RootfsInstall) {
+        if (validId(plan.generation) && distributions().none { it.id == plan.generation || it.storageId == plan.generation })
+            removeTree(File(distros, plan.generation).toPath())
+        images.partial(plan.image).delete()
+        forgetRootfs(plan)
+        installTranscript.reset()
+    }
+
+    private fun removeRetired(plan: RootfsInstall) {
+        val retired = plan.retiredStorageId ?: return
+        if (!validId(retired) || retired == plan.generation || distributions().any {
+            it.storageId == retired || (it.id == retired && it.id != plan.targetId)
+        }) return
+        val directory = File(distros, retired).toPath()
+        // The original generation can share its directory with the logical settings key and metadata.
+        if (retired == plan.targetId) {
+            runCatching { removeTree(directory.resolve("rootfs")) }
+            runCatching { removeTree(directory.resolve("shm")) }
+        } else {
+            runCatching { removeTree(directory) }
+        }
+    }
+
+    private fun removeTree(path: Path) {
+        if (Files.exists(path, NOFOLLOW_LINKS)) {
+            Files.walk(path).use { entries -> entries.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }
     }
 

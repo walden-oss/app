@@ -35,6 +35,10 @@ import local.workspace.runtime.SessionHandle
 import local.workspace.runtime.SessionRequest
 import local.workspace.store.WorkspaceStore
 import local.workspace.store.SessionLogEntry
+import local.workspace.store.InstallCheckpoint
+import local.workspace.store.InstallStep
+import local.workspace.store.RootfsInstall
+import local.workspace.store.RootfsImage
 import local.workspace.store.RootfsDepot
 import local.workspace.store.RootfsRelease
 import local.workspace.store.RootfsSource
@@ -44,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,14 +91,13 @@ internal data class RootfsState(
     val releases: Map<RootfsSource, List<RootfsRelease>> = emptyMap(),
     val errors: Map<RootfsSource, String> = emptyMap(),
     val loading: Set<RootfsSource> = emptySet(),
-    val downloading: RootfsRelease? = null,
+    val install: RootfsInstall? = null,
+    val installVisible: Boolean = false,
+    val installFailed: Boolean = false,
     val progress: Float? = null,
-    val downloadError: String? = null,
     val installStep: InstallStep? = null,
     val installTerminal: TerminalBuffer? = null,
 )
-
-internal data class InstallStep(val number: Int, val total: Int, val label: String)
 
 internal data class DriverState(
     val installed: List<MesaInstall> = emptyList(),
@@ -114,7 +118,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val depot = MesaDepot(context.filesDir)
     private val fonts = FontDepot(context.filesDir)
     private val onlinePalettes = OnlinePaletteDepot()
-    private val rootfsDepot = RootfsDepot(context.cacheDir)
+    private val rootfsDepot = RootfsDepot()
     private val chroot = ChrootEngine(context)
     private val proot = PRootEngine(context)
     private val engines = listOf(chroot, proot).associateBy { it.mode }
@@ -164,63 +168,140 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    fun downloadRootfs(release: RootfsRelease, preset: GuestPreset? = null) {
-        if (state.value.importing || state.value.running) return
-        val output = preset?.let { TerminalBuffer(readOnly = true, onResize = installer::resize) {} }
-        state.value.rootfs.installTerminal?.close()
+    fun downloadRootfs(release: RootfsRelease, preset: GuestPreset? = null): Boolean {
+        if (!canStartRootfsWork() || state.value.rootfs.install != null) return false
+        installRootfs(RootfsInstall(preset?.name ?: release.name, RootfsImage.from(release), preset))
+        return true
+    }
+
+    private fun canStartRootfsWork() = !state.value.importing && !state.value.running && session?.isActive != true
+
+    private fun newInstallTerminal() = TerminalBuffer(readOnly = true, onResize = installer::resize) {}
+
+    private fun installRootfs(plan: RootfsInstall, resume: Boolean = false) {
+        val previous = state.value.rootfs.installTerminal
+        val output = if (resume && previous != null) previous else newInstallTerminal()
+        if (output !== previous) previous?.close()
+        val total = 4 + (plan.preset?.provisionSteps ?: 0)
         var nextStage = 0
-        val total = 4 + (preset?.provisionSteps ?: 0)
         fun stage(label: String) {
             val step = InstallStep(++nextStage, total, label)
+            runCatching { store.rememberRootfs(InstallCheckpoint(plan, step)) }
+            output.clearProgress()
             state.update { it.copy(rootfs = it.rootfs.copy(installStep = step, progress = null)) }
-            output?.clearProgress()
         }
-        state.update { it.copy(importing = true, rootfs = it.rootfs.copy(
-            downloading = release, progress = null, downloadError = null, installTerminal = output)) }
-        stage(tr(R.string.workspace_install_download))
+        fun record(bytes: ByteArray, length: Int) {
+            output.feed(bytes, length)
+            runCatching { store.installTranscript.append(bytes, length) }
+        }
+        state.update { it.copy(importing = true, rootfs = it.rootfs.copy(install = plan, installVisible = true,
+            installFailed = false, progress = null, installStep = null, installTerminal = output)) }
         rootfsDownload = scope.launch {
             try {
-                var last = -1
+                runInterruptible(Dispatchers.IO) {
+                    if (!resume) store.installTranscript.reset()
+                    store.rememberRootfs(InstallCheckpoint(plan))
+                }
+                readinessJob?.cancelAndJoin()
                 val installed = runInterruptible(Dispatchers.IO) {
-                    rootfsDepot.download(release, { count, total ->
-                        val percent = total?.let { (count * 100 / it).toInt() }
-                        if (percent != null && last != percent) {
-                            last = percent
+                    val alreadyInstalled = store.publishedRootfs(plan)
+                    if (alreadyInstalled != null) return@runInterruptible alreadyInstalled
+                    stage(tr(R.string.workspace_install_download))
+                    var lastPercent = -1
+                    val archive = rootfsDepot.acquire(store.images, plan.image, { count, size ->
+                        val percent = size?.let { (count * 100 / it).toInt().coerceIn(0, 100) }
+                        if (percent != null && lastPercent != percent) {
+                            lastPercent = percent
                             state.update { it.copy(rootfs = it.rootfs.copy(progress = percent / 100f)) }
                         }
-                    }, verifying = { stage(tr(R.string.workspace_install_verify)) }) { archive ->
-                        stage(tr(R.string.workspace_install_unpack))
-                        store.import(preset?.name ?: release.name, archive, release.distroId, downloadNameservers(), preset) {
-                            distribution, rootfs -> installer.install(distribution, rootfs, output) { step ->
+                    }, verifying = { stage(tr(R.string.workspace_install_verify)) })
+                    stage(tr(R.string.workspace_install_unpack))
+                    val nameservers = if (plan.image.remote != null || plan.preset != null) downloadNameservers() else emptyList()
+                    store.install(plan, archive, nameservers,
+                        provision = { distribution, rootfs ->
+                            installer.install(distribution, rootfs, output, ::record) { step ->
                                 stage(tr(R.string.workspace_guest_preset_provisioning, step))
                             }
-                        }
-                    }.also {
-                        stage(tr(R.string.workspace_install_publish))
-                        store.select(it)
-                    }
+                        },
+                        onPublish = { stage(tr(R.string.workspace_install_publish)) })
                 }
-                val settings = store.settings(installed)
-                state.update { it.copy(distributions = store.distributions(), selected = installed, settings = settings) }
-                message(tr(R.string.text_root_filesystem_downloaded, installed.name))
+                finishInstall(plan, installed)
             } catch (error: kotlinx.coroutines.CancellationException) {
-                val distributions = store.distributions()
-                val selected = store.selected(distributions)
-                state.update { it.copy(distributions = distributions, selected = selected, settings = store.settings(selected)) }
+                runCatching { store.publishedRootfs(plan)?.let { finishInstall(plan, it) } }
                 throw error
             } catch (error: Exception) {
-                state.update { it.copy(rootfs = it.rootfs.copy(
-                    downloadError = error.localizedMessage ?: tr(R.string.workspace_rootfs_install_error))) }
+                val detail = (error.localizedMessage ?: tr(R.string.workspace_rootfs_install_error))
+                    .replace("\r\n", "\n").replace("\n", "\r\n").trim()
+                val bytes = "\r\n$detail\r\n".encodeToByteArray()
+                val step = state.value.rootfs.installStep
+                withContext(Dispatchers.IO) {
+                    record(bytes, bytes.size)
+                    runCatching { store.rememberRootfs(InstallCheckpoint(plan, step, failed = true)) }
+                }
+                state.update { it.copy(rootfs = it.rootfs.copy(installFailed = true)) }
             } finally {
-                state.update { it.copy(importing = false, rootfs = it.rootfs.copy(downloading = null, progress = null)) }
+                output.clearProgress()
+                state.update { it.copy(importing = false, rootfs = it.rootfs.copy(progress = null)) }
             }
         }
     }
 
-    fun cancelRootfsDownload() { rootfsDownload?.cancel() }
+    private fun finishInstall(plan: RootfsInstall, installed: Distribution) {
+        val before = state.value.selected
+        if (plan.targetId == null || before?.id == plan.targetId) store.select(installed)
+        val distributions = store.distributions()
+        val selected = store.selected(distributions)
+        store.forgetRootfs(plan)
+        val output = state.value.rootfs.installTerminal
+        state.update { it.copy(distributions = distributions, selected = selected, settings = store.settings(selected),
+            readiness = null, desktopResult = it.desktopResult?.takeUnless { result -> result.first == installed.id },
+            rootfs = it.rootfs.copy(install = null, installVisible = false, installStep = null, installTerminal = null)) }
+        output?.close()
+        message(when {
+            plan.targetId != null -> tr(R.string.workspace_reset_complete, installed.name)
+            plan.image.remote == null -> tr(R.string.text_root_filesystem_imported)
+            else -> tr(R.string.text_root_filesystem_downloaded, installed.name)
+        })
+    }
 
-    fun clearRootfsDownloadError() {
-        state.update { it.copy(rootfs = it.rootfs.copy(downloadError = null)) }
+    fun showRootfsInstall() {
+        if (state.value.rootfs.install == null) return
+        val output = state.value.rootfs.installTerminal ?: newInstallTerminal().also {
+            val log = store.installTranscript.read()
+            if (log.isNotEmpty()) it.feed(log, log.size)
+        }
+        state.update { it.copy(rootfs = it.rootfs.copy(installVisible = true, installTerminal = output)) }
+    }
+
+    fun hideRootfsInstall() {
+        state.update { it.copy(rootfs = it.rootfs.copy(installVisible = false)) }
+    }
+
+    fun pauseRootfsInstall() { rootfsDownload?.cancel() }
+
+    fun resumeRootfsInstall() {
+        if (!canStartRootfsWork()) return
+        state.value.rootfs.install?.let { installRootfs(it, resume = true) }
+    }
+
+    fun discardRootfsInstall() {
+        val plan = state.value.rootfs.install ?: return
+        if (!canStartRootfsWork()) return
+        state.update { it.copy(importing = true) }
+        scope.launch {
+            try {
+                runInterruptible(Dispatchers.IO) { store.discardInstall(plan) }
+                state.value.rootfs.installTerminal?.close()
+                state.update { it.copy(rootfs = it.rootfs.copy(install = null, installVisible = false,
+                    installFailed = false, installStep = null, installTerminal = null)) }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                message(error.localizedMessage)
+            } finally {
+                state.update { it.copy(importing = false) }
+            }
+        }
     }
 
     private fun downloadNameservers(): List<String> {
@@ -241,11 +322,14 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             val distributions = store.distributions()
             val selected = store.selected(distributions)
             val defaults = store.settings()
+            val checkpoint = runCatching { store.pendingRootfs() }.getOrNull()
             state.value = WorkspaceState(store.settings(selected), distributions, selected, shizuku = state.value.shizuku,
                 shizukuAuthorized = state.value.shizukuAuthorized, logs = store.lastLog(),
                 drivers = DriverState(installed = depot.installed()), defaults = defaults,
                 logHistory = store.logs(), appearance = store.appearance(), fonts = fonts.installed(),
-                probeSettings = store.probeSettings(defaults))
+                probeSettings = store.probeSettings(defaults),
+                rootfs = RootfsState(install = checkpoint?.plan, installStep = checkpoint?.step,
+                    installFailed = checkpoint?.failed == true))
             if (selected?.release == null) detectRootfs()
         }.onFailure { message(it.localizedMessage) }
     }
@@ -476,22 +560,38 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     }
 
     fun importRootfs(uri: Uri, name: String) {
-        if (state.value.importing) return
+        if (!canStartRootfsWork() || state.value.rootfs.install != null) return
+        captureRootfs(uri) { image -> RootfsInstall(name, image, null) }
+    }
+
+    fun resetContainer(distribution: Distribution, archive: Uri? = null) {
+        if (!canStartRootfsWork() || state.value.rootfs.install != null || distribution.external != null) return
+        fun resetPlan(image: RootfsImage) = RootfsInstall(distribution.name, image, distribution.preset,
+            targetId = distribution.id, retiredStorageId = distribution.storageId,
+            expectedDistro = distribution.release?.id ?: image.remote?.distroId)
+        val original = distribution.image ?: distribution.preset?.rootfs?.let(RootfsImage::from)
+        when {
+            original != null -> installRootfs(resetPlan(original))
+            archive != null -> captureRootfs(archive, ::resetPlan)
+        }
+    }
+
+    private fun captureRootfs(uri: Uri, plan: (RootfsImage) -> RootfsInstall) {
         state.update { it.copy(importing = true) }
         scope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    requireNotNull(context.contentResolver.openInputStream(uri)).use { store.import(name, it) }
-                        .also(store::select)
+            val image = try {
+                runInterruptible(Dispatchers.IO) {
+                    requireNotNull(context.contentResolver.openInputStream(uri)).use(store.images::capture)
                 }
-                val settings = store.settings(result)
-                state.update { it.copy(distributions = store.distributions(), selected = result, settings = settings) }
-                message(tr(R.string.text_root_filesystem_imported))
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (error: Exception) {
-                message(error.localizedMessage)
+                message(error.localizedMessage ?: tr(R.string.workspace_rootfs_install_error))
+                null
             } finally {
                 state.update { it.copy(importing = false) }
             }
+            if (image != null) installRootfs(plan(image))
         }
     }
 
@@ -601,7 +701,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun prepareDesktop(presetIndex: Int? = null, action: GuestAction? = null): DesktopSession? {
         val distribution = state.value.selected ?: return null
-        if (session?.isActive == true) return null
+        if (session?.isActive == true || state.value.importing) return null
         val settings = state.value.settings
         return runCatching {
             require(action == null || (action.kind == GuestActionKind.Wayland && action in distribution.preset?.launchActions.orEmpty()))
@@ -623,7 +723,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun start(desktop: DesktopSession? = null, admin: Boolean = false, action: GuestAction? = null) {
         val distribution = state.value.selected ?: return
-        if (session?.isActive == true) return
+        if (session?.isActive == true || state.value.importing) return
         if (desktop == null && action == null &&
             ((admin && distribution.preset?.showAdminShell == false) ||
                 (!admin && distribution.preset?.showUserShell == false))) return

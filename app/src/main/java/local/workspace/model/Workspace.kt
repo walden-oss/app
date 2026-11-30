@@ -3,6 +3,7 @@ package local.workspace.model
 import local.workspace.R
 import local.workspace.tr
 import local.workspace.preset.GuestPreset
+import local.workspace.store.RootfsImage
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,7 +25,8 @@ internal data class ExternalRootfs(val path: String, val user: String, val uid: 
     val release: GuestRelease? = null)
 
 internal data class Distribution(val id: String, val name: String, val external: ExternalRootfs? = null,
-    val release: GuestRelease? = external?.release, val preset: GuestPreset? = null) {
+    val release: GuestRelease? = external?.release, val preset: GuestPreset? = null,
+    val image: RootfsImage? = null, val storageId: String = id) {
     val chrootOnly get() = external != null
     val prootOnly get() = preset != null
     fun runtime(requested: RuntimeMode) = when {

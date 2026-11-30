@@ -16,6 +16,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,27 +47,25 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
     val versions = listing.releases[source].orEmpty()
     val selected = if (presetMode) preset?.rootfs else
         versions.firstOrNull { it.version == selectedVersion } ?: versions.firstOrNull()
-    val downloading = listing.downloading
     LaunchedEffect(source, presetMode) {
-        controller.clearRootfsDownloadError()
         if (!presetMode) controller.rootfsCatalog(source)
     }
     AlertDialog(
-        onDismissRequest = { if (downloading == null) close() },
+        onDismissRequest = close,
         title = { Text(tr(if (presetMode) R.string.workspace_guest_preset else R.string.text_download_a_distribution)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (downloading == null) {
-                    if (presetMode) {
-                        CatalogSelect(tr(R.string.workspace_guest_preset), preset, presets, { it.name }) { presetId = it.id }
-                        preset?.let { Text("PRoot · ${it.packages.joinToString(", ")}", style = MaterialTheme.typography.bodySmall) }
-                        catalog.exceptionOrNull()?.localizedMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (presetMode) {
+                    CatalogSelect(tr(R.string.workspace_guest_preset), preset, presets, { it.name }) { presetId = it.id }
+                    preset?.let { Text("PRoot · ${it.packages.joinToString(", ")}", style = MaterialTheme.typography.bodySmall) }
+                    catalog.exceptionOrNull()?.localizedMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         CatalogSelect(tr(R.string.text_distribution), source, RootfsSource.entries, { it.label }) { source = it }
                         CatalogSelect(tr(R.string.text_version), selected, versions, { it.version }) { selectedVersion = it.version }
                     }
-                    if (!presetMode && source in listing.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    listing.errors[source]?.takeUnless { presetMode }?.let { error ->
+                    if (source in listing.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    listing.errors[source]?.let { error ->
                         Row {
                             Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
                             IconButton(onClick = { controller.rootfsCatalog(source, refresh = true) }) {
@@ -71,33 +73,67 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
                             }
                         }
                     }
-                    listing.downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (!presetMode) Text(tr(R.string.text_arm64_minimal_root_filesystem), style = MaterialTheme.typography.bodySmall)
-                } else {
-                    Text(preset?.name ?: downloading.name)
-                    val progress = listing.progress
-                    if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    else if (listing.installTerminal != null) TerminalProgress(listing.installTerminal, indeterminateWhenIdle = true)
-                    else LinearProgressIndicator(Modifier.fillMaxWidth())
-                    listing.installStep?.let { step ->
-                        Text("[${step.number}/${step.total}] ${step.label}")
-                    }
+                    Text(tr(R.string.text_arm64_minimal_root_filesystem), style = MaterialTheme.typography.bodySmall)
                 }
-                if (presetMode) listing.installTerminal?.let { TerminalPane(it, 250.dp, showProgress = false) }
             }
         },
         confirmButton = {
-            if (downloading == null) TextButton(onClick = { selected?.let { controller.downloadRootfs(it, preset) } },
-                enabled = selected != null && !state.importing && !state.running) { Text(tr(R.string.text_download_and_install)) }
+            Button(onClick = { if (selected != null && controller.downloadRootfs(selected, preset)) close() },
+                enabled = selected != null && !state.importing && !state.running && listing.install == null) {
+                Text(tr(R.string.text_download_and_install))
+            }
         },
-        dismissButton = {
-            if (downloading == null) TextButton(onClick = close) { Text(tr(R.string.workspace_close)) }
-            else TextButton(onClick = controller::cancelRootfsDownload) { Text(tr(R.string.text_cancel_download)) }
+        dismissButton = { TextButton(onClick = close) { Text(tr(R.string.workspace_close)) } },
+    )
+}
+
+@Composable
+internal fun RootfsOperationDialog(state: WorkspaceState, controller: WorkspaceController) {
+    val listing = state.rootfs
+    val plan = listing.install?.takeIf { listing.installVisible } ?: return
+    val terminal = listing.installTerminal ?: return
+    val busy = state.importing
+    val terminalHeight = (LocalConfiguration.current.screenHeightDp * 0.35f).coerceIn(112f, 300f).dp
+    AlertDialog(
+        onDismissRequest = controller::hideRootfsInstall,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(tr(if (plan.targetId == null) R.string.workspace_install_title else R.string.workspace_reset_title))
+                Text(plan.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (busy) {
+                    val progress = listing.progress
+                    if (progress != null) LinearProgressIndicator({ progress }, Modifier.fillMaxWidth())
+                    else TerminalProgress(terminal, indeterminateWhenIdle = true)
+                }
+                listing.installStep?.let { step ->
+                    Text("[${step.number}/${step.total}] ${step.label}", style = MaterialTheme.typography.bodyMedium)
+                }
+                if (!busy) Text(
+                    tr(if (listing.installFailed) R.string.workspace_install_failed_log else R.string.workspace_install_paused),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (listing.installFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TerminalPane(terminal, terminalHeight, showProgress = false)
+            }
+        },
+        confirmButton = {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = controller::hideRootfsInstall) { Text(tr(R.string.workspace_close)) }
+                if (busy) {
+                    FilledTonalButton(onClick = controller::pauseRootfsInstall) { Text(tr(R.string.workspace_install_pause)) }
+                } else {
+                    TextButton(onClick = controller::discardRootfsInstall, enabled = !state.running) {
+                        Text(tr(R.string.workspace_install_discard))
+                    }
+                    Button(onClick = controller::resumeRootfsInstall, enabled = !state.running) {
+                        Text(tr(R.string.workspace_install_resume))
+                    }
+                }
+            }
         },
     )
-    var selectedBeforeDownload by remember { mutableStateOf(state.selected?.id) }
-    LaunchedEffect(downloading) {
-        if (downloading != null) selectedBeforeDownload = state.selected?.id
-        else if (selectedBeforeDownload != state.selected?.id) close()
-    }
 }

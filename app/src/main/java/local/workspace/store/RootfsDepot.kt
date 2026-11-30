@@ -2,6 +2,7 @@ package local.workspace.store
 
 import local.workspace.R
 import local.workspace.tr
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
@@ -27,47 +28,117 @@ internal data class RootfsRelease(
         this(source.id, source.label, version, url, digest, size, source.hosts)
 
     val name get() = "$label $version"
+    fun encode() = JSONObject().put("distro", distroId).put("label", label).put("version", version)
+        .put("url", url).put("digest", digest).put("size", size).put("hosts", JSONArray(hosts.toList()))
+
+    companion object {
+        fun decode(json: JSONObject): RootfsRelease {
+            val hosts = json.getJSONArray("hosts")
+            return RootfsRelease(json.getString("distro"), json.getString("label"), json.getString("version"),
+                json.getString("url"), json.getString("digest"), json.optLong("size").takeIf { it > 0 },
+                List(hosts.length()) { hosts.getString(it) }.toSet())
+        }
+    }
 }
 
-internal class RootfsDepot(private val cache: File) {
+internal class RootfsDepot {
     fun catalog(source: RootfsSource): List<RootfsRelease> = when (source) {
         RootfsSource.Alpine -> alpine()
         RootfsSource.Ubuntu -> ubuntu()
         RootfsSource.Fedora -> fedora()
     }
 
-    fun <T> download(release: RootfsRelease, progress: (Long, Long?) -> Unit, verifying: () -> Unit = {},
-                     install: (InputStream) -> T): T {
-        val temporary = File.createTempFile("rootfs-", ".tar.gz", cache)
-        try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            val bytes = connection(release.hosts, release.label, release.url) { input, length ->
-                val total = release.size ?: length.takeIf { it > 0 }
-                require(total == null || total in 1..downloadLimit) { tr(R.string.workspace_rootfs_archive_limit) }
-                var count = 0L
-                temporary.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(65536)
+    fun acquire(images: RootfsImages, image: RootfsImage,
+                progress: (Long, Long?) -> Unit, verifying: () -> Unit): File {
+        val archive = images.archive(image)
+        if (archive.isFile) {
+            progress(archive.length(), archive.length())
+            if (matches(archive, image)) {
+                verifying()
+                return archive
+            }
+            require(image.remote != null) { tr(R.string.workspace_rootfs_checksum) }
+            check(archive.delete())
+        }
+        val release = requireNotNull(image.remote) { tr(R.string.workspace_reset_archive_unavailable) }
+        val part = images.partial(image)
+        val knownSize = image.size
+        if (part.length() > (knownSize ?: downloadLimit)) check(part.delete())
+        val hadPartial = part.length() > 0
+        if (!hadPartial || knownSize != part.length()) transfer(release, part, progress)
+        verifying()
+        if (!matches(part, image)) {
+            check(part.delete())
+            if (!hadPartial) error(tr(R.string.workspace_rootfs_checksum))
+            transfer(release, part, progress)
+            if (!matches(part, image)) {
+                part.delete()
+                error(tr(R.string.workspace_rootfs_checksum))
+            }
+        }
+        java.nio.file.Files.move(part.toPath(), archive.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        return archive
+    }
+
+    private fun matches(file: File, image: RootfsImage): Boolean {
+        if (file.length() == 0L || image.size?.let { it != file.length() } == true) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val bytes = ByteArray(65536)
+            while (true) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                val count = input.read(bytes)
+                if (count < 0) break
+                digest.update(bytes, 0, count)
+            }
+        }
+        return digest.digest().hex() == image.digest
+    }
+
+    private fun transfer(release: RootfsRelease, part: File, progress: (Long, Long?) -> Unit) {
+        val offset = part.length()
+        fun request(from: Long): Boolean = connect(release.hosts, release.url,
+            headers = if (from > 0) mapOf("Range" to "bytes=$from-", "Accept-Encoding" to "identity") else
+                mapOf("Accept-Encoding" to "identity")) { connection, code ->
+            if (code == 416 && from > 0) return@connect false
+            require(code == 200 || (code == 206 && from > 0)) {
+                tr(R.string.workspace_rootfs_http, release.label, code)
+            }
+            val start = if (code == 206) from else 0L
+            val bodySize = connection.contentLengthLong.takeIf { it >= 0 }
+            val total = if (code == 206) {
+                val range = connection.getHeaderField("Content-Range") ?: return@connect false
+                val size = range.substringAfterLast('/').toLongOrNull() ?: return@connect false
+                if (from !in 1 until size || range != "bytes $from-${size - 1}/$size" ||
+                    (release.size != null && release.size != size) ||
+                    (bodySize != null && bodySize != size - from)) return@connect false
+                size
+            } else release.size ?: bodySize
+            require(total == null || total in 1..downloadLimit) { tr(R.string.workspace_rootfs_archive_limit) }
+            var count = start
+            progress(count, total)
+            val input = connection.inputStream
+            input.use {
+                part.outputStreamMatchingOffset(start).buffered().use { output ->
+                    val bytes = ByteArray(65536)
                     while (true) {
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        val lengthRead = input.read(buffer)
-                        if (lengthRead < 0) break
-                        count += lengthRead
+                        val length = input.read(bytes)
+                        if (length < 0) break
+                        count += length
                         require(count <= (total ?: downloadLimit)) { tr(R.string.workspace_rootfs_archive_limit) }
-                        digest.update(buffer, 0, lengthRead)
-                        output.write(buffer, 0, lengthRead)
+                        output.write(bytes, 0, length)
                         progress(count, total)
                     }
                 }
-                require(total == null || count == total) { tr(R.string.workspace_rootfs_incomplete) }
-                count
             }
-            verifying()
-            require(bytes > 0 && hex(digest.digest()) == release.digest) { tr(R.string.workspace_rootfs_checksum) }
-            return temporary.inputStream().buffered().use(install)
-        } finally {
-            temporary.delete()
+            require(total == null || count == total) { tr(R.string.workspace_rootfs_incomplete) }
+            true
         }
+        if (!request(offset)) check(request(0))
     }
+
+    private fun File.outputStreamMatchingOffset(offset: Long) = java.io.FileOutputStream(this, offset > 0)
 
     private fun alpine(): List<RootfsRelease> {
         val source = RootfsSource.Alpine
@@ -160,7 +231,14 @@ internal class RootfsDepot(private val cache: File) {
         }
 
     private fun <T> connection(hosts: Set<String>, label: String, url: String, accept: String? = null,
-                               read: (InputStream, Long) -> T): T {
+                               read: (InputStream, Long) -> T): T =
+        connect(hosts, url, if (accept == null) emptyMap() else mapOf("Accept" to accept)) { connection, code ->
+            check(code == 200) { tr(R.string.workspace_rootfs_http, label, code) }
+            connection.inputStream.use { read(it, connection.contentLengthLong) }
+        }
+
+    private fun <T> connect(hosts: Set<String>, url: String, headers: Map<String, String>,
+                            read: (HttpsURLConnection, Int) -> T): T {
         var uri = URI(url)
         repeat(5) {
             require(uri.scheme == "https" && uri.host in hosts && uri.userInfo == null && uri.port in setOf(-1, 443)) {
@@ -172,11 +250,10 @@ internal class RootfsDepot(private val cache: File) {
                 connection.connectTimeout = 12000
                 connection.readTimeout = 15000
                 connection.setRequestProperty("User-Agent", "Wayland-Workspace")
-                if (accept != null) connection.setRequestProperty("Accept", accept)
+                headers.forEach(connection::setRequestProperty)
                 when (val code = connection.responseCode) {
                     301, 302, 303, 307, 308 -> uri = uri.resolve(checkNotNull(connection.getHeaderField("Location")))
-                    200 -> return connection.inputStream.use { read(it, connection.contentLengthLong) }
-                    else -> error(tr(R.string.workspace_rootfs_http, label, code))
+                    else -> return read(connection, code)
                 }
             } finally {
                 connection.disconnect()

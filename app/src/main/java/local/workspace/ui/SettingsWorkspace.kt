@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +43,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -151,11 +156,54 @@ internal fun SettingsWorkspace(
                             active != null -> SettingsDetail(state, controller, settings, runtime, distribution, active, save, onDetail)
                             else -> SectionMenu(sections, null, onSection, Modifier.fillMaxWidth())
                         }
+                        if (distribution != null && distribution.external == null && detail == null &&
+                            (active == null || active == SettingSection.Linux)) {
+                            ContainerReset(distribution, state, controller)
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ContainerReset(distribution: Distribution, state: WorkspaceState, controller: WorkspaceController) {
+    var confirm by rememberSaveable(distribution.id) { mutableStateOf(false) }
+    val needsArchive = distribution.image == null && distribution.preset == null
+    val pickArchive = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) controller.resetContainer(distribution, uri)
+    }
+    val pending = state.rootfs.install
+    val resettingThis = pending?.targetId == distribution.id
+    FilledTonalButton(
+        onClick = { if (resettingThis) controller.showRootfsInstall() else confirm = true },
+        modifier = Modifier.padding(top = 16.dp),
+        enabled = resettingThis || (pending == null && !state.importing && !state.running),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer),
+    ) { Text(tr(R.string.workspace_reset_title)) }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text(tr(R.string.workspace_reset_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(tr(if (distribution.preset != null) R.string.workspace_reset_preset_prompt else
+                    R.string.workspace_reset_rootfs_prompt, distribution.name))
+                if (needsArchive) Text(tr(R.string.workspace_reset_choose_archive))
+            }
+        },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(tr(R.string.text_cancel)) } },
+        confirmButton = {
+            Button(onClick = {
+                confirm = false
+                if (needsArchive) pickArchive.launch(arrayOf("*/*")) else controller.resetContainer(distribution)
+            }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError)) {
+                Text(tr(if (needsArchive) R.string.text_choose_file else R.string.workspace_reset_title))
+            }
+        },
+    )
 }
 
 @Composable

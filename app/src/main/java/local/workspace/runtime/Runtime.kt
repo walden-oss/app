@@ -87,7 +87,7 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
             addAll(request.systemBus?.wrap(request.command) ?: request.command)
         }
         val pty = File(context.applicationInfo.nativeLibraryDir, "libworkspace_pty.so")
-        return ProcessBuilder(pty.path, "--framed", "/system/bin/su", "-c", command(request.distribution.id, arguments))
+        return ProcessBuilder(pty.path, "--framed", "/system/bin/su", "-c", command(request.distribution.storageId, arguments))
             .redirectErrorStream(true)
     }
 }

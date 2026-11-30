@@ -97,4 +97,21 @@
     <string name="workspace_frame_missing">客体尚未提交 Wayland 帧</string>
     <string name="terminal_font_size">终端字号</string>
     <string name="terminal_font_size_follow_interface">跟随界面</string>
+    <string name="workspace_reset_title">重置容器</string>
+    <string name="workspace_reset_preset_prompt">%1$s 内的全部文件将被全新安装的原始预设替换。</string>
+    <string name="workspace_reset_rootfs_prompt">%1$s 内的全部文件将被原始根文件系统替换。</string>
+    <string name="workspace_reset_choose_archive">请选择原始归档以继续。</string>
+    <string name="workspace_reset_archive_unavailable">找不到原始根文件系统归档</string>
+    <string name="workspace_reset_container_changed">容器已变更，无法继续此次重置</string>
+    <string name="workspace_reset_wrong_distribution">归档中的 Linux 发行版与容器不符</string>
+    <string name="workspace_reset_complete">已重置 %1$s</string>
+    <string name="workspace_install_view">查看安装</string>
+    <string name="workspace_install_title">安装容器</string>
+    <string name="workspace_install_failed_log">安装失败，详情见终端。</string>
+    <string name="workspace_install_paused">安装已中断</string>
+    <string name="workspace_install_pause">暂停</string>
+    <string name="workspace_install_resume">继续</string>
+    <string name="workspace_install_discard">丢弃</string>
+    <string name="workspace_check_authorize_button">授权 chroot</string>
+    <string name="workspace_check_last_launch">上次桌面启动</string>
 </resources>

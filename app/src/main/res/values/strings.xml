@@ -98,4 +98,21 @@
     <string name="workspace_frame_missing">The guest has not submitted a Wayland frame</string>
     <string name="terminal_font_size">Terminal text size</string>
     <string name="terminal_font_size_follow_interface">Match interface</string>
+    <string name="workspace_reset_title">Reset container</string>
+    <string name="workspace_reset_preset_prompt">All files in %1$s will be replaced by a fresh installation of its preset.</string>
+    <string name="workspace_reset_rootfs_prompt">All files in %1$s will be replaced by the original root filesystem.</string>
+    <string name="workspace_reset_choose_archive">Choose the original archive to continue.</string>
+    <string name="workspace_reset_archive_unavailable">The original root filesystem archive is unavailable</string>
+    <string name="workspace_reset_container_changed">The container changed after this reset was scheduled</string>
+    <string name="workspace_reset_wrong_distribution">The archive does not contain the expected Linux distribution</string>
+    <string name="workspace_reset_complete">%1$s was reset</string>
+    <string name="workspace_install_view">View installation</string>
+    <string name="workspace_install_title">Install container</string>
+    <string name="workspace_install_failed_log">Installation failed. See the terminal for details.</string>
+    <string name="workspace_install_paused">Installation interrupted</string>
+    <string name="workspace_install_pause">Pause</string>
+    <string name="workspace_install_resume">Resume</string>
+    <string name="workspace_install_discard">Discard</string>
+    <string name="workspace_check_authorize_button">Authorize chroot</string>
+    <string name="workspace_check_last_launch">Last desktop launch</string>
 </resources>

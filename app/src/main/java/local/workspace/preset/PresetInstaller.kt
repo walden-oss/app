@@ -18,25 +18,26 @@ internal class PresetInstaller(private val context: Context, private val proot: 
         runCatching { current.resize(rows, columns) }
     }
 
-    fun install(distribution: Distribution, rootfs: File, terminal: TerminalBuffer?, step: (String) -> Unit) {
+    fun install(distribution: Distribution, rootfs: File, terminal: TerminalBuffer,
+                output: (ByteArray, Int) -> Unit, step: (String) -> Unit) {
         val preset = checkNotNull(distribution.preset)
-        for (command in preset.prepare) run(distribution, rootfs, command, terminal, step)
-        preset.packageCommand?.let { run(distribution, rootfs, it, terminal, step) }
+        for (command in preset.prepare) run(distribution, rootfs, command, terminal, output, step)
+        preset.packageCommand?.let { run(distribution, rootfs, it, terminal, output, step) }
         for (file in preset.files) {
             val content = file.text?.toByteArray() ?: context.assets.open(checkNotNull(file.asset)).use {
                 it.readNBytes(256 * 1024 + 1).also { data -> require(data.size <= 256 * 1024) }
             }
             val command = GuestCommand(listOf("/bin/sh", "-c", writeFile, "workspace-file", file.path,
                 if (file.replace) "replace" else "create"), emptyMap(), "/")
-            run(distribution, rootfs, command, terminal, step, file.path, content)
+            run(distribution, rootfs, command, terminal, output, step, file.path, content)
         }
         for (commands in listOf(preset.setup, preset.verify, preset.cleanup)) {
-            for (command in commands) run(distribution, rootfs, command, terminal, step)
+            for (command in commands) run(distribution, rootfs, command, terminal, output, step)
         }
     }
 
-    private fun run(distribution: Distribution, rootfs: File, command: GuestCommand, terminal: TerminalBuffer?,
-                    step: (String) -> Unit, label: String = command.argv.first(), input: ByteArray? = null) {
+    private fun run(distribution: Distribution, rootfs: File, command: GuestCommand, terminal: TerminalBuffer,
+                    output: (ByteArray, Int) -> Unit, step: (String) -> Unit, label: String = command.argv.first(), input: ByteArray? = null) {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         step(label)
         val tty = input == null
@@ -45,8 +46,7 @@ internal class PresetInstaller(private val context: Context, private val proot: 
         val process = proot.provision(request, tty).start()
         val terminalPty = if (tty) SessionHandle(process) else null
         pty = terminalPty
-        if (terminalPty != null) terminal?.sendSize()
-        var tail = ""
+        if (terminalPty != null) terminal.sendSize()
         val reader = thread(isDaemon = true, name = "workspace-preset-output") {
             runCatching {
                 process.inputStream.use { stream ->
@@ -54,8 +54,7 @@ internal class PresetInstaller(private val context: Context, private val proot: 
                     while (true) {
                         val count = stream.read(bytes)
                         if (count < 0) break
-                        terminal?.feed(bytes, count)
-                        tail = (tail + bytes.decodeToString(endIndex = count)).takeLast(4096)
+                        output(bytes, count)
                     }
                 }
             }
@@ -64,7 +63,7 @@ internal class PresetInstaller(private val context: Context, private val proot: 
             if (input != null) process.outputStream.use { it.write(input) }
             check(process.waitFor(30, TimeUnit.MINUTES)) { "$label: timed out" }
             reader.join(2000)
-            check(process.exitValue() == 0) { "$label: exit ${process.exitValue()}\n$tail" }
+            check(process.exitValue() == 0) { "$label: exit ${process.exitValue()}" }
         } finally {
             if (pty === terminalPty) pty = null
             runCatching { process.outputStream.close() }
@@ -74,6 +73,7 @@ internal class PresetInstaller(private val context: Context, private val proot: 
                     .onFailure { process.destroyForcibly() }
             }
             runCatching { process.inputStream.close() }
+            runCatching { reader.join(2000) }
         }
     }
 

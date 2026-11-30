@@ -52,6 +52,13 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, aut
     var bluetoothAllowed by remember {
         mutableStateOf(context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED)
     }
+    var wifiAllowed by remember {
+        mutableStateOf(context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+    }
+    val wifi = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        wifiAllowed = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        denied = if (wifiAllowed) "" else tr(R.string.system_wifi_permission_missing)
+    }
     val bluetooth = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         bluetoothAllowed = granted
         denied = if (granted) "" else tr(R.string.text_bluetooth_permission_denied)
@@ -75,16 +82,16 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, aut
         if (!authorized) Button(onClick = connectShizuku) { Text(tr(R.string.text_connect)) }
     }
     SettingsPanel(tr(R.string.text_status_sync)) {
-        ToggleRow(tr(R.string.text_wi_fi_bluetooth_and_usb), tr(R.string.text_read_only_status), preferences.status) {
+        ToggleRow(tr(R.string.system_device_status), tr(R.string.text_read_only_status), preferences.status) {
             save(preferences.copy(status = it))
-        }
-        ToggleRow(tr(R.string.text_noctalia_panels), "", preferences.noctalia) {
-            save(preferences.copy(noctalia = it))
         }
         if (runtime != RuntimeMode.Chroot) ToggleRow(tr(R.string.text_proot_system_statistics), tr(R.string.text_cpu_memory_and_load), preferences.syncStats) {
             save(preferences.copy(syncStats = it))
         }
-        if (!bluetoothAllowed) TextButton(onClick = { bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) }) {
+        if (preferences.status && !wifiAllowed) TextButton(onClick = {
+            wifi.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+        }) { Text(tr(R.string.system_wifi_authorize)) }
+        if (preferences.status && !bluetoothAllowed) TextButton(onClick = { bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) }) {
             Text(tr(R.string.text_authorize_bluetooth_status))
         }
     }

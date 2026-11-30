@@ -25,9 +25,10 @@
 - 桌面支持双向纯文本剪贴板。Android 软键盘可通过 Wayland text-input-v3
   传送组合文本。首页 PTY 通过 libvterm 显示 ANSI 颜色和 TUI，可聚焦并直接
   输入。会话恢复和 Kitty 键盘协议仍待接入。
-- 音频输入输出、相机和 USB 有会话内的数据接口。Wi‑Fi 和蓝牙只读取
-  Android 状态，并由 Noctalia 5 插件消费。Shizuku 继续用于可选的 CPU
-  快照。文件共享、前后台恢复和长时运行仍需专项验证。
+- 音频输入输出、相机和 USB 有会话内的数据接口。普通 shell 和桌面通过各自的
+  System D-Bus 获取 Android 的 Wi‑Fi、蓝牙和电池状态。设备状态通过 MessagePack
+  和 Unix seqpacket 传递。Shizuku 继续用于可选的 CPU 快照。
+  文件共享、前后台恢复和长时运行仍需专项验证。
 
 ## 图形后端
 
@@ -58,8 +59,10 @@
   LFDev PanVK `27.0.0-devel-20261025` 后，Niri 从只读会话目录加载
   `libvulkan_panfrost.so` 并交帧。验收后选择了客体内原有 AHB 驱动，
   下载版本保留在缓存中。
-- Fedora 客体通过 Unix socket 读取 Android Wi‑Fi 和蓝牙状态。Noctalia 5
-  中插件已启用，刷新 IPC 送达服务。蓝牙测试用权限在验收后恢复原状态。
+- 该版本曾通过 Noctalia 5 插件显示 Android 状态。目前这项功能已迁移到会话的
+  System D-Bus。Fedora 的 `nmcli` 验证了活动 Wi-Fi 与信号，`bluetoothctl` 找到了
+  BlueZ 控制器，UPower 的电量与 Android 一致。Alpine PRoot 测试确认三个服务名可用。
+  蓝牙的连接属性变化通过模拟事件验证。
 - Alpine PRoot 在未连接 Shizuku 的环境下完成只读文件和 Unix socket
   验证，Niri 和 PRoot 以 Android 应用 UID 运行。
 - 在 Fedora Niri 和 Android 之间双向传输了测试用 UTF‑8 文本。测试结束

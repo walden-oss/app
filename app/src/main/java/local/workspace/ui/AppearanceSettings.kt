@@ -6,6 +6,7 @@ import android.provider.Settings.ACTION_APP_LOCALE_SETTINGS
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +20,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +50,7 @@ import local.workspace.R
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
 import local.workspace.font.NerdFont
+import local.workspace.model.ThemeColorSpec
 import local.workspace.model.ThemeMode
 import local.workspace.model.ThemePalette
 import local.workspace.model.ThemeTone
@@ -61,15 +69,11 @@ internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceCont
         if (uri != null) controller.importFont(uri, terminal = false)
     }
     SettingsPanel(tr(R.string.appearance_theme)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (mode in ThemeMode.entries)
-                FilterChip(appearance.mode == mode, { controller.saveAppearance(appearance.copy(mode = mode)) },
-                    label = { Text(tr(mode.title())) })
-        }
+        ThemeButtonGroup(appearance.mode) { controller.saveAppearance(appearance.copy(mode = it)) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (palette in ThemePalette.entries) {
                 val selected = appearance.palette == palette
-                val preview = workspaceColors(palette, appearance.tone, dark)
+                val preview = workspaceColors(palette, appearance.tone, appearance.colorSpec, dark)
                 Surface(onClick = { controller.saveAppearance(appearance.copy(palette = palette)) },
                     modifier = Modifier.semantics { this.selected = selected },
                     shape = RoundedCornerShape(16.dp),
@@ -89,8 +93,16 @@ internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceCont
                 }
             }
         }
-        CatalogSelect(tr(R.string.appearance_tone), appearance.tone, ThemeTone.entries, { tr(it.title()) }) {
-            controller.saveAppearance(appearance.copy(tone = it))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CatalogSelect(tr(R.string.appearance_tone), appearance.tone, ThemeTone.entries, { tr(it.title()) }) {
+                controller.saveAppearance(appearance.copy(tone = it))
+            }
+            CatalogSelect(tr(R.string.appearance_color_spec), appearance.colorSpec, ThemeColorSpec.entries, {
+                when (it) {
+                    ThemeColorSpec.Material2021 -> "Material 2021"
+                    ThemeColorSpec.Material2025 -> "Material 2025"
+                }
+            }) { controller.saveAppearance(appearance.copy(colorSpec = it)) }
         }
     }
 
@@ -174,7 +186,71 @@ private fun ThemePalette.title() = when (this) {
 }
 
 private fun ThemeTone.title() = when (this) {
-    ThemeTone.Soft -> R.string.appearance_soft
-    ThemeTone.Balanced -> R.string.appearance_balanced
-    ThemeTone.Vivid -> R.string.appearance_vivid
+    ThemeTone.TonalSpot -> R.string.appearance_tonal_spot
+    ThemeTone.Neutral -> R.string.appearance_neutral
+    ThemeTone.Vibrant -> R.string.appearance_vivid
+    ThemeTone.Expressive -> R.string.appearance_expressive
+    ThemeTone.Fidelity -> R.string.appearance_fidelity
+    ThemeTone.Content -> R.string.appearance_content
+    ThemeTone.Monochrome -> R.string.appearance_monochrome
+    ThemeTone.Rainbow -> R.string.appearance_rainbow
+    ThemeTone.FruitSalad -> R.string.appearance_fruit_salad
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ThemeButtonGroup(current: ThemeMode, change: (ThemeMode) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        ThemeMode.entries.forEachIndexed { index, mode ->
+            ToggleButton(
+                checked = current == mode,
+                onCheckedChange = { if (it) change(mode) },
+                modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
+                shapes = when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    ThemeMode.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+            ) {
+                ThemeModeIcon(mode)
+                Text(tr(mode.title()), Modifier.padding(start = 6.dp), maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeModeIcon(mode: ThemeMode) {
+    val ink = androidx.compose.material3.LocalContentColor.current
+    Canvas(Modifier.size(18.dp)) {
+        val unit = size.width / 24
+        fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
+        val u = 1.65f * unit
+        when (mode) {
+            ThemeMode.Auto -> {
+                drawCircle(ink, 8 * unit, center, style = Stroke(u))
+                drawArc(ink, -90f, 180f, useCenter = true, topLeft = point(4f, 4f),
+                    size = androidx.compose.ui.geometry.Size(16 * unit, 16 * unit))
+            }
+            ThemeMode.Light -> {
+                drawCircle(ink, 4.3f * unit, center, style = Stroke(u))
+                for (ray in 0..7) {
+                    val angle = ray * kotlin.math.PI / 4
+                    val x = kotlin.math.cos(angle).toFloat()
+                    val y = kotlin.math.sin(angle).toFloat()
+                    drawLine(ink, point(12 + 7 * x, 12 + 7 * y), point(12 + 9.5f * x, 12 + 9.5f * y), u)
+                }
+            }
+            ThemeMode.Dark -> {
+                val crescent = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(13f * unit, 3f * unit)
+                    cubicTo(6f * unit, 2f * unit, 3f * unit, 7f * unit, 3f * unit, 12f * unit)
+                    cubicTo(3f * unit, 21f * unit, 15f * unit, 24f * unit, 20f * unit, 16f * unit)
+                    cubicTo(14f * unit, 17f * unit, 9f * unit, 10f * unit, 13f * unit, 3f * unit)
+                    close()
+                }
+                drawPath(crescent, ink)
+            }
+        }
+    }
 }

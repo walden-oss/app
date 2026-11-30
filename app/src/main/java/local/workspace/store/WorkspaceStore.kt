@@ -248,7 +248,7 @@ internal class WorkspaceStore(files: File) {
         try {
             val root = Files.createDirectory(stage.resolve("rootfs"))
             extract(archive, root)
-            for (directory in listOf("dev", "tmp", "proc", "root")) {
+            for (directory in listOf("dev", "tmp", "proc", "root", "run")) {
                 val path = root.resolve(directory)
                 if (!Files.exists(path, NOFOLLOW_LINKS)) Files.createDirectory(path)
                 require(Files.isDirectory(path, NOFOLLOW_LINKS)) { tr(R.string.text_1_must_be_a_directory, directory) }

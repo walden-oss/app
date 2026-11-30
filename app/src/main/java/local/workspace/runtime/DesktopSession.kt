@@ -40,7 +40,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     @Volatile private var speakerEnabled = settings.devices.speaker.enabledFor(
         if (requestedRuntime == RuntimeMode.Auto) RuntimeMode.Chroot else requestedRuntime)
     private val deviceBridge = if (with(settings.devices) {
-        status || speakerEnabled || microphone || camera || clipboard || usbAuto || usbDevice.isNotEmpty()
+        speakerEnabled || microphone || camera || clipboard || usbAuto || usbDevice.isNotEmpty()
     }) runCatching {
         DeviceBridge(context, File(storage, "workspace-host"), settings.devices, guestUid, foreground) { speakerEnabled }
     }
@@ -112,11 +112,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         if (driver != null && !softwareFallback) add("WORKSPACE_DRIVER_TARGET=${driver.target}")
         if (hasDevices) {
             add("WORKSPACE_DEVICE_SOCKET=/tmp/workspace-host/device")
-            val arguments = buildList {
-                if (settings.devices.status && settings.devices.noctalia) add("--noctalia")
-                if (settings.devices.clipboard) add("--clipboard")
-            }
-            add("WORKSPACE_BRIDGE_OPTIONS=${arguments.joinToString(" ")}")
+            if (settings.devices.clipboard) add("WORKSPACE_BRIDGE_OPTIONS=--clipboard")
             val mediaOptions = buildList {
                 if (playAudio) add("--speaker")
                 if (settings.devices.microphone) add("--microphone")
@@ -154,20 +150,6 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
 
     private companion object {
         val RUN_NIRI = """
-            if [ -r /tmp/workspace-host/workspace-network.py ] && command -v python3 >/dev/null &&
-               command -v dbus-daemon >/dev/null && [ -z "${'$'}DBUS_SYSTEM_BUS_ADDRESS" ] &&
-               [ ! -S /run/dbus/system_bus_socket ]; then
-                endpoint="${'$'}XDG_RUNTIME_DIR/workspace-system-bus"
-                dbus-daemon --session --nofork --nopidfile --address="unix:path=${'$'}endpoint" &
-                for attempt in 1 2 3 4 5 6 7 8 9 10; do
-                    [ -S "${'$'}endpoint" ] && break
-                    sleep .05
-                done
-                if [ -S "${'$'}endpoint" ]; then
-                    export DBUS_SYSTEM_BUS_ADDRESS="unix:path=${'$'}endpoint"
-                    PYTHONPATH=/tmp/workspace-host/dbus-fast.zip python3 /tmp/workspace-host/workspace-network.py &
-                fi
-            fi
             if [ -n "${'$'}WORKSPACE_MEDIA_OPTIONS" ] && command -v python3 >/dev/null; then
                 export PIPEWIRE_REMOTE=workspace-pipewire
                 export PULSE_RUNTIME_PATH="${'$'}XDG_RUNTIME_DIR/workspace-pulse"

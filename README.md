@@ -56,16 +56,12 @@ LFDev 上游 ICD 使用普通 Wayland 输出，沿用现有客体的 EGL/Zink �
 
 「设置 › 设备桥接」配置应用权限和全局默认。可从容器的设置调整设备桥接选项。Chroot 和 PRoot
 均可连接会话的 Unix socket，Android 应用直接提供设备服务。
-Wi‑Fi、蓝牙和 USB 状态同步到 `/tmp/workspace-host/status.json`。
-启用桌面面板接入后，Workspace 在会话内提供只读的 NetworkManager 和 BlueZ
-D‑Bus 接口。Noctalia 5 的原生网络面板显示当前 Wi‑Fi，蓝牙面板显示已配对和
-连接的设备。Android 管理网络切换、配对和无线开关。蓝牙设备列表需要
-Android 的「附近设备」权限，Wi‑Fi 名称不可读取时显示为 Android Wi‑Fi。
-Noctalia 5 还会自动注册只读 Android 状态插件。插件服务可通过
-`noctalia msg plugin workspace/android-status:status all refresh` 刷新，
-自带 `workspace/android-status:network` 状态栏组件。
-[Noctalia 控制中心](https://docs.noctalia.dev/noctalia/v5.5.0/control-center/)
-[Noctalia 插件 IPC](https://docs.noctalia.dev/noctalia/ipc/plugins/)
+启用「状态同步」后，普通 shell 与桌面在 `/run/dbus/system_bus_socket` 使用会话独立的
+System D-Bus。宿主应用通过 Unix `SOCK_SEQPACKET` 回传 MessagePack 状态包，客体提供
+NetworkManager、BlueZ 和 UPower 的只读状态。Noctalia 和其他桌面程序走原生 D-Bus；宿主仍负责网络连接、
+配对和开关。蓝牙清单需要「附近设备」权限，显示真实 Wi-Fi 名称需要精确位置权限。
+客体需要 `dbus-daemon` 和 Python 3。可从 shell 运行
+`python3 /tmp/workspace-system/workspace_state.py` 查看已解码的状态。
 
 客体端工具是 `python3 /tmp/workspace-host/workspace-device.py`。
 
@@ -134,7 +130,7 @@ Android 软键盘。Wayland 客体支持 text-input-v3 时可接收组合文本�
 显示页提供相对分辨率、比例、方向、保持亮屏、避开开孔和画中画。
 [Termux:X11 设置定义](https://github.com/termux/termux-x11/blob/master/lorie/src/main/res/xml/preferences.xml)
 
-「设置 › 外观与样式」可切换主题、Monet 色板、色调、界面和终端字体，并下载 Nerd Font。
+「设置 › 外观与样式」可切换主题、Monet 壁纸取色、Material 2021 / 2025 色彩标准、色调和字体，并下载 Nerd Font。
 可在同一页打开 Android 的应用语言设置，切换中文或英文。
 
 已实现的能力、设备验收范围和待接入功能见[可用性检查](docs/release-audit.md)。

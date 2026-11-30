@@ -108,3 +108,18 @@ with ZipFile(argv[2], "w", ZIP_DEFLATED, strict_timestamps=False) as binary:
         binary.write(file, file.relative_to(source))
     binary.write(root / "LICENSE", "dbus_fast/LICENSE")
 PY
+
+curl -fsSL --retry 2 'https://files.pythonhosted.org/packages/4d/f2/bfb55a6236ed8725a96b0aa3acbd0ec17588e6a2c3b62a93eb513ed8783f/msgpack-1.1.2.tar.gz' -o "$stage/msgpack.tar.gz"
+printf '%s  %s\n' 3b60763c1373dd60f398488069bcdc703cd08a711477b5d480eecc9f9626f47e "$stage/msgpack.tar.gz" | sha256sum -c -
+tar -xzf "$stage/msgpack.tar.gz" -C "$stage" msgpack-1.1.2/msgpack msgpack-1.1.2/COPYING
+python3 - "$stage/msgpack-1.1.2" "$3/msgpack.zip" <<'PY'
+from pathlib import Path
+from sys import argv
+from zipfile import ZIP_DEFLATED, ZipFile
+
+source = Path(argv[1])
+with ZipFile(argv[2], "w", ZIP_DEFLATED, strict_timestamps=False) as binary:
+    for file in sorted((source / "msgpack").rglob("*.py")):
+        binary.write(file, file.relative_to(source))
+PY
+install -m 644 "$stage/msgpack-1.1.2/COPYING" "$3/msgpack-LICENSE"

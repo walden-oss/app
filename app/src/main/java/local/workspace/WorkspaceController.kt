@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Uri
 import android.util.AtomicFile
 import local.workspace.bridge.ShizukuAccess
+import local.workspace.bridge.SystemBusBridge
 import local.workspace.bridge.UsbAccess
 import local.workspace.bridge.procNames
 import local.workspace.driver.MesaDepot
@@ -532,7 +533,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         val distribution = state.value.selected ?: return
         if (session?.isActive == true || command.isEmpty()) return
         val requested = if (admin) RuntimeMode.Chroot else distribution.runtime(desktop?.settings?.runtime ?: state.value.settings.runtime)
-        val syncStats = (desktop?.settings ?: state.value.settings).devices.syncStats
+        val devices = (desktop?.settings ?: state.value.settings).devices
+        val syncStats = devices.syncStats
         val terminal = if (desktop == null) TerminalBuffer(onResize = { rows, columns ->
             handle?.let { terminalInput.trySend(it to { session -> session.resize(rows, columns) }) }
         }) { bytes ->
@@ -544,8 +546,15 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         previous?.close()
         session = scope.launch(Dispatchers.IO) {
             var exitCode: Int? = null
+            var systemBus: SystemBusBridge? = null
             try {
-                val request = SessionRequest(distribution, store.rootfs(distribution), command, desktop = desktop, admin = admin)
+                if (devices.status && !admin) {
+                    systemBus = runCatching { SystemBusBridge(context, distribution.external?.uid ?: android.os.Process.myUid()) }
+                        .onFailure { append(tr(R.string.text_device_bridge_failed_to_start_1, it.localizedMessage.orEmpty())) }
+                        .getOrNull()
+                }
+                val request = SessionRequest(distribution, store.rootfs(distribution), command, desktop = desktop,
+                    admin = admin, systemBus = systemBus)
                 val modes = if (requested == RuntimeMode.Auto) listOf(RuntimeMode.Chroot, RuntimeMode.PRoot) else listOf(requested)
                 for (mode in modes) {
                     if (!state.value.running) break
@@ -650,6 +659,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 }
             } catch (error: Exception) { append(error.localizedMessage ?: tr(R.string.text_launch_failed)) }
             finally {
+                systemBus?.close()
                 terminal?.finish()
                 archive(SessionLogEntry(startedAt, distribution.name, state.value.logs))
                 if (state.getAndUpdate { it.copy(running = false) }.running && exitCode != 0)

@@ -90,24 +90,6 @@ def camera_node(front):
             'node.name=(string)workspace_camera,node.description=(string)Workspace_Android_Camera;"'])
 
 
-def initialize_noctalia(env):
-    cli = shutil.which("noctalia")
-    if not cli:
-        return
-    args = [cli, "msg", "plugins"]
-    for _ in range(25):
-        result = subprocess.run(args + ["source", "list"], env=env, text=True,
-                                capture_output=True, timeout=3)
-        if result.returncode == 0:
-            if "workspace" not in result.stdout:
-                subprocess.run(args + ["source", "add", "workspace", "path", str(BRIDGE / "noctalia")],
-                               env=env, check=True, timeout=5)
-            subprocess.run(args + ["enable", "workspace/android-status"], env=env, check=True, timeout=5)
-            return
-        time.sleep(.4)
-    print("Workspace: Noctalia IPC is unavailable", file=sys.stderr)
-
-
 def initialize_audio(env, settings):
     core = shutil.which("pipewire")
     if not core:
@@ -322,7 +304,7 @@ def monitor_clipboard():
         marker.unlink(missing_ok=True)
 
 
-def prepare(noctalia, clipboard):
+def prepare_clipboard():
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     for _ in range(80):
         # Use the nested compositor, not the Android compositor connection.
@@ -331,21 +313,12 @@ def prepare(noctalia, clipboard):
             env = os.environ.copy()
             env["WAYLAND_DISPLAY"] = match.name.split(".")[1]
             env["NIRI_SOCKET"] = str(match)
-            tasks = []
-            if clipboard:
-                tasks.append(subprocess.Popen([sys.executable, __file__, "clipboard-monitor"], env=env))
+            child = subprocess.Popen([sys.executable, __file__, "clipboard-monitor"], env=env)
             try:
-                if noctalia:
-                    try:
-                        initialize_noctalia(env)
-                    except (OSError, subprocess.SubprocessError) as exc:
-                        print(f"Workspace: Noctalia integration failed: {exc}", file=sys.stderr)
-                for task in tasks:
-                    task.wait()
+                child.wait()
             finally:
-                for task in tasks:
-                    if task.poll() is None:
-                        task.terminate()
+                if child.poll() is None:
+                    child.terminate()
             return
         time.sleep(.25)
 
@@ -365,7 +338,6 @@ def main():
     usb = commands.add_parser("usb")
     usb.add_argument("consumer", nargs=argparse.REMAINDER)
     worker = commands.add_parser("prepare")
-    worker.add_argument("--noctalia", action="store_true")
     worker.add_argument("--clipboard", action="store_true")
     audio = commands.add_parser("audio")
     audio.add_argument("--speaker", action="store_true")
@@ -376,8 +348,7 @@ def main():
     fifo.add_argument("path")
     args = parser.parse_args()
     if args.command == "status":
-        with connect("status") as sock, sock.makefile("rb") as reader:
-            print(json.dumps(json.load(reader), ensure_ascii=False, indent=2))
+        os.execv(sys.executable, [sys.executable, "/tmp/workspace-system/workspace_state.py"])
     elif args.command == "speaker":
         transfer("speaker", sys.stdin.buffer, None)
     elif args.command == "microphone":
@@ -403,7 +374,8 @@ def main():
         if args.command == "audio":
             initialize_audio(os.environ.copy(), {"speaker": args.speaker, "microphone": args.microphone})
         else:
-            prepare(args.noctalia, args.clipboard)
+            if args.clipboard:
+                prepare_clipboard()
 
 
 if __name__ == "__main__":

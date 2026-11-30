@@ -25,7 +25,6 @@ internal data class DevicePreferences(
     val speaker: SpeakerMode = SpeakerMode.Auto,
     val microphone: Boolean = false,
     val camera: Boolean = false,
-    val noctalia: Boolean = true,
     val clipboard: Boolean = false,
     val usbDevice: String = "",
     val audioOutput: Int = 0,
@@ -34,7 +33,7 @@ internal data class DevicePreferences(
     val syncStats: Boolean = true,
 ) {
     fun encode() = JSONObject().put("status", status).put("speaker", speaker.setting ?: JSONObject.NULL)
-        .put("microphone", microphone).put("camera", camera).put("noctalia", noctalia).put("clipboard", clipboard)
+        .put("microphone", microphone).put("camera", camera).put("clipboard", clipboard)
         .put("usbDevice", usbDevice)
         .put("audioOutput", audioOutput).put("audioInput", audioInput)
         .put("usbAuto", usbAuto).put("syncStats", syncStats)
@@ -42,7 +41,7 @@ internal data class DevicePreferences(
     companion object {
         fun decode(json: JSONObject?) = if (json == null) DevicePreferences() else DevicePreferences(
             json.optBoolean("status", true), SpeakerMode.decode(json), json.optBoolean("microphone"),
-            json.optBoolean("camera"), json.optBoolean("noctalia", true), json.optBoolean("clipboard"),
+            json.optBoolean("camera"), json.optBoolean("clipboard"),
             json.optString("usbDevice").takeIf { it.matches(Regex("/dev/bus/usb/[0-9]+/[0-9]+")) }.orEmpty(),
             json.optInt("audioOutput").coerceAtLeast(0), json.optInt("audioInput").coerceAtLeast(0),
             json.optBoolean("usbAuto"), json.optBoolean("syncStats", true),

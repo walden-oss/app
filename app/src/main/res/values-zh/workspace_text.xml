@@ -32,7 +32,6 @@
     <string name="text_mesa_driver_file">Mesa 驱动文件</string>
     <string name="text_niri_executable">Niri 可执行文件</string>
     <string name="text_niri_executable_and_configuration">Niri 程序与配置</string>
-    <string name="text_noctalia_panels">Noctalia 原生面板</string>
     <string name="text_proot_is_using_mesa_software_rendering">PRoot 使用 Mesa 软件渲染</string>
     <string name="text_proot_system_statistics">PRoot 系统统计</string>
     <string name="text_panvk_icd_file">PanVK ICD 文件</string>
@@ -47,7 +46,6 @@
     <string name="text_surfacecontrol_direct_output">SurfaceControl 直显</string>
     <string name="text_usb_devices">USB 外设</string>
     <string name="text_wayland_session_failed">Wayland 会话失败</string>
-    <string name="text_wi_fi_bluetooth_and_usb">Wi‑Fi、蓝牙和 USB</string>
     <string name="text_root_filesystem_path">rootfs 路径</string>
     <string name="text_1_buffers">"%1$s 个缓冲 · "</string>
     <string name="text_1_custom_variables">%1$s 个自定义变量</string>
@@ -382,8 +380,6 @@
     <string name="appearance_ochre">赭金</string>
     <string name="appearance_rose">玫瑰</string>
     <string name="appearance_tone">色调</string>
-    <string name="appearance_soft">柔和</string>
-    <string name="appearance_balanced">均衡</string>
     <string name="appearance_vivid">鲜明</string>
     <string name="appearance_fonts">字体</string>
     <string name="font_terminal">终端字体</string>
@@ -414,4 +410,16 @@
     <string name="probe_inherit_hint">留空以继承</string>
     <string name="probe_flag_hint">true、false，或留空以继承</string>
     <string name="probe_invalid_profile">Probe 预设无效</string>
+    <string name="appearance_color_spec">色彩标准</string>
+    <string name="appearance_tonal_spot">柔和主题色</string>
+    <string name="appearance_neutral">低饱和</string>
+    <string name="appearance_expressive">表现力</string>
+    <string name="appearance_fidelity">保真</string>
+    <string name="appearance_content">内容配色</string>
+    <string name="appearance_monochrome">单色</string>
+    <string name="appearance_rainbow">彩虹</string>
+    <string name="appearance_fruit_salad">多彩撞色</string>
+    <string name="system_device_status">Wi-Fi、蓝牙、电池和 USB</string>
+    <string name="system_wifi_permission_missing">显示 SSID 需要精确位置权限</string>
+    <string name="system_wifi_authorize">授权 Wi-Fi 详情</string>
 </resources>

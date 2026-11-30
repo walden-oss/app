@@ -182,6 +182,7 @@ struct options {
     const char *rootfs;
     const char *desktop_path;
     const char *driver_path;
+    const char *system_path;
     const char *guest_user;
     char home[PATH_MAX];
     char shell[PATH_MAX];
@@ -379,6 +380,18 @@ static void mount_session_directory(int root, const char *path, const char *leaf
     close(source);
 }
 
+static void mount_system_bus(int root, const struct options *options)
+{
+    mount_session_directory(root, options->system_path, "workspace-system", options->app_uid, false);
+    tmp_mount(root, "run", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=755,size=16m");
+    int run = directory_at(root, "run");
+    if (mkdirat(run, "dbus", 0700)) fail("create system bus runtime");
+    int bus = directory_at(run, "dbus");
+    if (fchown(bus, options->uid, options->gid)) fail("set system bus runtime owner");
+    close(bus);
+    close(run);
+}
+
 static void mount_guest_compatibility(int root)
 {
     char binary[PATH_MAX];
@@ -465,6 +478,7 @@ static void launch_guest(int container, const struct options *options, int gate,
     build_sys_view(root);
     tmp_mount(root, "tmp", MS_NOSUID | MS_NODEV, "mode=1777,size=256m");
     mount_guest_compatibility(root);
+    if (options->system_path) mount_system_bus(root, options);
     if (options->desktop_path) desktop_mount(root, options);
     if (options->driver_path)
         mount_session_directory(root, options->driver_path, "workspace-driver", options->app_uid, true);
@@ -655,7 +669,7 @@ int main(int argc, char **argv)
     long uid = strtol(argv[3], &end, 10);
     require(!*end && uid >= 10000 && uid <= 99999, "Invalid session credentials");
     int first = 4;
-    char desktop[192], driver[224];
+    char desktop[192], driver[224], system[192];
     struct options options = {.uid = (uid_t)uid, .gid = (gid_t)uid, .app_uid = (uid_t)uid,
         .home = "/root", .shell = "/bin/sh"};
     bool inspect = false;
@@ -702,6 +716,13 @@ int main(int argc, char **argv)
             options.driver_path = driver;
         }
     }
+    if (first < argc && !strncmp(argv[first], "--system-state=", 15)) {
+        const char *leaf = argv[first++] + 15;
+        require(!strncmp(leaf, "ws-system-", 10) && strlen(leaf) > 10 && strlen(leaf) <= 40 &&
+            strspn(leaf + 10, "0123456789") == strlen(leaf + 10), "Invalid system state session ID");
+        snprintf(system, sizeof(system), "/data/data/%s/cache/%s", package, leaf);
+        options.system_path = system;
+    }
     int apps = open("/data/data", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (apps < 0) fail("open Android application data");
     int app = directory_at(apps, package);
@@ -720,7 +741,7 @@ int main(int argc, char **argv)
         close(root);
     }
     if (first < argc && !strcmp(argv[first], "--admin")) {
-        require(!options.desktop_path, "Administrator access is limited to the maintenance shell");
+        require(!options.desktop_path && !options.system_path, "Administrator access is limited to the maintenance shell");
         options.admin = true;
         options.uid = 0;
         options.gid = 0;

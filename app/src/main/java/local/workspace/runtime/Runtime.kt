@@ -6,6 +6,7 @@ import local.workspace.tr
 import android.content.Context
 import android.os.Process
 import local.workspace.model.Distribution
+import local.workspace.bridge.SystemBusBridge
 import local.workspace.model.ExternalRootfs
 import local.workspace.model.GuestRelease
 import local.workspace.model.RuntimeMode
@@ -20,6 +21,7 @@ internal data class SessionRequest(
     val procSnapshot: File? = null,
     val desktop: DesktopSession? = null,
     val admin: Boolean = false,
+    val systemBus: SystemBusBridge? = null,
 )
 
 internal interface GuestEngine {
@@ -78,8 +80,9 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
                 if (it.hasDevices) add("--host-bridge")
                 it.driver?.let { driver -> add("--driver=${driver.id}") }
             }
+            request.systemBus?.let { add("--system-state=${it.directory.name}") }
             if (request.admin) add("--admin")
-            addAll(request.command)
+            addAll(request.systemBus?.wrap(request.command) ?: request.command)
         }
         val pty = File(context.applicationInfo.nativeLibraryDir, "libworkspace_pty.so")
         return ProcessBuilder(pty.path, "--framed", "/system/bin/su", "-c", command(request.distribution.id, arguments))
@@ -103,6 +106,10 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
             arguments += listOf("-b", "${file.path}:/proc/${file.name}")
         }
         request.desktop?.let { arguments += listOf("-b", "${it.storage.path}:/tmp") }
+        request.systemBus?.let {
+            arguments += listOf("-b", "${it.directory.path}:${SystemBusBridge.guestDirectory}",
+                "-b", "${it.runtime.path}:/run/dbus")
+        }
         request.desktop?.takeIf { desktop -> desktop.gpuDevice?.let { File(it).canWrite() } == true }
             ?.stagePRootDriver()
         val mali = File("/dev/mali0")
@@ -114,7 +121,7 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
         val heap = File("/dev/dma_heap/system")
         if (request.desktop?.wantsDmaHeap == true && heap.canRead() && heap.canWrite())
             arguments += listOf("-b", heap.path)
-        return ProcessBuilder(arguments + request.command).redirectErrorStream(true).apply {
+        return ProcessBuilder(arguments + (request.systemBus?.wrap(request.command) ?: request.command)).redirectErrorStream(true).apply {
             environment().apply {
                 clear()
                 put("PROOT_LOADER", File(bin, "libworkspace_proot_loader.so").path)

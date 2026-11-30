@@ -32,7 +32,6 @@
     <string name="text_mesa_driver_file">Mesa driver file</string>
     <string name="text_niri_executable">Niri executable</string>
     <string name="text_niri_executable_and_configuration">Niri executable and configuration</string>
-    <string name="text_noctalia_panels">Noctalia panels</string>
     <string name="text_proot_is_using_mesa_software_rendering">PRoot is using Mesa software rendering</string>
     <string name="text_proot_system_statistics">PRoot system statistics</string>
     <string name="text_panvk_icd_file">PanVK ICD file</string>
@@ -47,7 +46,6 @@
     <string name="text_surfacecontrol_direct_output">SurfaceControl direct output</string>
     <string name="text_usb_devices">USB devices</string>
     <string name="text_wayland_session_failed">Wayland session failed</string>
-    <string name="text_wi_fi_bluetooth_and_usb">Wi‑Fi, Bluetooth and USB</string>
     <string name="text_root_filesystem_path">Root filesystem path</string>
     <string name="text_1_buffers">"%1$s buffers · "</string>
     <string name="text_1_custom_variables">%1$s custom variables</string>
@@ -382,8 +380,6 @@
     <string name="appearance_ochre">Ochre</string>
     <string name="appearance_rose">Rose</string>
     <string name="appearance_tone">Tone</string>
-    <string name="appearance_soft">Soft</string>
-    <string name="appearance_balanced">Balanced</string>
     <string name="appearance_vivid">Vivid</string>
     <string name="appearance_fonts">Fonts</string>
     <string name="font_terminal">Terminal font</string>
@@ -414,4 +410,16 @@
     <string name="probe_inherit_hint">Leave blank to inherit</string>
     <string name="probe_flag_hint">true, false, or blank to inherit</string>
     <string name="probe_invalid_profile">Invalid Probe preset</string>
+    <string name="appearance_color_spec">Color specification</string>
+    <string name="appearance_tonal_spot">Tonal Spot</string>
+    <string name="appearance_neutral">Neutral</string>
+    <string name="appearance_expressive">Expressive</string>
+    <string name="appearance_fidelity">Fidelity</string>
+    <string name="appearance_content">Content</string>
+    <string name="appearance_monochrome">Monochrome</string>
+    <string name="appearance_rainbow">Rainbow</string>
+    <string name="appearance_fruit_salad">Fruit Salad</string>
+    <string name="system_device_status">Wi-Fi, Bluetooth, battery and USB</string>
+    <string name="system_wifi_permission_missing">SSID details require precise location permission</string>
+    <string name="system_wifi_authorize">Authorize Wi-Fi details</string>
 </resources>

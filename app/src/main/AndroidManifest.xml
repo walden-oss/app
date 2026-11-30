@@ -8,9 +8,6 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
-    <queries>
-        <package android:name="moe.shizuku.privileged.api" />
-    </queries>
     <application android:name=".WorkspaceApplication" android:allowBackup="false"
         android:label="@string/workspace_app_name"
         android:localeConfig="@xml/workspace_locales"

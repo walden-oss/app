@@ -161,6 +161,9 @@ PRoot 是单独的可执行程序。
 [Piperella](https://github.com/Piperella/Piperella-Wayland-Compositor) 提供了早期
 显示架构参考。Workspace 的 Wayland 宿主和 Android 输出独立实现。
 
+设备桥接使用官方图标标识 Shizuku 服务。
+[Shizuku 官方图标](https://github.com/RikkaApps/Shizuku/blob/2650830c/manager/src/main/res/mipmap-xxhdpi/ic_launcher.png)
+
 ## 许可证
 
 项目原创源码采用 [GPL-2.0-or-later](LICENSE)。第三方组件保留各自的许可。

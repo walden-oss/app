@@ -6,7 +6,6 @@ plugins {
 }
 
 val ndkRevision = "29.0.14206865"
-val buildForProbePackage = providers.gradleProperty("workspaceProbePackage").map(String::toBoolean).orElse(false)
 val binaries = layout.buildDirectory.dir("workspace-native")
 val generatedAssets = layout.buildDirectory.dir("workspace-assets")
 val buildNative = tasks.register<Exec>("buildWorkspaceNative") {
@@ -28,9 +27,6 @@ android {
         versionCode = 21
         versionName = "0.5.0-alpha.1"
         ndk.abiFilters += "arm64-v8a"
-    }
-    buildTypes {
-        if (!buildForProbePackage.get()) getByName("debug").applicationIdSuffix = ".workspace"
     }
     buildFeatures {
         compose = true

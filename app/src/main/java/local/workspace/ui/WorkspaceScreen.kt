@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -43,8 +44,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -77,6 +76,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -87,10 +87,7 @@ import local.workspace.display.DesktopOutput
 import local.workspace.display.DesktopInputPort
 import local.workspace.display.desktopGeometry
 import local.workspace.display.dimensionLabel
-import local.workspace.model.DisplayPath
 import local.workspace.model.Distribution
-import local.workspace.model.Settings
-import local.workspace.model.ProbePreset
 import local.workspace.model.RuntimeMode
 import local.workspace.model.ToolbarEdge
 import local.workspace.runtime.DesktopSession
@@ -109,8 +106,10 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
     var page by rememberSaveable { mutableStateOf(Page.Home) }
     var graphics by rememberSaveable { mutableStateOf(false) }
     var section by rememberSaveable { mutableStateOf<SettingSection?>(null) }
-    var keyboardOpen by rememberSaveable { mutableStateOf(false) }
-    var containerSettings by rememberSaveable { mutableStateOf(false) }
+    var settingDetail by rememberSaveable { mutableStateOf<SettingDetail?>(null) }
+    var configuredContainer by rememberSaveable { mutableStateOf<String?>(null) }
+    var graphicsPreset by rememberSaveable { mutableStateOf<Int?>(null) }
+    var graphicsStarted by rememberSaveable { mutableStateOf(0L) }
     var desktop by remember { mutableStateOf<DesktopSession?>(null) }
     if (desktop != null) {
         val current = checkNotNull(desktop)
@@ -179,13 +178,18 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         return
     }
     if (graphics) {
-        BackHandler { graphics = false }
+        fun closeProbe(result: String) {
+            if (!graphics) return
+            graphics = false
+            controller.completeDisplayProbe(graphicsStarted, result)
+        }
+        BackHandler { closeProbe(tr(R.string.text_stop_display_probe)) }
         Box(Modifier.fillMaxSize()) {
-            GraphicsProbe(state.settings, controller::append) {
+            GraphicsProbe(controller.probeConfiguration(graphicsPreset), controller::append) {
                 controller.message(it)
-                graphics = false
+                closeProbe(it)
             }
-            TextButton(onClick = { graphics = false }, Modifier.align(Alignment.TopEnd).padding(36.dp)) {
+            TextButton(onClick = { closeProbe(tr(R.string.text_stop_display_probe)) }, Modifier.align(Alignment.TopEnd).padding(36.dp)) {
                 Text(tr(R.string.text_stop_display_probe))
             }
         }
@@ -200,25 +204,31 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         }
         val expanded = maxWidth >= 840.dp
         val settingsTwoPane = maxWidth >= if (expanded) 930.dp else 822.dp
-        val scoped = containerSettings && state.selected != null
-        val editedSettings = if (scoped) state.settings else state.defaults
-        val saveSettings: (Settings) -> Unit = {
-            controller.save(it, announce = false, forContainer = scoped)
-        }
-        val showSectionBack = page == Page.Settings && section != null && !settingsTwoPane
-        val showBack = keyboardOpen || showSectionBack
+        val distribution = if (page == Page.Containers)
+            state.distributions.firstOrNull { it.id == configuredContainer } else null
+        val settingsOpen = page == Page.Settings || distribution != null
+        val showSectionBack = settingsOpen && section != null && !settingsTwoPane
+        val showBack = settingsOpen && (settingDetail != null || showSectionBack || distribution != null)
         fun back() {
             notices.currentSnackbarData?.dismiss()
             when {
-                keyboardOpen -> keyboardOpen = false
+                settingDetail != null -> settingDetail = null
                 showSectionBack -> section = null
+                distribution != null -> {
+                    configuredContainer = null
+                    section = null
+                }
                 else -> page = Page.Home
             }
         }
         fun navigate(destination: Page) {
             notices.currentSnackbarData?.dismiss()
+            if (page != destination || destination == Page.Containers) {
+                section = null
+                settingDetail = null
+                configuredContainer = null
+            }
             page = destination
-            keyboardOpen = false
         }
         BackHandler(enabled = page != Page.Home, onBack = ::back)
         Scaffold(
@@ -227,14 +237,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 TopAppBar(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (!showBack) Surface(
-                                Modifier.size(32.dp),
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ) {
-                                Box(contentAlignment = Alignment.Center) { SettingGlyph(SettingSection.Linux, Modifier.size(20.dp)) }
-                            }
+                            if (!showBack) Image(painterResource(R.drawable.workspace_mark), null, Modifier.size(32.dp))
                             Text(tr(R.string.workspace_app_name), style = MaterialTheme.typography.titleLarge)
                         }
                     },
@@ -263,49 +266,38 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                     }
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                    val wideContent = keyboardOpen || page == Page.Settings || page == Page.Home
-                    key(page, keyboardOpen, if (settingsTwoPane) null else section) {
+                    if (settingsOpen) {
+                        SettingsWorkspace(state, controller, distribution, section, settingDetail, settingsTwoPane,
+                            onSection = { section = it; settingDetail = null },
+                            onDetail = { settingDetail = it })
+                    } else key(page) {
                         LazyColumn(
-                            Modifier.widthIn(max = if (keyboardOpen) 1350.dp else if (wideContent) 1130.dp else 960.dp).fillMaxWidth(),
+                            Modifier.widthIn(max = if (page == Page.Home) 1130.dp else 960.dp).fillMaxWidth(),
                             state = rememberLazyListState(),
                             contentPadding = PaddingValues(horizontal = if (expanded) 30.dp else 16.dp, vertical = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            item {
-                                Text(
-                                    when {
-                                        keyboardOpen -> tr(R.string.text_keyboard_mapping)
-                                        showSectionBack -> checkNotNull(section).title
-                                        else -> page.label
-                                    },
-                                    style = MaterialTheme.typography.headlineLarge,
-                                )
-                            }
+                            item { Text(page.label, style = MaterialTheme.typography.headlineLarge) }
                             item {
                                 when (page) {
                                     Page.Home -> Home(state, controller, { navigate(Page.Containers) }, {
                                         desktop = controller.prepareDesktop()
                                     }) { destination ->
-                                        containerSettings = state.selected != null
+                                        navigate(Page.Settings)
                                         section = destination
-                                        navigate(Page.Settings)
                                     }
-                                    Page.Containers -> Containers(state, controller) { distribution ->
-                                        controller.select(distribution)
-                                        containerSettings = true
+                                    Page.Containers -> Containers(state, controller) {
+                                        configuredContainer = it.id
                                         section = null
-                                        navigate(Page.Settings)
+                                        settingDetail = null
                                     }
-                                    Page.Settings -> if (keyboardOpen) {
-                                        KeyboardEditor(editedSettings, saveSettings)
-                                    } else {
-                                        SettingsWorkspace(state, controller, section, settingsTwoPane, scoped,
-                                            { containerSettings = it }, { section = it }, saveSettings,
-                                            { keyboardOpen = true }, { navigate(Page.Debug) })
-                                    }
-                                    Page.Debug -> Debug(state, controller, { graphics = true }) { index ->
-                                        desktop = controller.prepareDesktop(index)
-                                    }
+                                    Page.Debug -> Debug(state, controller, { index ->
+                                        graphicsPreset = index
+                                        graphicsStarted = System.currentTimeMillis()
+                                        controller.beginDisplayProbe()
+                                        graphics = true
+                                    }) { index -> desktop = controller.prepareDesktop(index) }
+                                    Page.Settings -> Unit
                                 }
                             }
                         }
@@ -490,31 +482,26 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
     }
 }
 
+private enum class DebugSection { Probe, Logs }
+
 @Composable
-private fun <T> Choose(label: String, selected: T, items: List<T>, title: (T) -> String, select: (T) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Box {
-            FilledTonalButton(onClick = { open = true }) { Text(title(selected)) }
-            DropdownMenu(open, { open = false }) {
-                for (item in items) {
-                    DropdownMenuItem(text = { Text(title(item)) }, onClick = { select(item); open = false })
-                }
-            }
+private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGraphics: (Int?) -> Unit,
+    onGuestPreset: (Int) -> Unit) {
+    var section by rememberSaveable { mutableStateOf(DebugSection.Probe) }
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(section == DebugSection.Probe, { section = DebugSection.Probe }, label = { Text(tr(R.string.probe_settings)) })
+            FilterChip(section == DebugSection.Logs, { section = DebugSection.Logs }, label = { Text(tr(R.string.text_session_log)) })
+        }
+        when (section) {
+            DebugSection.Probe -> DebugProbeSettings(state, controller, onGraphics, onGuestPreset)
+            DebugSection.Logs -> SessionLogs(state, controller)
         }
     }
 }
 
 @Composable
-private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGraphics: () -> Unit,
-    onGuestPreset: (Int) -> Unit) {
-    val importConfig = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(controller::profiles)
-    }
-    val exportConfig = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        uri?.let(controller::export)
-    }
+private fun SessionLogs(state: WorkspaceState, controller: WorkspaceController) {
     var exportText by remember { mutableStateOf("") }
     val exportLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) controller.exportLog(uri, exportText)
@@ -526,39 +513,9 @@ private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGrap
     val entries = state.logHistory
     val chosen = entries.firstOrNull { it.time == archive } ?: if (state.running) null else entries.firstOrNull()
     val text = chosen?.text ?: state.logs
-    var preset by remember(state.settings.retainedProbeProfiles) { mutableStateOf(0) }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        SettingsPanel(tr(R.string.text_display_probe)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (path in DisplayPath.entries) {
-                    FilterChip(state.settings.display == path, onClick = {
-                        controller.save(state.settings.copy(display = path), announce = false)
-                    }, label = { Text(path.label) })
-                }
-            }
-            Button(onClick = onGraphics, enabled = state.settings.display != DisplayPath.Headless) { Text(tr(R.string.text_run_display_probe)) }
-        }
-        SettingsPanel(tr(R.string.text_configuration)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = { importConfig.launch(arrayOf("application/json", "text/plain")) }) { Text(tr(R.string.text_import_configuration)) }
-                FilledTonalButton(onClick = { exportConfig.launch("workspace.json") }) { Text(tr(R.string.text_export_configuration)) }
-            }
-            val profiles = state.settings.retainedProbeProfiles
-            if (profiles.isNotEmpty()) {
-                Choose(tr(R.string.text_probe_configurations), preset, profiles.indices.toList(), { ProbePreset(profiles[it]).label }) { preset = it }
-                val entry = ProbePreset(profiles[preset])
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilledTonalButton(onClick = { controller.applyPreset(preset) }) { Text(tr(R.string.text_apply_configuration)) }
-                    Button(onClick = {
-                        if (entry.isGuest) onGuestPreset(preset) else {
-                            controller.applyPreset(preset)
-                            onGraphics()
-                        }
-                    }, enabled = !entry.isGuest || (state.selected != null && !state.running)) { Text(tr(R.string.text_run_configuration)) }
-                }
-            }
-        }
-        if (text.isNotBlank() || entries.isNotEmpty()) SettingsPanel(tr(R.string.text_session_log)) {
+        if (text.isBlank() && entries.isEmpty()) Text(tr(R.string.no_session_logs))
+        else SettingsPanel(tr(R.string.text_session_log)) {
             val live = Long.MIN_VALUE
             val choices = (if (state.running) listOf(live) else emptyList()) + entries.map { it.time }
             if (choices.isNotEmpty()) CatalogSelect(tr(R.string.text_session_log), chosen?.time ?: live, choices, { time ->

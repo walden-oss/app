@@ -13,6 +13,10 @@ import local.workspace.driver.MesaInstall
 import local.workspace.driver.MesaRelease
 import local.workspace.driver.MesaSource
 import local.workspace.model.Distribution
+import local.workspace.model.Appearance
+import local.workspace.font.FontDepot
+import local.workspace.font.NerdFont
+import local.workspace.font.WorkspaceFont
 import local.workspace.model.ProbePreset
 import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
@@ -60,8 +64,12 @@ internal data class WorkspaceState(
     val rootfs: RootfsState = RootfsState(),
     val terminal: TerminalBuffer? = null,
     val defaults: Settings = Settings(),
-    val selectedHasOverrides: Boolean = false,
+    val settingsRevision: Int = 0,
     val logHistory: List<SessionLogEntry> = emptyList(),
+    val appearance: Appearance = Appearance(),
+    val fonts: List<WorkspaceFont> = emptyList(),
+    val fontProgress: String? = null,
+    val probeSettings: Settings = Settings(),
 )
 
 internal data class RootfsState(
@@ -90,6 +98,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store = WorkspaceStore(context.filesDir)
     private val depot = MesaDepot(context.filesDir)
+    private val fonts = FontDepot(context.filesDir)
     private val rootfsDepot = RootfsDepot(context.cacheDir)
     private val chroot = ChrootEngine(context)
     private val engines = listOf(chroot, PRootEngine(context)).associateBy { it.mode }
@@ -149,12 +158,12 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     }) { store.import(release.name, it, release.source, downloadNameservers()) }.also(store::select)
                 }
                 val settings = store.settings(installed)
-                state.update { it.copy(distributions = store.distributions(), selected = installed, settings = settings, selectedHasOverrides = store.hasOverrides(installed)) }
+                state.update { it.copy(distributions = store.distributions(), selected = installed, settings = settings) }
                 message(tr(R.string.text_root_filesystem_downloaded, release.name))
             } catch (error: kotlinx.coroutines.CancellationException) {
                 val distributions = store.distributions()
                 val selected = store.selected(distributions)
-                state.update { it.copy(distributions = distributions, selected = selected, settings = store.settings(selected), selectedHasOverrides = selected?.let(store::hasOverrides) == true) }
+                state.update { it.copy(distributions = distributions, selected = selected, settings = store.settings(selected)) }
                 throw error
             } catch (error: Exception) {
                 state.update { it.copy(rootfs = it.rootfs.copy(
@@ -188,17 +197,19 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         runCatching {
             val distributions = store.distributions()
             val selected = store.selected(distributions)
+            val defaults = store.settings()
             state.value = WorkspaceState(store.settings(selected), distributions, selected, shizuku = state.value.shizuku,
                 shizukuAuthorized = state.value.shizukuAuthorized, logs = store.lastLog(),
-                drivers = DriverState(installed = depot.installed()), defaults = store.settings(),
-                selectedHasOverrides = selected?.let(store::hasOverrides) == true, logHistory = store.logs())
+                drivers = DriverState(installed = depot.installed()), defaults = defaults,
+                logHistory = store.logs(), appearance = store.appearance(), fonts = fonts.installed(),
+                probeSettings = store.probeSettings(defaults))
             if (selected?.release == null) detectRootfs()
         }.onFailure { message(it.localizedMessage) }
     }
 
     fun select(distribution: Distribution) {
         runCatching { store.settings(distribution).also { store.select(distribution) } }
-            .onSuccess { settings -> state.update { it.copy(selected = distribution, settings = settings, selectedHasOverrides = store.hasOverrides(distribution)) } }
+            .onSuccess { settings -> state.update { it.copy(selected = distribution, settings = settings) } }
             .onFailure { message(it.localizedMessage) }
         if (distribution.release == null) detectRootfs()
     }
@@ -305,9 +316,97 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    fun save(settings: Settings, announce: Boolean = true, forContainer: Boolean = true) {
-        val selected = state.value.selected
-        runCatching { store.save(settings, selected.takeIf { forContainer }) }
+    fun saveAppearance(appearance: Appearance) {
+        runCatching { store.saveAppearance(appearance) }
+            .onSuccess { state.update { it.copy(appearance = appearance) } }
+            .onFailure { message(it.localizedMessage) }
+    }
+
+    fun downloadFont(family: NerdFont) = fontWork(family.label, terminal = true) {
+        var last = -1
+        fonts.download(family) { percent ->
+            if (last != percent) {
+                last = percent
+                state.update { it.copy(fontProgress = tr(R.string.text_downloading_1_2, family.label, percent)) }
+            }
+        }
+    }
+
+    fun importFont(uri: Uri, terminal: Boolean) = fontWork(tr(R.string.font_import), terminal) {
+        val label = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty()
+            .substringBeforeLast('.').filterNot(Char::isISOControl).take(80).ifBlank { tr(R.string.font_custom) }
+        requireNotNull(context.contentResolver.openInputStream(uri)).use { fonts.import(it, label, terminal) }
+    }
+
+    private fun fontWork(label: String, terminal: Boolean, install: () -> WorkspaceFont) {
+        if (state.value.fontProgress != null) return
+        state.update { it.copy(fontProgress = label) }
+        scope.launch {
+            try {
+                val installed = runInterruptible(Dispatchers.IO, install)
+                state.update { it.copy(fonts = fonts.installed()) }
+                val appearance = state.value.appearance
+                saveAppearance(if (terminal) appearance.copy(terminalFont = installed.id)
+                    else appearance.copy(interfaceFont = installed.id))
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                message(error.localizedMessage ?: tr(R.string.font_invalid_file))
+            } finally {
+                state.update { it.copy(fontProgress = null) }
+            }
+        }
+    }
+
+    fun saveProbeSettings(value: Settings) {
+        runCatching { store.saveProbeSettings(value) }
+            .onSuccess { state.update { it.copy(probeSettings = value) } }
+            .onFailure { message(it.localizedMessage) }
+    }
+
+    fun beginDisplayProbe() {
+        state.update { it.copy(logs = "") }
+    }
+
+    fun completeDisplayProbe(started: Long, result: String) {
+        append(result)
+        val entry = SessionLogEntry(started, tr(R.string.text_display_probe), state.value.logs)
+        scope.launch(Dispatchers.IO) { archive(entry) }
+    }
+
+    private fun archive(entry: SessionLogEntry) {
+        runCatching { store.saveLog(entry) }
+            .onSuccess { history -> state.update { it.copy(logHistory = history) } }
+            .onFailure { message(it.localizedMessage) }
+    }
+
+    fun probeConfiguration(index: Int? = null): Settings {
+        val current = state.value
+        val profile = index?.let { current.defaults.retainedProbeProfiles.getOrNull(it) }
+        return profile?.let { ProbePreset(it).applyTo(current.probeSettings) } ?: current.probeSettings
+    }
+
+    fun storeProbeProfile(index: Int?, profile: JSONObject) {
+        val profiles = state.value.defaults.retainedProbeProfiles.toMutableList()
+        val record = profile.toString()
+        if (index != null && index in profiles.indices) profiles[index] = record
+        else {
+            if (profiles.size >= 500) {
+                message(tr(R.string.text_configuration_must_contain_1_to_500_probe_profiles))
+                return
+            }
+            profiles += record
+        }
+        save(state.value.defaults.copy(retainedProbeProfiles = profiles), announce = false)
+    }
+
+    fun settingsFor(distribution: Distribution) = store.settings(distribution)
+
+    fun hasOverrides(distribution: Distribution) = store.hasOverrides(distribution)
+
+    fun save(settings: Settings, announce: Boolean = true, distribution: Distribution? = null) {
+        runCatching { store.save(settings, distribution) }
             .onSuccess {
                 reloadSettings()
                 if (announce) message(tr(R.string.text_configuration_saved))
@@ -315,15 +414,14 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             .onFailure { message(it.localizedMessage) }
     }
 
-    fun resetContainerSettings() {
-        val selected = state.value.selected ?: return
-        runCatching { store.reset(selected) }.onSuccess { reloadSettings() }.onFailure { message(it.localizedMessage) }
+    fun resetContainerSettings(distribution: Distribution) {
+        runCatching { store.reset(distribution) }.onSuccess { reloadSettings() }.onFailure { message(it.localizedMessage) }
     }
 
     private fun reloadSettings() {
         state.update { current ->
             current.copy(settings = store.settings(current.selected), defaults = store.settings(),
-                selectedHasOverrides = current.selected?.let(store::hasOverrides) == true)
+                settingsRevision = current.settingsRevision + 1)
         }
     }
 
@@ -337,7 +435,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         .also(store::select)
                 }
                 val settings = store.settings(result)
-                state.update { it.copy(distributions = store.distributions(), selected = result, settings = settings, selectedHasOverrides = store.hasOverrides(result)) }
+                state.update { it.copy(distributions = store.distributions(), selected = result, settings = settings) }
                 message(tr(R.string.text_root_filesystem_imported))
             } catch (error: Exception) {
                 message(error.localizedMessage)
@@ -354,7 +452,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             try {
                 val entry = withContext(Dispatchers.IO) { store.attach(name, chroot.inspect(path, user)).also(store::select) }
                 val settings = store.settings(entry)
-                state.update { it.copy(distributions = store.distributions(), selected = entry, settings = settings, selectedHasOverrides = store.hasOverrides(entry)) }
+                state.update { it.copy(distributions = store.distributions(), selected = entry, settings = settings) }
                 message(tr(R.string.text_root_filesystem_linked_chroot_only))
             } catch (error: Exception) {
                 message(error.localizedMessage)
@@ -374,19 +472,17 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 }
                 if (json.has("profiles")) {
                     val rows = json.getJSONArray("profiles")
-                    require(rows.length() in 1..500) { tr(R.string.text_configuration_must_contain_1_to_500_probe_profiles) }
-                    save(state.value.defaults.copy(retainedProbeProfiles = List(rows.length()) { rows.getJSONObject(it).toString() }), forContainer = false)
+                    require(rows.length() <= 500 && (rows.length() > 0 || json.has("probe"))) {
+                        tr(R.string.text_configuration_must_contain_1_to_500_probe_profiles)
+                    }
+                    val importedProbe = json.optJSONObject("probe")?.let(Settings::decode)
+                    save(state.value.defaults.copy(retainedProbeProfiles = List(rows.length()) { rows.getJSONObject(it).toString() }))
+                    importedProbe?.let(::saveProbeSettings)
                 } else {
-                    save(Settings.decode(json), forContainer = false)
+                    saveProbeSettings(Settings.decode(json.optJSONObject("probe") ?: json))
                 }
             } catch (error: Exception) { message(error.localizedMessage) }
         }
-    }
-
-    fun applyPreset(index: Int) {
-        val current = state.value.settings
-        runCatching { ProbePreset(current.retainedProbeProfiles[index]).applyTo(current) }
-            .onSuccess { save(it) }.onFailure { message(it.localizedMessage) }
     }
 
     fun export(uri: Uri) {
@@ -394,7 +490,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             runCatching {
                 withContext(Dispatchers.IO) {
                     requireNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter().use {
-                        it.write(state.value.defaults.encode().toString(2))
+                        val current = state.value
+                        it.write(JSONObject().put("probe", current.probeSettings.copy(retainedProbeProfiles = emptyList()).encode())
+                            .put("profiles", org.json.JSONArray(current.defaults.retainedProbeProfiles.map(::JSONObject))).toString(2))
                     }
                 }
             }.onSuccess { message(tr(R.string.text_configuration_exported)) }.onFailure { message(it.localizedMessage) }
@@ -553,9 +651,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             } catch (error: Exception) { append(error.localizedMessage ?: tr(R.string.text_launch_failed)) }
             finally {
                 terminal?.finish()
-                runCatching { store.saveLog(SessionLogEntry(startedAt, distribution.name, state.value.logs)) }
-                    .onSuccess { history -> state.update { it.copy(logHistory = history) } }
-                    .onFailure { message(it.localizedMessage) }
+                archive(SessionLogEntry(startedAt, distribution.name, state.value.logs))
                 if (state.getAndUpdate { it.copy(running = false) }.running && exitCode != 0)
                     message(exitCode?.let { tr(R.string.text_session_exited_with_status_1_see_log, it) }
                         ?: tr(R.string.text_unable_to_start_see_log))

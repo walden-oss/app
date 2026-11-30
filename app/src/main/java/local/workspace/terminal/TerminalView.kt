@@ -49,12 +49,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import local.workspace.R
 import local.workspace.tr
+import local.workspace.ui.LocalTerminalTypeface
 
 @Composable
 internal fun TerminalPane(terminal: TerminalBuffer, replay: ByteArray? = null) {
     val revision by terminal.revision.collectAsState()
     val colors = MaterialTheme.colorScheme
     val focusColor = colors.primary.toArgb()
+    val typeface = LocalTerminalTypeface.current
     var captureChange by remember(terminal) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(captureChange) {
         if (captureChange != null) {
@@ -65,7 +67,7 @@ internal fun TerminalPane(terminal: TerminalBuffer, replay: ByteArray? = null) {
     key(terminal) {
         Box {
             AndroidView(factory = { TerminalView(it, terminal, replay) { captureChange = it } },
-                modifier = Modifier.fillMaxWidth().height(340.dp), update = { it.update(revision, focusColor) })
+                modifier = Modifier.fillMaxWidth().height(340.dp), update = { it.update(revision, focusColor, typeface) })
             captureChange?.let { captured ->
                 Surface(Modifier.align(Alignment.TopEnd).padding(8.dp), RoundedCornerShape(12.dp),
                     color = if (captured) colors.primaryContainer else colors.surfaceContainerHigh) {
@@ -148,7 +150,12 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         contentDescription = tr(R.string.workspace_terminal_accessibility_label)
     }
 
-    fun update(revision: Int, color: Int) {
+    fun update(revision: Int, color: Int, typeface: Typeface) {
+        if (text.typeface != typeface) {
+            text.typeface = typeface
+            measureGrid(width, height)
+            invalidate()
+        }
         if (currentRevision != revision || focusColor != color) {
             focusColor = color
             currentRevision = revision
@@ -231,6 +238,10 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        measureGrid(w, h)
+    }
+
+    private fun measureGrid(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
         text.textSize = rowHeight() * .82f
         text.isFakeBoldText = false

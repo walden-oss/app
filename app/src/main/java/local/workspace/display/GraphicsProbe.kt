@@ -25,10 +25,14 @@ import local.workspace.input.KeyboardLayout
 import local.workspace.input.LocalHardwareInputRouter
 import kotlin.concurrent.thread
 
+internal fun interface ProbeSample {
+    fun onSample(line: String)
+}
+
 internal object NativeDisplay {
     init { System.loadLibrary("workspace_display") }
     external fun run(surface: Surface, path: Int, width: Int, height: Int, hz: Int,
-        cap: Int, buffers: Int, acquire: Boolean, seconds: Int, token: Long): String
+        cap: Int, buffers: Int, acquire: Boolean, seconds: Int, statistics: Int, sample: ProbeSample, token: Long): String
     external fun begin(): Long
     external fun stop(token: Long)
 }
@@ -108,7 +112,8 @@ internal fun GraphicsProbe(settings: Settings, onEvent: (String) -> Unit, onComp
                         val result = runCatching {
                             NativeDisplay.run(holder.surface, settings.display.ordinal, width, height,
                                 settings.refreshHz, settings.frameCapHz, settings.buffers, settings.acquireFence,
-                                settings.benchmarkSeconds, session)
+                                settings.benchmarkSeconds, settings.statisticsSeconds,
+                                ProbeSample { line -> post { if (token == session) onEvent(line) } }, session)
                         }.fold({ it }, { it.localizedMessage ?: tr(R.string.text_display_probe_failed) })
                         post { if (token == session) onComplete(result) }
                     }

@@ -1,8 +1,7 @@
 # Wayland Workspace
 
 Android 上的 Linux 工作台。打开应用进入首页，导入发行版并选择运行方式后，
-可以独立启动终端或 Niri 桌面。调试 APK 使用
-`local.fedorawayland.test.workspace`，发布配置使用 `local.fedorawayland.test`。
+可以独立启动终端或 Niri 桌面。应用包名为 `local.fedorawayland.test`。
 
 ## 使用
 
@@ -14,7 +13,7 @@ Android 上的 Linux 工作台。打开应用进入首页，导入发行版并�
    填写 rootfs 的绝对路径和容器中已有的非 root 用户。
 2. 在「设置」选择客体家目录、Niri 程序和 KDL 配置。安装 Noctalia 后，
    内置配置会尝试启动它。使用自己的 KDL 时，可在 KDL 里添加自动启动项。
-   运行方式、桌面配置、显示和驱动参数按发行版保存。
+   「设置」提供全局默认。进入「容器」并点击对应容器的齿轮可单独覆盖这些参数。
 3. 在首页点「启动 Niri 桌面」。回到 Android 后可重新打开应用继续当前会话。
    屏幕上方提供结束桌面的操作。「启动终端」和首页会话历史共用
    `xterm-256color` 显示。点击活动终端获得键盘焦点，点击栏外失焦。
@@ -26,9 +25,8 @@ Alpine 客体准备桌面时应安装 `niri`、`dbus`、`wayland-libs-server`、
 
 ### Fedora 快速路径
 
-软件会话通过 Wayland SHM 连接 Android。支持 AHB 直显的 Mesa ICD 可以在
-「设置」填写 PanVK ICD 与 Mesa EGL vendor 的客体绝对路径，再启用 AHB。
-Chroot 会话按此配置单独绑定 `/dev/mali0`。预设使用同机现有 PanVK WSI
+软件会话通过 Wayland SHM 连接 Android。已配置的 AHB 会话可继续使用 PanVK ICD 与 Mesa EGL vendor。
+实验路径和渲染参数可在「调试」的 Probe 预设中编辑。Chroot 会话按此配置单独绑定 `/dev/mali0`。预设使用同机现有 PanVK WSI
 驱动的交换链协议。驱动收到 Android 分配的 DMA-BUF 后渲染进 AHB，
 宿主按 `wl_buffer` 找回同一个缓冲并提交给 SurfaceControl。驱动和内核支持时，
 可选的 acquire fence 跨越 GPU 到 SurfaceControl；缓冲释放等待消费端栅栏。
@@ -43,10 +41,9 @@ Android 的 `WorkspaceWayland` 日志按配置间隔报告 SHM/AHB 帧数、被�
 
 ### 驱动包
 
-「设置 › 驱动包」读取 LFDev 发布索引，按 Mali/PanVK 和 Adreno/Turnip
-分组。用「发行版」和「变体或版本」选择 ARM64 ABI。两栏从发布索引、
-已安装驱动和识别到的本地 rootfs 生成，并可加载历史发布。应用读取
-`os-release` 自动匹配当前客体。
+「设置 › Linux 会话 › Mesa 驱动文件」读取 LFDev、ZenithBlue、nihui 和 Banners 的发布索引与历史。
+LFDev 支持按发行版和版本选择 ARM64 ABI。应用读取 `os-release` 自动匹配当前客体。
+Android Bionic 包可下载和导出。
 下载按照发布元数据校验大小和 SHA‑256。本地 tar.gz 也可按当前 GPU 和 ABI
 导入，归档只提取对应的 ARM64 Vulkan ICD 和库文件。
 
@@ -57,7 +54,7 @@ LFDev 上游 ICD 使用普通 Wayland 输出，沿用现有客体的 EGL/Zink �
 
 ### 设备与剪贴板
 
-「设置 › 设备桥接」管理当前发行版的权限和可用设备。Chroot 和 PRoot
+「设置 › 设备桥接」配置应用权限和全局默认。可从容器的设置调整设备桥接选项。Chroot 和 PRoot
 均可连接会话的 Unix socket，Android 应用直接提供设备服务。
 Wi‑Fi、蓝牙和 USB 状态同步到 `/tmp/workspace-host/status.json`。
 启用桌面面板接入后，Workspace 在会话内提供只读的 NetworkManager 和 BlueZ
@@ -114,7 +111,7 @@ Workspace 每 750 ms 更新客体中的 `/proc/stat`、`meminfo`、`loadavg`
   已运行的 Wayland 会话。
 - 独立「调试」页支持 SurfaceControl、Android Vulkan WSI、Vulkan AHB、
   EGL 和软件输出诊断，另有无窗口的 Wayland 会话。可导入、导出原有
-  Probe 配置，从调试页启动其客体命令或 Android 诊断。原始配置字段保留。
+  Probe 配置，从调试页编辑并启动其客体命令或 Android 诊断。完整 JSON 可编辑原始字段。
 - `ui` 使用 Compose Material 3 Expressive、动态配色和 expressive motion。
   窄窗口使用底部导航，平板宽窗口使用侧边导航。
   [Material 3 Expressive](https://m3.material.io/blog/building-with-m3-expressive)
@@ -137,8 +134,8 @@ Android 软键盘。Wayland 客体支持 text-input-v3 时可接收组合文本�
 显示页提供相对分辨率、比例、方向、保持亮屏、避开开孔和画中画。
 [Termux:X11 设置定义](https://github.com/termux/termux-x11/blob/master/lorie/src/main/res/xml/preferences.xml)
 
-应用提供中文和英文资源。可从 Android 的应用语言设置或 Workspace 的
-「设置 › 诊断 › 应用语言」切换。
+「设置 › 外观与样式」可切换主题、Monet 色板、色调、界面和终端字体，并下载 Nerd Font。
+可在同一页打开 Android 的应用语言设置，切换中文或英文。
 
 已实现的能力、设备验收范围和待接入功能见[可用性检查](docs/release-audit.md)。
 
@@ -152,8 +149,7 @@ libxkbcommon0 xkb-data python3`。
 gradle :app:assembleDebug
 ```
 
-使用原 Probe 包名构建时传入 `-PworkspaceProbePackage=true`，覆盖更新需要沿用
-同一个签名证书。同包名构建可读取原 Probe 的配置记录。
+覆盖更新需要沿用同一个签名证书。应用可读取原 Probe 的配置记录。
 
 构建从 Termux 软件包镜像获取固定版本的 PRoot、Wayland 及依赖并验证 SHA-256。
 PRoot 是单独的可执行程序。

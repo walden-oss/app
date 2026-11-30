@@ -9,12 +9,13 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <application android:name=".WorkspaceApplication" android:allowBackup="false"
-        android:label="@string/workspace_app_name"
+        android:label="@string/workspace_app_name" android:icon="@mipmap/workspace_icon"
+        android:roundIcon="@mipmap/workspace_icon"
         android:localeConfig="@xml/workspace_locales"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.Workspace">
         <activity android:name=".MainActivity" android:exported="true"
             android:supportsPictureInPicture="true"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

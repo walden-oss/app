@@ -43,6 +43,7 @@ import local.workspace.driver.MesaGpu
 import local.workspace.driver.MesaInstall
 import local.workspace.driver.MesaSource
 import local.workspace.model.Settings
+import local.workspace.model.Distribution
 
 private fun distributionName(id: String) = when (id) {
     "archlinux" -> "Arch Linux"
@@ -73,15 +74,16 @@ internal fun <T> CatalogSelect(label: String, selected: T?, choices: List<T>, ti
 
 @Composable
 internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceController,
-    settings: Settings, forContainer: Boolean, save: (Settings) -> Unit,
+    settings: Settings, distribution: Distribution?, save: (Settings) -> Unit,
 ) {
     val drivers = state.drivers
+    val forContainer = distribution != null
     val selected = settings.mesaPackage
     val ready = drivers.progress == null
     var source by remember { mutableStateOf(MesaSource.LFDev) }
     var gpu by remember(source) { mutableStateOf(source.family ?: MesaGpu.PanVk) }
     val catalog = drivers.catalogs[source]
-    val detected = state.selected?.release?.target
+    val detected = (distribution ?: state.selected)?.release?.target
     var manualDistro by remember(source, gpu, state.selected?.id) { mutableStateOf<String?>(null) }
     var manualTarget by remember(source, gpu, state.selected?.id) { mutableStateOf<String?>(null) }
     val family = catalog?.releases.orEmpty().filter { it.gpu == gpu }
@@ -112,23 +114,24 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
         exporting = null
     }
     LaunchedEffect(source, ready) {
-        if (catalog == null && ready) controller.refreshDrivers(source)
+        if (!forContainer && catalog == null && ready) controller.refreshDrivers(source)
     }
     LaunchedEffect(state.selected?.id) {
-        if (state.selected?.release == null) controller.detectRootfs()
+        if (!forContainer && state.selected?.release == null) controller.detectRootfs()
     }
 
-    SettingsPanel(if (forContainer) state.selected?.name.orEmpty() else tr(R.string.global_settings)) {
-        val items = listOf(null) + drivers.installed.filter { it.supports(state.selected?.release.takeIf { forContainer }) || selected == it.id }
+    SettingsPanel(tr(R.string.text_graphics_driver)) {
+        val items = listOf(null) + drivers.installed.filter { it.supports(distribution?.release) || selected == it.id }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items.forEachIndexed { index, item ->
                 val id = item?.id.orEmpty()
                 SegmentedListItem(
                     onClick = { save(settings.copy(mesaPackage = id)) },
-                    enabled = item == null || item.supports(state.selected?.release.takeIf { forContainer }),
+                    enabled = item == null || item.supports(distribution?.release),
                     shapes = ListItemDefaults.segmentedShapes(index, items.size),
                     content = { Text(item?.label ?: tr(R.string.text_existing_guest_driver)) },
-                    supportingContent = item?.let { { Text(targetLabel(it.target)) } },
+                    supportingContent = if (item != null) ({ Text(targetLabel(item.target)) })
+                    else settings.panvkIcd.takeIf(String::isNotEmpty)?.let { { Text(it) } },
                     trailingContent = if (id == selected) { { Icon(Icons.Default.Check, tr(R.string.text_active)) } } else null,
                 )
             }
@@ -136,6 +139,8 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
         if (selected.isNotEmpty() && drivers.installed.none { it.id == selected })
             Text(tr(R.string.text_selected_driver_is_missing_from_the_cache), color = MaterialTheme.colorScheme.error)
     }
+
+    if (forContainer) return
 
     SettingsPanel(tr(R.string.text_driver_releases), action = {
         IconButton(onClick = { controller.refreshDrivers(source) }, enabled = ready) {

@@ -4,10 +4,8 @@ import local.workspace.R
 import local.workspace.tr
 
 import android.content.Intent
-import android.net.Uri
 import android.content.pm.PackageManager
 import android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
-import android.provider.Settings.ACTION_APP_LOCALE_SETTINGS
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
@@ -23,9 +21,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,7 @@ import local.workspace.display.DesktopGeometry
 import local.workspace.display.desktopGeometry
 import local.workspace.display.dimensionLabel
 import local.workspace.model.DisplayPath
+import local.workspace.model.Distribution
 import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
 import local.workspace.model.TouchMode
@@ -80,63 +82,85 @@ internal enum class SettingSection(private val titleId: Int, private val summary
     Display(R.string.text_display_and_rendering, R.string.text_resolution_refresh_rate_and_buffers),
     Input(R.string.text_keyboard_and_touch, R.string.text_key_mapping_and_touch_input),
     Linux(R.string.text_linux_session, R.string.text_runtime_niri_and_drivers),
-    Drivers(R.string.text_drivers, R.string.text_browse_and_switch_lfdev_drivers),
     Devices(R.string.text_device_bridge, R.string.text_android_status_audio_and_camera),
-    Diagnostics(R.string.text_diagnostics, R.string.text_display_probes_and_frame_statistics);
+    Appearance(R.string.appearance_settings, R.string.appearance_summary);
 
     val title get() = tr(titleId)
     val summary get() = tr(summaryId)
 }
 
+internal enum class SettingDetail { Keyboard, Mesa }
+
 @Composable
 internal fun SettingsWorkspace(
     state: WorkspaceState,
     controller: WorkspaceController,
+    distribution: Distribution?,
     section: SettingSection?,
+    detail: SettingDetail?,
     twoPane: Boolean,
-    forContainer: Boolean,
-    onScope: (Boolean) -> Unit,
     onSection: (SettingSection) -> Unit,
-    onSave: (Settings) -> Unit,
-    onKeyboard: () -> Unit,
-    onDebug: () -> Unit,
+    onDetail: (SettingDetail) -> Unit,
 ) {
-    val settings = if (forContainer) state.settings else state.defaults
-    val runtime = if (forContainer) state.selected?.runtime(settings.runtime) ?: settings.runtime else settings.runtime
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
-            FilterChip(!forContainer, { onScope(false) }, label = { Text(tr(R.string.global_settings)) })
-            state.selected?.let { entry ->
-                FilterChip(forContainer, { onScope(true) }, label = { Text(entry.name) })
+    val settings = remember(distribution, state.settingsRevision, state.defaults) {
+        distribution?.let(controller::settingsFor) ?: state.defaults
+    }
+    val save: (Settings) -> Unit = { controller.save(it, announce = false, distribution = distribution) }
+    val runtime = distribution?.runtime(settings.runtime) ?: settings.runtime
+    val sections = SettingSection.entries.filter { distribution == null || it != SettingSection.Appearance }
+    val active = section?.takeIf(sections::contains) ?: if (twoPane) sections.first() else null
+    val inset = if (twoPane) 24.dp else 16.dp
+    val resettable = remember(distribution, state.settingsRevision) {
+        distribution?.let(controller::hasOverrides) == true
+    }
+    var reset by remember(distribution?.id) { mutableStateOf(false) }
+    Column(Modifier.width(if (detail == SettingDetail.Keyboard) 1350.dp else 1130.dp)
+        .fillMaxSize().padding(horizontal = inset)) {
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val heading = when (detail) {
+                SettingDetail.Keyboard -> tr(R.string.text_keyboard_mapping)
+                SettingDetail.Mesa -> tr(R.string.text_mesa_driver_file)
+                null -> if (twoPane || active == null) distribution?.name ?: tr(R.string.text_settings) else active.title
             }
-            if (forContainer && state.selectedHasOverrides) {
-                var reset by remember { mutableStateOf(false) }
+            Text(heading, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (distribution != null && resettable && detail == null)
                 TextButton(onClick = { reset = true }) { Text(tr(R.string.reset_container_settings)) }
-                if (reset) AlertDialog(onDismissRequest = { reset = false },
-                    title = { Text(tr(R.string.reset_container_settings)) },
-                    text = { Text(tr(R.string.reset_container_settings_prompt)) },
-                    confirmButton = { TextButton(onClick = { controller.resetContainerSettings(); reset = false }) { Text(tr(R.string.reset_container_settings)) } },
-                    dismissButton = { TextButton(onClick = { reset = false }) { Text(tr(R.string.text_cancel)) } })
-            }
         }
-        if (twoPane) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
-                SectionMenu(section ?: SettingSection.Display, onSection, Modifier.width(228.dp))
-                SettingsDetail(state, controller, settings, runtime, forContainer, section ?: SettingSection.Display,
-                    onSave, onKeyboard, onDebug, Modifier.weight(1f))
+        if (reset && distribution != null) AlertDialog(onDismissRequest = { reset = false },
+            title = { Text(tr(R.string.reset_container_settings)) },
+            text = { Text(tr(R.string.reset_container_settings_prompt)) },
+            confirmButton = { TextButton(onClick = {
+                controller.resetContainerSettings(distribution)
+                reset = false
+            }) { Text(tr(R.string.reset_container_settings)) } },
+            dismissButton = { TextButton(onClick = { reset = false }) { Text(tr(R.string.text_cancel)) } })
+        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalAlignment = Alignment.Top) {
+            if (twoPane && detail != SettingDetail.Keyboard) {
+                SectionMenu(sections, active, onSection, Modifier.width(220.dp).verticalScroll(rememberScrollState()))
             }
-        } else if (section == null) {
-            SectionMenu(null, onSection, Modifier.fillMaxWidth())
-        } else {
-            SettingsDetail(state, controller, settings, runtime, forContainer, section, onSave, onKeyboard, onDebug, Modifier.fillMaxWidth())
+            key(distribution?.id, active, detail) {
+                LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
+                    item {
+                        when {
+                            detail == SettingDetail.Keyboard -> KeyboardEditor(settings, save)
+                            detail == SettingDetail.Mesa -> DriverSettings(state, controller, settings, distribution, save)
+                            active != null -> SettingsDetail(state, controller, settings, runtime, distribution, active, save, onDetail)
+                            else -> SectionMenu(sections, null, onSection, Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun SectionMenu(selected: SettingSection?, select: (SettingSection) -> Unit, modifier: Modifier) {
+private fun SectionMenu(sections: List<SettingSection>, selected: SettingSection?, select: (SettingSection) -> Unit, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (section in SettingSection.entries) {
+        for (section in sections) {
             val active = selected == section
             Surface(onClick = { select(section) }, shape = RoundedCornerShape(17.dp),
                 color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -158,20 +182,22 @@ private fun SectionMenu(selected: SettingSection?, select: (SettingSection) -> U
 @Composable
 private fun SettingsDetail(
     state: WorkspaceState, controller: WorkspaceController, settings: Settings, runtime: RuntimeMode,
-    forContainer: Boolean, section: SettingSection, save: (Settings) -> Unit,
-    keyboard: () -> Unit, debug: () -> Unit, modifier: Modifier,
+    distribution: Distribution?, section: SettingSection, save: (Settings) -> Unit,
+    onDetail: (SettingDetail) -> Unit,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         when (section) {
             SettingSection.Display -> DisplaySettings(settings, save)
-            SettingSection.Input -> InputSettings(settings, save, keyboard)
-            SettingSection.Linux -> LinuxSettings(settings, runtime, forContainer && state.selected?.chrootOnly == true, save)
-            SettingSection.Drivers -> DriverSettings(state, controller, settings, forContainer, save)
+            SettingSection.Input -> InputSettings(settings, save, distribution == null) { onDetail(SettingDetail.Keyboard) }
+            SettingSection.Linux -> LinuxSettings(settings, runtime, distribution?.chrootOnly == true,
+                state.drivers.installed.firstOrNull { it.id == settings.mesaPackage }?.label, save) {
+                onDetail(SettingDetail.Mesa)
+            }
             SettingSection.Devices -> DeviceSettings(settings.devices, state.shizuku, state.shizukuAuthorized,
-                controller.usb, controller::shizuku, runtime) {
+                controller.usb, controller::shizuku, runtime, distribution == null) {
                 save(settings.copy(devices = it))
             }
-            SettingSection.Diagnostics -> DiagnosticSettings(settings, save, debug)
+            SettingSection.Appearance -> AppearanceSettings(state, controller)
         }
     }
 }
@@ -211,6 +237,9 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
         }
     }
     SettingsPanel(tr(R.string.text_display_behavior)) {
+        ToggleRow(tr(R.string.text_headless), "", settings.display == DisplayPath.Headless) {
+            save(settings.copy(display = if (it) DisplayPath.Headless else DisplayPath.DirectSurface))
+        }
         if (settings.resolution == "native") CatalogSelect(tr(R.string.workspace_render_scale), settings.desktop.renderScale,
             listOf(30, 50, 75, 100, 125, 150, 200, 250, 300), { "$it%" }) {
             save(settings.copy(desktop = settings.desktop.copy(renderScale = it)))
@@ -264,7 +293,7 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
 private enum class DisplayDialog { Resolution, Refresh, Buffers }
 
 @Composable
-private fun ResolutionEditor(settings: Settings, geometry: DesktopGeometry, close: () -> Unit, save: (Pair<Int, Int>) -> Unit) {
+internal fun ResolutionEditor(settings: Settings, geometry: DesktopGeometry, close: () -> Unit, save: (Pair<Int, Int>) -> Unit) {
     val initial = geometry.resolve(settings)
     var width by rememberSaveable { mutableStateOf(initial.first.toString()) }
     var height by rememberSaveable { mutableStateOf(initial.second.toString()) }
@@ -335,7 +364,7 @@ private fun DisplayPreview(size: Pair<Int, Int>, refreshHz: Int, native: Boolean
 }
 
 @Composable
-private fun InputSettings(settings: Settings, save: (Settings) -> Unit, keyboard: () -> Unit) {
+private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: Boolean, keyboard: () -> Unit) {
     val count = settings.keyMap.size + settings.androidKeyMap.size
     val input = settings.desktop
     val saveInput: (local.workspace.model.DesktopPreferences) -> Unit = { save(settings.copy(desktop = it)) }
@@ -386,7 +415,7 @@ private fun InputSettings(settings: Settings, save: (Settings) -> Unit, keyboard
         }
     }
     SettingsPanel(tr(R.string.text_hardware_shortcuts)) {
-        AccessibilityKeyboardSetting()
+        if (global) AccessibilityKeyboardSetting()
         ToggleRow(tr(R.string.text_prefer_scan_codes), "", input.preferScanCodes) { saveInput(input.copy(preferScanCodes = it)) }
         ToggleRow(tr(R.string.text_ignore_gamepad_buttons), "", input.ignoreGamepad) { saveInput(input.copy(ignoreGamepad = it)) }
         ToggleRow(tr(R.string.text_pause_accessibility_interception_with_esc), tr(R.string.text_tap_the_desktop_to_resume), input.pauseShortcutsWithEsc) {
@@ -435,10 +464,12 @@ private fun AccessibilityKeyboardSetting() {
     }
 }
 
-private enum class LinuxDialog { Niri, Driver, Environment }
+private enum class LinuxDialog { Niri, Environment }
 
 @Composable
-private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, chrootOnly: Boolean, save: (Settings) -> Unit) {
+private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, chrootOnly: Boolean,
+    driverLabel: String?, save: (Settings) -> Unit, drivers: () -> Unit,
+) {
     var dialogue by remember { mutableStateOf<LinuxDialog?>(null) }
     SettingsPanel(tr(R.string.text_container_runtime)) {
         if (chrootOnly) Text(RuntimeMode.Chroot.label)
@@ -464,8 +495,8 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, chrootOnly: 
             onClick = { dialogue = LinuxDialog.Environment })
     }
     SettingsPanel(tr(R.string.text_graphics_driver)) {
-        SettingAction(tr(R.string.text_mesa_driver_file), settings.panvkIcd.ifEmpty { tr(R.string.text_use_software_rendering) },
-            onClick = { dialogue = LinuxDialog.Driver })
+        SettingAction(tr(R.string.text_mesa_driver_file), driverLabel
+            ?: settings.panvkIcd.ifEmpty { tr(R.string.text_existing_guest_driver) }, onClick = drivers)
         val ahbAvailable = runtime != RuntimeMode.PRoot && settings.mesaPackage.isEmpty() &&
             settings.panvkIcd.isNotEmpty() && settings.display != DisplayPath.Headless
         if (ahbAvailable) ToggleRow(tr(R.string.text_direct_ahb_output), tr(R.string.text_enable_for_compatible_panvk_wsi_swapchains), settings.desktopAhb) {
@@ -486,12 +517,6 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, chrootOnly: 
         ), { dialogue = null }) { (home, program, config) ->
             settings.copy(guestHome = home.trim(), niriProgram = program.trim(), niriConfig = config.trim()).validate().also(save)
         }
-        LinuxDialog.Driver -> EditDialog(tr(R.string.text_mesa_driver_file), listOf(
-            EditField(tr(R.string.text_panvk_icd_file), settings.panvkIcd, tr(R.string.text_absolute_guest_path_leave_blank_for_software_rendering)),
-            EditField(tr(R.string.text_mesa_egl_vendor_file), settings.mesaEglVendor, tr(R.string.text_optional_absolute_guest_path)),
-        ), { dialogue = null }) { (icd, egl) ->
-            settings.copy(panvkIcd = icd.trim(), mesaEglVendor = egl.trim()).validate().also(save)
-        }
         LinuxDialog.Environment -> EditDialog(tr(R.string.text_guest_environment_variables), listOf(EditField(tr(R.string.text_environment_variables),
             settings.guestEnvironment.entries.joinToString("\n") { "${it.key}=${it.value}" },
             tr(R.string.text_one_name_value_per_line), multiline = true)), { dialogue = null }) { (text) ->
@@ -503,36 +528,6 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, chrootOnly: 
             settings.copy(guestEnvironment = variables).validate().also(save)
         }
         null -> Unit
-    }
-}
-
-@Composable
-private fun DiagnosticSettings(settings: Settings, save: (Settings) -> Unit, debug: () -> Unit) {
-    val context = LocalContext.current
-    SettingsPanel(tr(R.string.workspace_language)) {
-        TextButton(onClick = {
-            context.startActivity(Intent(ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-        }) { Text(tr(R.string.workspace_language)) }
-    }
-    var advanced by remember { mutableStateOf(false) }
-    SettingsPanel(tr(R.string.text_display_diagnostics)) {
-        Text(tr(R.string.text_backend), style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (item in DisplayPath.entries) {
-                FilterChip(item == settings.display, onClick = { save(settings.copy(display = item)) },
-                    label = { Text(item.label) })
-            }
-        }
-        SettingAction(tr(R.string.text_probe_duration_and_logs), tr(R.string.text_1_s, settings.benchmarkSeconds) +
-            if (settings.statisticsSeconds == 0) tr(R.string.text_frame_statistics_off) else tr(R.string.text_log_every_1_seconds, settings.statisticsSeconds),
-            onClick = { advanced = true })
-        SettingAction(tr(R.string.text_open_debug_workspace), tr(R.string.text_run_probes_and_manage_configurations), onClick = debug)
-    }
-    if (advanced) EditDialog(tr(R.string.text_probe_duration_and_logs), listOf(
-        EditField(tr(R.string.text_probe_duration_seconds), settings.benchmarkSeconds.toString(), numeric = true),
-        EditField(tr(R.string.text_frame_statistics_interval_seconds), settings.statisticsSeconds.toString(), tr(R.string.text_0_disables), numeric = true),
-    ), { advanced = false }) { (seconds, interval) ->
-        settings.copy(benchmarkSeconds = seconds.toInt(), statisticsSeconds = interval.toInt()).validate().also(save)
     }
 }
 
@@ -647,28 +642,16 @@ internal fun SettingGlyph(section: SettingSection, modifier: Modifier) {
                 line(10, 12, 6, 16)
                 line(13, 16, 18, 16)
             }
-            SettingSection.Drivers -> {
-                outline(4, 4, 16, 16)
-                outline(8, 8, 8, 8, 1f)
-                for (position in 8..16 step 4) {
-                    line(2, position, 4, position)
-                    line(20, position, 22, position)
-                    line(position, 2, position, 4)
-                    line(position, 20, position, 22)
-                }
-            }
             SettingSection.Devices -> {
                 outline(6, 3, 12, 18)
                 line(9, 8, 15, 8)
                 line(9, 12, 15, 12)
                 line(11, 17, 13, 17)
             }
-            SettingSection.Diagnostics -> {
-                line(2, 14, 6, 14)
-                line(6, 14, 9, 6)
-                line(9, 6, 13, 18)
-                line(13, 18, 17, 11)
-                line(17, 11, 22, 11)
+            SettingSection.Appearance -> {
+                outline(3, 3, 18, 18, 7f)
+                for ((x, y) in listOf(8 to 9, 13 to 7, 16 to 11, 10 to 15, 15 to 17))
+                    drawCircle(color, 1.15f * unit, Offset(x * unit, y * unit))
             }
         }
     }

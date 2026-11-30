@@ -6,6 +6,7 @@ import local.workspace.tr
 import android.system.Os
 import android.os.Process
 import android.util.AtomicFile
+import local.workspace.model.Appearance
 import local.workspace.model.Distribution
 import local.workspace.model.ExternalRootfs
 import local.workspace.model.GuestRelease
@@ -28,6 +29,8 @@ import java.util.zip.GZIPInputStream
 internal data class SessionLogEntry(val time: Long, val distribution: String, val text: String)
 
 internal class WorkspaceStore(files: File) {
+    private val appearanceFile = AtomicFile(File(files, "appearance.json"))
+    private val probeFile = AtomicFile(File(files, "probe-settings.json"))
     private val settingsFile = AtomicFile(File(files, "workspace.json"))
     private val oldProfiles = File(files, "profiles.json")
     private val distros = File(files, "distros").apply { mkdirs() }
@@ -78,6 +81,17 @@ internal class WorkspaceStore(files: File) {
             throw error
         }
     }
+
+    fun appearance(): Appearance = appearanceFile.readOrNull()?.let { Appearance.decode(JSONObject(it)) } ?: Appearance()
+
+    @Synchronized
+    fun saveAppearance(value: Appearance) = appearanceFile.write(value.encode().toString())
+
+    fun probeSettings(defaults: Settings): Settings =
+        probeFile.readOrNull()?.let { Settings.decode(JSONObject(it)) } ?: defaults
+
+    @Synchronized
+    fun saveProbeSettings(value: Settings) = probeFile.write(value.validate().copy(retainedProbeProfiles = emptyList()).encode().toString())
 
     private fun settingsRecord(): JSONObject {
         if (settingsFile.baseFile.isFile || File(settingsFile.baseFile.path + ".bak").isFile)

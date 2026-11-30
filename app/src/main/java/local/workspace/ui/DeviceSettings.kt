@@ -43,7 +43,7 @@ import local.workspace.model.RuntimeMode
 
 @Composable
 internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, authorized: Boolean,
-    usb: UsbAccess, connectShizuku: () -> Unit, runtime: RuntimeMode,
+    usb: UsbAccess, connectShizuku: () -> Unit, runtime: RuntimeMode, global: Boolean,
     save: (DevicePreferences) -> Unit) {
     val context = LocalContext.current
     val current by rememberUpdatedState(preferences)
@@ -65,7 +65,7 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, aut
         denied = if (granted) "" else tr(R.string.text_camera_permission_denied)
     }
 
-    WorkspaceHero("Shizuku", graphic = {
+    if (global) WorkspaceHero("Shizuku", graphic = {
         Image(painterResource(R.drawable.shizuku_launcher), contentDescription = null, Modifier.size(58.dp))
     }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {

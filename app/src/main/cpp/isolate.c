@@ -646,8 +646,7 @@ int main(int argc, char **argv)
 {
     require(argc >= 5 && geteuid() == 0, "Use superuser to launch an isolated workspace");
     const char *package = argv[1];
-    require(!strcmp(package, "local.fedorawayland.test.workspace") ||
-            !strcmp(package, "local.fedorawayland.test"), "Unexpected application package");
+    require(!strcmp(package, "local.fedorawayland.test"), "Unexpected application package");
     const char *id = argv[2];
     size_t len = strlen(id);
     require(len > 0 && len <= 48 &&

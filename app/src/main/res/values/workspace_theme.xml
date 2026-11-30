@@ -1,0 +1,7 @@
+<resources>
+    <color name="workspace_icon_background">#192039</color>
+    <style name="Theme.Workspace" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@color/workspace_icon_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/workspace_mark_foreground</item>
+    </style>
+</resources>

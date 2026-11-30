@@ -185,7 +185,8 @@ public:
 extern "C" JNIEXPORT jstring JNICALL
 Java_local_workspace_display_NativeDisplay_run(JNIEnv* env, jobject, jobject surface, jint path,
                                                 jint width, jint height, jint hz, jint cap,
-                                                jint count, jboolean acquire, jint seconds, jlong token)
+                                                jint count, jboolean acquire, jint seconds, jint statistics,
+                                                jobject callback, jlong token)
 {
     Window window(ANativeWindow_fromSurface(env, surface), ANativeWindow_release);
     if (!window) return env->NewStringUTF("Surface unavailable");
@@ -203,11 +204,37 @@ Java_local_workspace_display_NativeDisplay_run(JNIEnv* env, jobject, jobject sur
     renderer->actual_extent(width, height);
     auto begin = Clock::now();
     const auto step = std::chrono::nanoseconds(1000000000L / (cap > 0 ? cap : hz));
+    auto sample_time = begin;
+    const auto interval = std::chrono::seconds(statistics);
+    int sample_frames = 0;
+    jmethodID report = nullptr;
+    if (statistics > 0) {
+        jclass type = env->GetObjectClass(callback);
+        report = env->GetMethodID(type, "onSample", "(Ljava/lang/String;)V");
+        env->DeleteLocalRef(type);
+        if (env->ExceptionCheck()) return nullptr;
+    }
     int submitted = 0;
     for (int frame = 0; epoch.load() == token && Clock::now() - begin < std::chrono::seconds(seconds); ++frame) {
         int result = renderer->frame(submitted);
         if (result < 0) return env->NewStringUTF("Renderer ended before its presentation target");
         submitted += result;
+        if (report) {
+            const auto now = Clock::now();
+            if (now - sample_time >= interval) {
+                const double slice = std::chrono::duration<double>(now - sample_time).count();
+                const int frames = submitted - sample_frames;
+                char text[96];
+                snprintf(text, sizeof(text), "%d submitted in %.2f s · %.1f submissions/s", frames, slice, frames / slice);
+                jstring line = env->NewStringUTF(text);
+                if (!line) return nullptr;
+                env->CallVoidMethod(callback, report, line);
+                env->DeleteLocalRef(line);
+                if (env->ExceptionCheck()) return nullptr;
+                sample_time = now;
+                sample_frames = submitted;
+            }
+        }
         std::this_thread::sleep_until(begin + step * (frame + 1));
     }
     const double elapsed = std::chrono::duration<double>(Clock::now() - begin).count();

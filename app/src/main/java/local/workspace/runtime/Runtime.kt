@@ -19,6 +19,7 @@ internal data class SessionRequest(
     val command: List<String> = listOf("/bin/sh", "-i"),
     val procSnapshot: File? = null,
     val desktop: DesktopSession? = null,
+    val admin: Boolean = false,
 )
 
 internal interface GuestEngine {
@@ -77,6 +78,7 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
                 if (it.hasDevices) add("--host-bridge")
                 it.driver?.let { driver -> add("--driver=${driver.id}") }
             }
+            if (request.admin) add("--admin")
             addAll(request.command)
         }
         val pty = File(context.applicationInfo.nativeLibraryDir, "libworkspace_pty.so")
@@ -88,6 +90,7 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
 internal class PRootEngine(private val context: Context) : GuestEngine {
     override val mode = RuntimeMode.PRoot
     override fun start(request: SessionRequest): ProcessBuilder {
+        require(!request.admin)
         require(!request.distribution.chrootOnly) { tr(R.string.text_this_root_filesystem_supports_chroot_only) }
         val bin = File(context.applicationInfo.nativeLibraryDir)
         val arguments = mutableListOf(File(bin, "libworkspace_pty.so").path, File(bin, "libworkspace_proot.so").path,

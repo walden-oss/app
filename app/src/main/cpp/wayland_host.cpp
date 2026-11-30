@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -40,23 +41,29 @@ uint32_t timestamp(Clock::time_point now = Clock::now()) {
 }
 
 struct Input {
-    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text } type;
+    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text, Output } type;
     int action;
     int code;
     double x;
     double y;
     std::string text{};
+    std::shared_ptr<ANativeWindow> window{};
+    std::shared_ptr<std::promise<void>> detached{};
 };
 
 struct WindowTarget {
-    ANativeWindow* window;
-    explicit WindowTarget(ANativeWindow* source, int width, int height) : window(source) {
-        if (source) ANativeWindow_setBuffersGeometry(source, width, height, WINDOW_FORMAT_RGBX_8888);
+    std::shared_ptr<ANativeWindow> window;
+    void set(std::shared_ptr<ANativeWindow> source, int width, int height, int hz) {
+        window = std::move(source);
+        if (window) {
+            ANativeWindow_setFrameRate(window.get(), static_cast<float>(hz), ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+            ANativeWindow_setBuffersGeometry(window.get(), width, height, WINDOW_FORMAT_RGBX_8888);
+        }
     }
     bool present(wl_shm_buffer* source) {
-        if (!window) return true;
+        if (!window) return false;
         ANativeWindow_Buffer output{};
-        if (ANativeWindow_lock(window, &output, nullptr)) return false;
+        if (ANativeWindow_lock(window.get(), &output, nullptr)) return false;
         const int width = wl_shm_buffer_get_width(source), height = wl_shm_buffer_get_height(source);
         const int stride = wl_shm_buffer_get_stride(source);
         wl_shm_buffer_begin_access(source);
@@ -76,7 +83,7 @@ struct WindowTarget {
             std::fill(target + copied, target + output.width, 0xff000000u);
         }
         wl_shm_buffer_end_access(source);
-        return ANativeWindow_unlockAndPost(window) == 0;
+        return ANativeWindow_unlockAndPost(window.get()) == 0;
     }
 };
 
@@ -145,7 +152,10 @@ public:
     wl_display* display = wl_display_create();
     wl_event_loop* loop = display ? wl_display_get_event_loop(display) : nullptr;
     WindowTarget target;
-    const int width, height, hz;
+    int width, height;
+    int target_width = 0, target_height = 0;
+    bool headless = false;
+    const int hz;
     const bool fullscreen;
     const std::string keymap;
     const int signal = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -172,8 +182,8 @@ public:
     std::unique_ptr<WaylandAhb> ahb;
     std::unique_ptr<WaylandMemory> memory;
 
-    Host(ANativeWindow* window, int w, int h, int refresh, int cap, bool full, std::string map, int stats) :
-        target(window, w, h), width(w), height(h), hz(refresh), fullscreen(full), keymap(std::move(map)),
+    Host(int w, int h, int refresh, int cap, bool full, std::string map, int stats) :
+        width(w), height(h), hz(refresh), fullscreen(full), keymap(std::move(map)),
         stats_seconds(stats),
         frame_interval(std::chrono::nanoseconds(1000000000LL / (cap > 0 ? cap : refresh))) {}
     ~Host() {
@@ -194,6 +204,8 @@ public:
     void frame();
     void stats();
     void input(Input input);
+    void change_output(Input& output);
+    void send_mode(wl_resource* resource);
     void enqueue(Input input) {
         std::lock_guard lock(mutex);
         if (!events.empty() && input.type == Input::Pointer && events.back().type == Input::Pointer)
@@ -207,7 +219,7 @@ public:
         (void)read(signal, &notify, sizeof(notify));
         std::deque<Input> batch;
         { std::lock_guard lock(mutex); batch.swap(events); }
-        for (auto event : batch) input(event);
+        for (auto& event : batch) input(std::move(event));
     }
     bool owns(wl_resource* r) const {
         return shown && wl_resource_get_client(shown->resource) == wl_resource_get_client(r);
@@ -557,7 +569,7 @@ void Host::frame() {
     if (auto* resource = shown->ready.resource) {
         auto started = Clock::now();
         if (auto* buffer = wl_shm_buffer_get(resource)) {
-            if (target.present(buffer)) {
+            if (target.present(buffer) || headless) {
                 ++submitted;
                 ++interval_shm;
             }
@@ -591,6 +603,11 @@ void Host::stats() {
 
 void Host::input(Input event) {
     if (event.type == Input::Stop) { wl_display_terminate(display); return; }
+    if (event.type == Input::Output) {
+        change_output(event);
+        if (event.detached) event.detached->set_value();
+        return;
+    }
     if (!shown) return;
     if (event.type == Input::Text) {
         for (auto* editor : editors) if (editor->enabled && owns(editor->resource)) {
@@ -665,6 +682,34 @@ void Host::input(Input event) {
     if (event.type == Input::Cancel) { touches.clear(); button_down = false; }
 }
 
+void Host::send_mode(wl_resource* resource) {
+    wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, width, height, hz * 1000);
+}
+
+void Host::change_output(Input& output) {
+    const bool attached = output.window != nullptr;
+    const bool new_window = target.window.get() != output.window.get();
+    const bool resize = attached && (width != output.action || height != output.code);
+    const int view_width = output.x, view_height = output.y;
+    if (!new_window && !resize && target_width == view_width && target_height == view_height) return;
+    if (resize) {
+        width = output.action;
+        height = output.code;
+        __android_log_print(ANDROID_LOG_DEBUG, "WorkspaceWayland", "Output resized to %d x %d", width, height);
+    }
+    target_width = view_width;
+    target_height = view_height;
+    if (ahb) ahb->setTarget(output.window.get(), view_width, view_height);
+    if (new_window || resize) target.set(std::move(output.window), width, height, hz);
+    if (resize) {
+        for (auto* resource : outputs) {
+            send_mode(resource);
+            if (wl_resource_get_version(resource) >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(resource);
+        }
+    }
+    if (attached && shown) configure(*shown);
+}
+
 template <typename T>
 void bind(wl_client* client, void* data, uint32_t version, uint32_t id,
     const wl_interface& interface, const T& methods) {
@@ -712,7 +757,7 @@ bool Host::start(int listener) {
             std::erase(owner->outputs, resource);
         });
         wl_output_send_geometry(r, 0, 0, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "Android", "Workspace", WL_OUTPUT_TRANSFORM_NORMAL);
-        wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, host->width, host->height, host->hz * 1000);
+        host->send_mode(r);
         if (v >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(r, 1);
         if (v >= WL_OUTPUT_NAME_SINCE_VERSION) {
             wl_output_send_name(r, "ANDROID-1");
@@ -725,23 +770,18 @@ bool Host::start(int listener) {
 
 std::mutex active_mutex;
 Host* active = nullptr;
+jobject active_owner = nullptr;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobject surface, jstring socket_path,
-    jstring ahb_path, jint width, jint height, jint hz, jint cap, jint buffers, jboolean acquire, jboolean fullscreen,
+    jstring ahb_path, jint width, jint height, jint view_width, jint view_height, jint hz, jint cap, jint buffers,
+    jboolean acquire, jboolean fullscreen,
     jstring keymap, jint stats_seconds, jint guest_uid)
 {
-    std::unique_ptr<ANativeWindow, decltype(&ANativeWindow_release)> window(
-        surface ? ANativeWindow_fromSurface(env, surface) : nullptr, ANativeWindow_release);
+    auto* source = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+    auto window = source ? std::shared_ptr<ANativeWindow>(source, ANativeWindow_release) : nullptr;
     if (surface && !window) return env->NewStringUTF("Android Surface 不可用");
-    // WindowTarget later sets its SHM buffer geometry to the guest resolution.
-    // The SurfaceControl child needs the original on-screen extent.
-    const int display_width = window ? ANativeWindow_getWidth(window.get()) : 1920;
-    const int display_height = window ? ANativeWindow_getHeight(window.get()) : 1280;
-    if (display_width < 1 || display_height < 1) return env->NewStringUTF("Android Surface 尺寸无效");
-    if (width <= 0) width = display_width;
-    if (height <= 0) height = display_height;
     const char* map = env->GetStringUTFChars(keymap, nullptr);
     std::string text = map ? map : "";
     if (map) env->ReleaseStringUTFChars(keymap, map);
@@ -759,8 +799,11 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
         if (listener >= 0) close(listener);
         return env->NewStringUTF("无法创建 Wayland 套接字");
     }
-    if (window) ANativeWindow_setFrameRate(window.get(), static_cast<float>(hz), ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
-    Host host(window.get(), width, height, hz, cap, fullscreen, std::move(text), stats_seconds);
+    Host host(width, height, hz, cap, fullscreen, std::move(text), stats_seconds);
+    host.headless = !surface;
+    host.target_width = view_width;
+    host.target_height = view_height;
+    host.target.set(window, width, height, hz);
     if (!host.start(listener)) return env->NewStringUTF("Wayland 监听初始化失败");
     std::string memory_socket(address.sun_path);
     memory_socket = memory_socket.substr(0, memory_socket.find_last_of('/') + 1) + "shm";
@@ -771,35 +814,62 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
     std::string pool_socket = pool_path;
     env->ReleaseStringUTFChars(ahb_path, pool_path);
     if (!pool_socket.empty()) {
-        host.ahb = std::make_unique<WaylandAhb>(host.display, window.get(), display_width, display_height,
+        host.ahb = std::make_unique<WaylandAhb>(host.display, window.get(), view_width, view_height,
             buffers, acquire, guest_uid);
         if (!host.ahb->start(pool_socket)) return env->NewStringUTF("无法启动 AHardwareBuffer 会话");
     }
     {
         std::lock_guard lock(active_mutex);
         if (active) return env->NewStringUTF("已有 Wayland 会话");
+        active_owner = env->NewGlobalRef(self);
+        if (!active_owner) return nullptr;
         active = &host;
     }
     auto ready = env->GetMethodID(env->GetObjectClass(self), "ready", "()V");
     if (ready) env->CallVoidMethod(self, ready);
     if (!env->ExceptionCheck()) wl_display_run(host.display);
-    { std::lock_guard lock(active_mutex); active = nullptr; }
+    {
+        std::lock_guard lock(active_mutex);
+        active = nullptr;
+        env->DeleteGlobalRef(active_owner);
+        active_owner = nullptr;
+    }
     return env->NewStringUTF(("Wayland 已关闭 · " + std::to_string(host.submitted) + " 个已提交帧").c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_display_DesktopSurface_event(JNIEnv*, jobject, jint type, jint action, jint code,
+Java_local_workspace_display_DesktopSurface_updateOutput(JNIEnv* env, jobject self, jobject surface,
+    jint width, jint height, jint view_width, jint view_height)
+{
+    std::future<void> cleared;
+    {
+        std::lock_guard lock(active_mutex);
+        if (!active || !env->IsSameObject(self, active_owner)) return;
+        auto* source = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+        if (surface && !source) return;
+        auto window = source ? std::shared_ptr<ANativeWindow>(source, ANativeWindow_release) : nullptr;
+        auto detached = surface ? nullptr : std::make_shared<std::promise<void>>();
+        if (detached) cleared = detached->get_future();
+        active->enqueue({Input::Output, width, height, static_cast<double>(view_width),
+            static_cast<double>(view_height), {}, std::move(window), std::move(detached)});
+    }
+    // SurfaceHolder requires the render thread to stop using the old Surface before returning.
+    if (cleared.valid()) cleared.wait();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_local_workspace_display_DesktopSurface_event(JNIEnv* env, jobject self, jint type, jint action, jint code,
     jdouble x, jdouble y)
 {
     std::lock_guard lock(active_mutex);
-    if (active && type >= Input::Stop && type <= Input::AxisStop)
+    if (active && env->IsSameObject(self, active_owner) && type >= Input::Stop && type <= Input::AxisStop)
         active->enqueue({static_cast<Input::Type>(type), action, code, x, y});
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_local_workspace_display_DesktopSurface_editText(JNIEnv* env, jobject, jbyteArray utf8, jboolean preedit) {
+Java_local_workspace_display_DesktopSurface_editText(JNIEnv* env, jobject self, jbyteArray utf8, jboolean preedit) {
     std::lock_guard lock(active_mutex);
-    if (!active || !active->accepts_text) return JNI_FALSE;
+    if (!active || !env->IsSameObject(self, active_owner) || !active->accepts_text) return JNI_FALSE;
     const auto length = env->GetArrayLength(utf8);
     if (length > 16384) return JNI_FALSE;
     std::string text(static_cast<size_t>(length), '\0');

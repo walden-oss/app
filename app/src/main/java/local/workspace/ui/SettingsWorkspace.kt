@@ -6,7 +6,6 @@ import local.workspace.tr
 import android.content.Intent
 import android.net.Uri
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
 import android.provider.Settings.ACTION_APP_LOCALE_SETTINGS
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -49,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,14 +57,16 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
+import local.workspace.display.DesktopGeometry
+import local.workspace.display.desktopGeometry
+import local.workspace.display.dimensionLabel
 import local.workspace.model.DisplayPath
 import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
@@ -157,17 +158,24 @@ private fun SettingsDetail(
 @Composable
 private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
     val supportsPip = LocalContext.current.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-    var dialogue by remember { mutableStateOf<DisplayDialog?>(null) }
+    var dialogue by rememberSaveable { mutableStateOf<DisplayDialog?>(null) }
+    val geometry = desktopGeometry(settings)
+    val presets = listOf(1920 to 1280, 2560 to 1708)
+    val selectedDefault = settings.dimensions?.let(geometry::orient)
     SettingsPanel(tr(R.string.text_desktop_output)) {
-        DisplayPreview(settings)
+        DisplayPreview(geometry.resolve(settings), settings.refreshHz, settings.dimensions == null)
         Text(tr(R.string.text_guest_resolution), style = MaterialTheme.typography.titleSmall)
-        val presets = listOf("native" to tr(R.string.text_native), "1920x1280" to "1920 × 1280", "2560x1708" to "2560 × 1708")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((value, title) in presets) {
-                FilterChip(settings.resolution == value, onClick = { save(settings.copy(resolution = value)) },
-                    label = { Text(title) })
+            FilterChip(settings.dimensions == null, onClick = { save(settings.copy(resolution = "native")) },
+                label = { Text(tr(R.string.text_native)) })
+            for (size in presets) {
+                val oriented = geometry.orient(size)
+                FilterChip(selectedDefault == oriented,
+                    onClick = { save(settings.copy(resolution = "${oriented.first}x${oriented.second}")) },
+                    label = { Text(oriented.dimensionLabel()) })
             }
-            FilterChip(presets.none { it.first == settings.resolution }, onClick = { dialogue = DisplayDialog.Resolution },
+            FilterChip(selectedDefault != null && presets.none { geometry.orient(it) == selectedDefault },
+                onClick = { dialogue = DisplayDialog.Resolution },
                 label = { Text(tr(R.string.text_custom)) })
         }
         Text(tr(R.string.text_refresh_rate), style = MaterialTheme.typography.titleSmall)
@@ -212,10 +220,9 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
             onClick = { dialogue = DisplayDialog.Buffers })
     }
     when (dialogue) {
-        DisplayDialog.Resolution -> EditDialog(tr(R.string.text_custom_resolution),
-            listOf(EditField(tr(R.string.text_width_height), settings.resolution, tr(R.string.text_for_example_1920x1280_or_native))),
-            { dialogue = null }) { (value) ->
-            settings.copy(resolution = value.trim().lowercase().replace("×", "x").replace(" ", "")).validate().also(save)
+        DisplayDialog.Resolution -> ResolutionEditor(settings, geometry, { dialogue = null }) { (w, h) ->
+            save(settings.copy(resolution = "${w}x${h}"))
+            dialogue = null
         }
         DisplayDialog.Refresh -> EditDialog(tr(R.string.text_custom_refresh_rate),
             listOf(EditField(tr(R.string.text_refresh_rate_hz), settings.refreshHz.toString(), numeric = true)), { dialogue = null }) { (value) ->
@@ -236,22 +243,39 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
 private enum class DisplayDialog { Resolution, Refresh, Buffers }
 
 @Composable
-private fun DisplayPreview(settings: Settings) {
-    val view = LocalView.current
-    val configuration = LocalConfiguration.current
-    val portrait = when (settings.desktop.orientation) {
-        DesktopOrientation.Auto -> configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-        DesktopOrientation.Landscape -> false
-        DesktopOrientation.Portrait -> true
-    }
-    val (panelWidth, panelHeight) = view.display?.mode?.let { it.physicalWidth to it.physicalHeight } ?: (1920 to 1280)
-    val shortEdge = minOf(panelWidth, panelHeight)
-    val longEdge = maxOf(panelWidth, panelHeight)
-    val edgeScale = settings.desktop.renderScale / 100f
-    val native = if (portrait) (shortEdge * edgeScale).toInt() to (longEdge * edgeScale).toInt()
-        else (longEdge * edgeScale).toInt() to (shortEdge * edgeScale).toInt()
-    val (width, height) = settings.dimensions ?: native
-    val ratio = (width.toFloat() / height).coerceIn(.66f, 3.2f)
+private fun ResolutionEditor(settings: Settings, geometry: DesktopGeometry, close: () -> Unit, save: (Pair<Int, Int>) -> Unit) {
+    val initial = geometry.resolve(settings)
+    var width by rememberSaveable { mutableStateOf(initial.first.toString()) }
+    var height by rememberSaveable { mutableStateOf(initial.second.toString()) }
+    val parsed = (width.toIntOrNull() ?: 0) to (height.toIntOrNull() ?: 0)
+    val valid = parsed.first in 1..9999 && parsed.second in 1..9999
+    val size = parsed.takeIf { valid }?.let(geometry::orient)
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(tr(R.string.text_custom_resolution)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(width, { if (it.length <= 4 && it.all { ch -> ch in '0'..'9' }) width = it },
+                        modifier = Modifier.weight(1f), label = { Text(tr(R.string.workspace_resolution_width)) },
+                        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next))
+                    Text("×", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(height, { if (it.length <= 4 && it.all { ch -> ch in '0'..'9' }) height = it },
+                        modifier = Modifier.weight(1f), label = { Text(tr(R.string.workspace_resolution_height)) },
+                        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done))
+                }
+                DisplayPreview(size ?: initial, settings.refreshHz, false)
+            }
+        },
+        confirmButton = { TextButton(enabled = valid, onClick = { size?.let(save) }) { Text(tr(R.string.text_save)) } },
+        dismissButton = { TextButton(onClick = close) { Text(tr(R.string.text_cancel)) } },
+    )
+}
+
+@Composable
+private fun DisplayPreview(size: Pair<Int, Int>, refreshHz: Int, native: Boolean) {
+    val (width, height) = size
+    val ratio = width.toFloat() / height
     val palette = MaterialTheme.colorScheme
     Surface(
         color = palette.primaryContainer,
@@ -261,17 +285,18 @@ private fun DisplayPreview(settings: Settings) {
         Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("$width × $height", style = MaterialTheme.typography.headlineSmall)
+                Text(size.dimensionLabel(), style = MaterialTheme.typography.titleLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("${settings.refreshHz} Hz", style = MaterialTheme.typography.labelMedium)
-                    Text(if (settings.dimensions == null) tr(R.string.text_native_resolution) else tr(R.string.text_guest_resolution),
+                    Text("$refreshHz Hz", style = MaterialTheme.typography.labelMedium)
+                    Text(if (native) tr(R.string.text_native_resolution) else tr(R.string.text_guest_resolution),
                         style = MaterialTheme.typography.labelMedium)
                 }
             }
-            BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                val screenWidth = minOf(maxWidth, 112.dp * ratio)
+            BoxWithConstraints(Modifier.weight(1f).height(112.dp), contentAlignment = Alignment.Center) {
+                val fitWidth = minOf(maxWidth, maxHeight * ratio)
+                val fitHeight = fitWidth / ratio
                 Surface(
-                    Modifier.width(screenWidth).aspectRatio(ratio),
+                    Modifier.size(fitWidth.coerceAtLeast(1.dp), fitHeight.coerceAtLeast(1.dp)),
                     shape = RoundedCornerShape(12.dp),
                     color = palette.surface,
                 ) {

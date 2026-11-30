@@ -64,6 +64,8 @@ jbyteArray take_output(JNIEnv *env, Terminal *state) {
 }
 
 jint argb(const VTermScreen *screen, VTermColor color) {
+    if (VTERM_COLOR_IS_DEFAULT_BG(&color)) return 0;
+    if (VTERM_COLOR_IS_DEFAULT_FG(&color)) return 1;
     vterm_screen_convert_color_to_rgb(screen, &color);
     return static_cast<jint>(0xff000000u | (color.rgb.red << 16) | (color.rgb.green << 8) | color.rgb.blue);
 }

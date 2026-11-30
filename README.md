@@ -15,9 +15,11 @@ Android 上的 Linux 工作台。打开应用进入首页，导入发行版并�
 2. 在「设置」选择客体家目录、Niri 程序和 KDL 配置。安装 Noctalia 后，
    内置配置会尝试启动它。使用自己的 KDL 时，可在 KDL 里添加自动启动项。
    运行方式、桌面配置、显示和驱动参数按发行版保存。
-3. 在首页点「启动 Niri 桌面」。屏幕上方提供结束会话操作；启动日志回到首页可读。
-   「启动终端」提供 `xterm-256color`、滚动历史和实体键输入。点击终端获得
-   焦点，点击栏外归还焦点。聚焦时显示主题色边框。
+3. 在首页点「启动 Niri 桌面」。回到 Android 后可重新打开应用继续当前会话。
+   屏幕上方提供结束桌面的操作。「启动终端」和首页会话历史共用
+   `xterm-256color` 显示。点击活动终端获得键盘焦点，点击栏外失焦。
+4. Chroot 可在首页打开「管理终端」安装或更新客体软件包。管理终端使用客体
+   UID 0 和受限的文件管理能力，需有 Android root 授权及 Landlock ABI 6。
 
 Alpine 客体准备桌面时应安装 `niri`、`dbus`、`wayland-libs-server`、
 `mesa-egl` 和 `mesa-dri-gallium`。可安装 `foot` 作为桌面终端。
@@ -31,7 +33,9 @@ Chroot 会话按此配置单独绑定 `/dev/mali0`。预设使用同机现有 Pa
 宿主按 `wl_buffer` 找回同一个缓冲并提交给 SurfaceControl。驱动和内核支持时，
 可选的 acquire fence 跨越 GPU 到 SurfaceControl；缓冲释放等待消费端栅栏。
 
-可独立配置分辨率、刷新率、帧率上限和缓冲数。支持对应补丁的 Niri 会读取
+可独立配置分辨率、刷新率、帧率上限和缓冲数。自动方向跟随 Android 窗口，
+同一宽高规则用于分辨率预览和 Wayland 输出。自定义分辨率可分别编辑宽、高
+并查看实时预览。支持对应补丁的 Niri 会读取
 Winit 刷新率、缓冲年龄和帧回调设置。内层 DMA heap 是可选项，Chroot 仅绑定
 `/dev/dma_heap/system`。PRoot 无 GPU 访问权限时使用 Mesa 软件渲染。
 Android 的 `WorkspaceWayland` 日志按配置间隔报告 SHM/AHB 帧数、被替换帧数和
@@ -99,13 +103,15 @@ Workspace 每 750 ms 更新客体中的 `/proc/stat`、`meminfo`、`loadavg`
 - `store` 负责配置和发行版。导入时先在独立目录解包，完成后原子发布。
   Chroot 和 PRoot 都引用同一份 rootfs。
 - `runtime` 负责启动、PTY 和会话结束。Chroot 使用独立挂载空间、字符设备
-  白名单、capability 清空和旧根卸载；会话只用 Android 数据目录和 cgroup。
+  白名单和旧根卸载。普通会话清空 capabilities，管理终端保留六项软件包
+  管理能力，并启用 Landlock 和 seccomp。
   PRoot 使用 APK 打包的执行文件，按 Android 应用 UID 启动。自动模式允许回落。
 - `bridge` 提供会话内 Android 状态、设备和剪贴板 IPC，以及可选的
   Shizuku CPU 计数快照。Wi‑Fi 和蓝牙的控制仍由 Android 管理。
 - `display` 使用独立的 Wayland 宿主，包含 xdg-shell、输出和键鼠触控，
   提供 SHM 和 AHB 路径。Chroot 中需要跨 SELinux 域传输的共享内存
-  由应用侧按会话分配。
+  由应用侧按会话分配。Android Surface 随视图保留，重建时可重新绑定到
+  已运行的 Wayland 会话。
 - 独立「调试」页支持 SurfaceControl、Android Vulkan WSI、Vulkan AHB、
   EGL 和软件输出诊断，另有无窗口的 Wayland 会话。可导入、导出原有
   Probe 配置，从调试页启动其客体命令或 Android 诊断。原始配置字段保留。

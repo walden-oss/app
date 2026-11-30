@@ -12,6 +12,8 @@ import android.view.KeyEvent
 import android.view.KeyCharacterMap
 import android.text.InputType
 import android.content.res.Configuration
+import android.os.Handler
+import android.os.Looper
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -42,8 +44,9 @@ import kotlin.concurrent.thread
 private class DesktopSurface(private val onReady: () -> Unit) {
     init { System.loadLibrary("workspace_wayland") }
     @Keep fun ready() = onReady()
-    external fun run(surface: Surface?, socket: String, ahb: String, width: Int, height: Int, hz: Int,
+    external fun run(surface: Surface?, socket: String, ahb: String, width: Int, height: Int, viewWidth: Int, viewHeight: Int, hz: Int,
         cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int, guestUid: Int): String
+    external fun updateOutput(surface: Surface?, width: Int, height: Int, viewWidth: Int, viewHeight: Int)
     external fun event(type: Int, action: Int, code: Int, x: Double, y: Double)
     external fun editText(utf8: ByteArray, preedit: Boolean): Boolean
 
@@ -88,7 +91,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             }
             val (width, height) = settings.dimensions ?: (1920 to 1280)
             thread(name = "workspace-headless") {
-                val result = host.run(null, session.socket.path, "", width, height, settings.refreshHz,
+                val result = host.run(null, session.socket.path, "", width, height, 0, 0, settings.refreshHz,
                     settings.frameCapHz, settings.buffers, false, true, session.keymap, settings.statisticsSeconds, session.guestUid)
                 view.post { if (!stopped.get()) onEnd(result) }
             }
@@ -102,16 +105,17 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
     OutputWindow(settings)
     val keyboard = LocalHardwareInputRouter.current
     val options = settings.desktop
-    val ratio = settings.dimensions?.let { (w, h) -> w.toFloat() / h }
-    val surfaceSize = if (options.preserveAspect && ratio != null) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()
+    val guestSize = desktopGeometry(settings).resolve(settings)
+    val ratio = guestSize.first.toFloat() / guestSize.second
+    val surfaceSize = if (options.preserveAspect) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()
     val insets = if (options.avoidCutout) Modifier.windowInsetsPadding(WindowInsets.displayCutout) else Modifier
     Box(Modifier.fillMaxSize().then(insets), contentAlignment = Alignment.Center) {
       AndroidView(factory = { context ->
         object : SurfaceView(context) {
-            @Volatile private var disposed = false
+            private val ui = Handler(Looper.getMainLooper())
             private var running = false
-            private var guestWidth = 0
-            private var guestHeight = 0
+            private var surfaceAvailable = false
+            private var resolution = guestSize
             private val scrollDirection = if (options.invertScroll) -1 else 1
             private var shortcutsEnabled = true
             private var pointerX = Float.NaN
@@ -119,9 +123,11 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             private var buttons = 0
             private var contactButton = 272
             private val host: DesktopSurface = DesktopSurface {
-                post {
-                    if (!disposed) onReady()
-                    else hostStop()
+                ui.post {
+                    if (isAttachedToWindow) {
+                        updateOutput()
+                        onReady()
+                    } else hostStop()
                 }
             }
             private val keys = DesktopKeys(settings) { action, code ->
@@ -145,34 +151,54 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             init {
                 isFocusableInTouchMode = true
                 requestFocus()
+                setSurfaceLifecycle(SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT)
                 holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) {
-                        disposed = false
+                        surfaceAvailable = true
                     }
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                        if (running || width < 1 || height < 1) return
-                        val (renderWidth, renderHeight) = settings.dimensions ?: (
-                            (width.toLong() * options.renderScale / 100).coerceIn(64, 8192).toInt() to
-                                (height.toLong() * options.renderScale / 100).coerceIn(64, 8192).toInt())
-                        guestWidth = renderWidth
-                        guestHeight = renderHeight
-                        running = true
-                        thread(name = "workspace-wayland") {
-                            val result = try {
-                                host.run(holder.surface, session.socket.path, session.ahbSocket?.path.orEmpty(),
-                                    renderWidth, renderHeight, settings.refreshHz, settings.frameCapHz, settings.buffers,
-                                    settings.acquireFence, true, session.keymap, settings.statisticsSeconds, session.guestUid)
-                            } catch (error: Exception) {
-                                error.localizedMessage ?: tr(R.string.text_wayland_session_failed)
-                            }
-                            post { onEnd(result) }
-                        }
+                        updateOutput()
                     }
                     override fun surfaceDestroyed(holder: SurfaceHolder) {
-                        disposed = true
-                        hostStop()
+                        surfaceAvailable = false
+                        updateOutput()
                     }
                 })
+            }
+
+            fun setResolution(size: Pair<Int, Int>) {
+                if (resolution != size) {
+                    resolution = size
+                    updateOutput()
+                }
+            }
+
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                super.onSizeChanged(w, h, oldw, oldh)
+                if (running) updateOutput()
+            }
+
+            private fun updateOutput() {
+                val viewWidth = width
+                val viewHeight = height
+                val surface = holder.surface.takeIf { surfaceAvailable && it.isValid && viewWidth > 0 && viewHeight > 0 }
+                val (renderWidth, renderHeight) = resolution
+                if (running) {
+                    host.updateOutput(surface, renderWidth, renderHeight, if (surface == null) 0 else viewWidth,
+                        if (surface == null) 0 else viewHeight)
+                } else if (surface != null) {
+                    running = true
+                    thread(name = "workspace-wayland") {
+                        val result = try {
+                            host.run(surface, session.socket.path, session.ahbSocket?.path.orEmpty(),
+                                renderWidth, renderHeight, viewWidth, viewHeight, settings.refreshHz, settings.frameCapHz,
+                                settings.buffers, settings.acquireFence, true, session.keymap, settings.statisticsSeconds, session.guestUid)
+                        } catch (error: Exception) {
+                            error.localizedMessage ?: tr(R.string.text_wayland_session_failed)
+                        }
+                        ui.post { if (isAttachedToWindow) onEnd(result) }
+                    }
+                }
             }
 
             override fun onAttachedToWindow() {
@@ -199,6 +225,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 input.toggleIme = null
                 keys.clear()
                 gestures.cancel()
+                hostStop()
                 super.onDetachedFromWindow()
             }
 
@@ -217,8 +244,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             }
 
             private fun sendMotion(x: Float, y: Float, type: Int, action: Int, code: Int) {
-                val w = guestWidth.coerceAtLeast(1)
-                val h = guestHeight.coerceAtLeast(1)
+                val (w, h) = resolution
                 host.event(type, action, code,
                     x.toDouble() * w / width.coerceAtLeast(1),
                     y.toDouble() * h / height.coerceAtLeast(1))
@@ -379,6 +405,6 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 return true
             }
         }
-      }, modifier = surfaceSize)
+      }, modifier = surfaceSize, update = { it.setResolution(guestSize) })
     }
 }

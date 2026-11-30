@@ -84,10 +84,14 @@ import local.workspace.WorkspaceState
 import local.workspace.display.GraphicsProbe
 import local.workspace.display.DesktopOutput
 import local.workspace.display.DesktopInputPort
+import local.workspace.display.desktopGeometry
+import local.workspace.display.dimensionLabel
 import local.workspace.model.DisplayPath
 import local.workspace.model.ProbePreset
+import local.workspace.model.RuntimeMode
 import local.workspace.model.ToolbarEdge
 import local.workspace.runtime.DesktopSession
+import local.workspace.terminal.TerminalHistory
 import local.workspace.terminal.TerminalPane
 
 private enum class Page(private val caption: () -> String, val icon: ImageVector) {
@@ -113,16 +117,16 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         val toggleKeys = { if (options.toolbarEnabled) extraKeys = !extraKeys }
         var started by remember(current) { mutableStateOf(false) }
         val activity = LocalContext.current as? ComponentActivity
+        val dimensions = desktopGeometry(current.settings).resolve(current.settings)
         var inPictureInPicture by remember(activity) { mutableStateOf(activity?.isInPictureInPictureMode == true) }
-        DisposableEffect(activity, current) {
+        DisposableEffect(activity, current, dimensions) {
             val listener = androidx.core.util.Consumer<androidx.core.app.PictureInPictureModeChangedInfo> {
                 inPictureInPicture = it.isInPictureInPictureMode
             }
             activity?.addOnPictureInPictureModeChangedListener(listener)
             val supported = activity?.packageManager?.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) == true
             if (supported && options.pictureInPicture) {
-                val dimensions = current.settings.dimensions
-                val ratio = dimensions?.let { Rational(it.first, it.second) } ?: Rational(16, 9)
+                val ratio = Rational(dimensions.first, dimensions.second)
                 activity?.setPictureInPictureParams(PictureInPictureParams.Builder()
                     .setAspectRatio(if (ratio.toFloat() in .42f..2.38f) ratio else Rational(16, 9))
                     .setAutoEnterEnabled(true).build())
@@ -144,7 +148,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         }
         BackHandler {
             if (input.releaseCapture?.invoke() != true &&
-                (!options.backShowsKeyboard || input.toggleIme?.invoke(false) != true)) close()
+                (!options.backShowsKeyboard || input.toggleIme?.invoke(false) != true)) activity?.moveTaskToBack(true)
         }
         Box(Modifier.fillMaxSize()) {
             DesktopOutput(current, input, toggleKeys, {
@@ -347,13 +351,16 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = onDesktop) { Text(tr(R.string.text_start_niri_desktop)) }
                     FilledTonalButton(onClick = { controller.start() }) { Text(tr(R.string.text_open_terminal)) }
+                    if (state.selected.runtime(state.settings.runtime) != RuntimeMode.PRoot)
+                        FilledTonalButton(onClick = { controller.start(admin = true) }) {
+                            Text(tr(R.string.workspace_admin_terminal))
+                        }
                 }
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val count = state.settings.keyMap.size + state.settings.androidKeyMap.size
-            val display = "${state.settings.refreshHz} Hz · " +
-                state.settings.resolution.takeUnless { it == "native" }?.replace("x", " × ").orEmpty().ifBlank { tr(R.string.text_native_resolution) }
+            val display = "${state.settings.refreshHz} Hz · " + desktopGeometry(state.settings).resolve(state.settings).dimensionLabel()
             val input = if (count == 0) tr(R.string.text_hardware_keys_and_touch_controls) else tr(R.string.text_1_hardware_key_mappings, count)
             if (maxWidth >= 580.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -366,7 +373,7 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
             }
         }
         if (state.terminal != null) TerminalPane(state.terminal)
-        else if (state.logs.isNotEmpty()) SessionLog(state.logs)
+        else if (state.logs.isNotEmpty()) TerminalHistory(state.logs)
     }
 }
 

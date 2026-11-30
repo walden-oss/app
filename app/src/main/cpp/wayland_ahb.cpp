@@ -106,6 +106,7 @@ struct WaylandAhb::Impl {
     wl_display* display;
     wl_event_loop* loop;
     ASurfaceControl* layer = nullptr;
+    ANativeWindow* window = nullptr;
     wl_global* protocol = nullptr;
     wl_global* fence_protocol = nullptr;
     wl_event_source* socket_source = nullptr;
@@ -122,7 +123,7 @@ struct WaylandAhb::Impl {
     Impl(wl_display* owner, ANativeWindow* window, int w, int h, int count, bool acquire, uid_t guest_uid) :
         display(owner), loop(wl_display_get_event_loop(owner)), width(w), height(h),
         limit(std::clamp(count * 4, 8, 32)), export_fence(acquire), guest(guest_uid) {
-        if (inspect && submit) layer = ASurfaceControl_createFromWindow(window, "Workspace Wayland AHB");
+        setTarget(window, w, h);
     }
 
     ~Impl() {
@@ -131,6 +132,13 @@ struct WaylandAhb::Impl {
         if (release_timer) wl_event_source_remove(release_timer);
         if (socket_source) wl_event_source_remove(socket_source);
         if (server >= 0) close(server);
+        setTarget(nullptr, 0, 0);
+    }
+
+    void setTarget(ANativeWindow* target, int w, int h) {
+        width = w;
+        height = h;
+        if (target == window && layer) return;
         if (layer) {
             auto* change = ASurfaceTransaction_create();
             ASurfaceTransaction_reparent(change, layer, nullptr);
@@ -138,6 +146,8 @@ struct WaylandAhb::Impl {
             ASurfaceTransaction_delete(change);
             ASurfaceControl_release(layer);
         }
+        window = target;
+        layer = target && inspect && submit ? ASurfaceControl_createFromWindow(target, "Workspace Wayland AHB") : nullptr;
     }
 
     static int read_fence(int fd) {
@@ -313,6 +323,10 @@ WaylandAhb::WaylandAhb(wl_display* display, ANativeWindow* window, int width, in
     : impl(std::make_unique<Impl>(display, window, width, height, image_limit, acquire, guest)) {}
 WaylandAhb::~WaylandAhb() = default;
 
+void WaylandAhb::setTarget(ANativeWindow* window, int width, int height) {
+    impl->setTarget(window, width, height);
+}
+
 bool WaylandAhb::start(const std::string& path) {
     auto& self = *impl;
     sockaddr_un address{};
@@ -333,7 +347,7 @@ bool WaylandAhb::start(const std::string& path) {
 
 bool WaylandAhb::present(wl_resource* resource) {
     auto& self = *impl;
-    if (!wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_methods)) return false;
+    if (!self.layer || !wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_methods)) return false;
     auto* guest = static_cast<GuestBuffer*>(wl_resource_get_user_data(resource));
     const auto& desc = guest->allocation->geometry;
     auto commit = std::make_unique<Commit>(resource);

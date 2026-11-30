@@ -20,7 +20,6 @@ internal data class SessionRequest(
     val procSnapshot: File? = null,
     val desktop: DesktopSession? = null,
     val admin: Boolean = false,
-    val loginShell: Boolean = false,
 )
 
 internal interface GuestEngine {
@@ -80,7 +79,6 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
                 it.driver?.let { driver -> add("--driver=${driver.id}") }
             }
             if (request.admin) add("--admin")
-            if (request.loginShell) add("--login-shell")
             addAll(request.command)
         }
         val pty = File(context.applicationInfo.nativeLibraryDir, "libworkspace_pty.so")

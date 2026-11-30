@@ -375,10 +375,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun startDesktop(desktop: DesktopSession) = start(desktop = desktop)
 
-    fun start(command: List<String>? = null, desktop: DesktopSession? = null, admin: Boolean = false) {
+    fun start(command: List<String> = listOf("/bin/sh", "-i"), desktop: DesktopSession? = null, admin: Boolean = false) {
         val distribution = state.value.selected ?: return
-        if (session?.isActive == true || command?.isEmpty() == true) return
-        val shell = command ?: listOf("/bin/sh", "-i")
+        if (session?.isActive == true || command.isEmpty()) return
         val requested = if (admin) RuntimeMode.Chroot else distribution.runtime(desktop?.settings?.runtime ?: state.value.settings.runtime)
         val syncStats = (desktop?.settings ?: state.value.settings).devices.syncStats
         val terminal = if (desktop == null) TerminalBuffer { bytes ->
@@ -390,8 +389,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         session = scope.launch(Dispatchers.IO) {
             var exitCode: Int? = null
             try {
-                val request = SessionRequest(distribution, store.rootfs(distribution), shell, desktop = desktop, admin = admin,
-                    loginShell = command == null && desktop == null && !admin)
+                val request = SessionRequest(distribution, store.rootfs(distribution), command, desktop = desktop, admin = admin)
                 val modes = if (requested == RuntimeMode.Auto) listOf(RuntimeMode.Chroot, RuntimeMode.PRoot) else listOf(requested)
                 for (mode in modes) {
                     if (!state.value.running) break
@@ -411,7 +409,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                             !File(it).let { device -> device.canRead() && device.canWrite() }
                         } == true
                         if (needsSoftware) append(tr(R.string.text_proot_is_using_mesa_software_rendering))
-                        val args = desktop?.command(mode, softwareFallback = needsSoftware) ?: shell
+                        val args = desktop?.command(mode, softwareFallback = needsSoftware) ?: command
                         engines.getValue(mode).start(request.copy(procSnapshot = proc, command = args)).start()
                     } catch (error: Exception) {
                         proc?.deleteRecursively()

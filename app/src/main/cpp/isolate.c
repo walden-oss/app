@@ -194,7 +194,6 @@ struct options {
     bool ahb;
     bool devices;
     bool admin;
-    bool login_shell;
     char **command;
 };
 
@@ -522,11 +521,6 @@ static void launch_guest(int container, const struct options *options, int gate,
     setenv("container", "workspace-chroot", 1);
     setenv("LD_PRELOAD", "/tmp/libworkspace_guest_exe.so", 1);
     fputs("WORKSPACE_READY chroot\n", stderr);
-    if (options->login_shell) {
-        char *const login[] = {(char *)shell, "-l", NULL};
-        execv(shell, login);
-        fail("execute guest login shell");
-    }
     execv(options->command[0], options->command);
     fail("execute guest command");
 }
@@ -734,11 +728,6 @@ int main(int argc, char **argv)
         options.guest_user = "root";
         strcpy(options.home, "/root");
         strcpy(options.shell, "/bin/sh");
-        ++first;
-    }
-    if (first < argc && !strcmp(argv[first], "--login-shell")) {
-        require(!options.desktop_path && !options.admin, "Login shell requires a regular terminal session");
-        options.login_shell = true;
         ++first;
     }
     require(!inspect && first < argc && argv[first][0] == '/', "Missing guest command");

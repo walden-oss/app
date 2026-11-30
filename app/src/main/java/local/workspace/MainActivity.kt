@@ -1,20 +1,23 @@
 package local.workspace
 
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import local.workspace.ui.WorkspaceScreen
+import local.workspace.input.HardwareInputRouter
+import local.workspace.input.LocalHardwareInputRouter
+import local.workspace.ui.workspaceColors
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: WorkspaceController
+    private val keyboard = HardwareInputRouter()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,11 +25,20 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val state by controller.state.collectAsState()
-            val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-            MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive()) {
-                WorkspaceScreen(state, controller)
+            MaterialExpressiveTheme(colorScheme = workspaceColors(), motionScheme = MotionScheme.expressive()) {
+                CompositionLocalProvider(LocalHardwareInputRouter provides keyboard) {
+                    WorkspaceScreen(state, controller)
+                }
             }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        keyboard.dispatch(event) || super.dispatchKeyEvent(event)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) keyboard.clearPressed()
     }
 
     override fun onDestroy() {

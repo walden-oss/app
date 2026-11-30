@@ -40,6 +40,7 @@ internal data class Settings(
     val statisticsSeconds: Int = 2,
     val nestedDmaHeap: Boolean = false,
     val guestEnvironment: Map<String, String> = emptyMap(),
+    val androidKeyMap: Map<Int, Int> = emptyMap(),
 ) {
     val dimensions: Pair<Int, Int>?
         get() = resolution.takeUnless { it == "native" }?.split('x')?.let { it[0].toInt() to it[1].toInt() }
@@ -51,6 +52,7 @@ internal data class Settings(
         require(dimensions?.let { (w, h) -> w <= 8192 && h <= 8192 } != false)
         require(refreshHz in 24..240 && frameCapHz in 0..240 && buffers in 2..8) { "刷新率或缓冲数量超出范围" }
         require(keyMap.entries.all { (from, to) -> from in 1..767 && to in 0..767 }) { "扫描码超出范围" }
+        require(androidKeyMap.all { (from, to) -> from in 1..65535 && to in 0..767 }) { "Android 键码超出范围" }
         require(displayModeId >= 0 && benchmarkSeconds in 1..300) { "Android 显示模式或测试时长无效" }
         require(statisticsSeconds in 0..60) { "帧统计间隔须为 0 至 60 秒" }
         require(guestEnvironment.all { (name, value) ->
@@ -76,6 +78,7 @@ internal data class Settings(
         put("hdr", hdr)
         put("touch", touch.name)
         put("keyMap", JSONObject(keyMap.mapKeys { it.key.toString() }))
+        put("androidKeyMap", JSONObject(androidKeyMap.mapKeys { it.key.toString() }))
         put("probeProfiles", JSONArray(retainedProbeProfiles.map(::JSONObject)))
         put("displayModeId", displayModeId)
         put("benchmarkSeconds", benchmarkSeconds)
@@ -97,6 +100,7 @@ internal data class Settings(
             val keys = json.optJSONObject("keyMap")
             val profiles = json.optJSONArray("probeProfiles")
             val env = json.optJSONObject("guestEnvironment")
+            val androidKeys = json.optJSONObject("androidKeyMap")
             return Settings(
                 RuntimeMode.valueOf(json.optString("runtime", RuntimeMode.Auto.name)),
                 DisplayPath.valueOf(json.optString("display", DisplayPath.DirectSurface.name)),
@@ -115,6 +119,7 @@ internal data class Settings(
                 json.optInt("statisticsSeconds", 2),
                 json.optBoolean("nestedDmaHeap"),
                 env?.keys()?.asSequence()?.associateWith { env.getString(it) }.orEmpty(),
+                androidKeys?.keys()?.asSequence()?.associate { it.toInt() to androidKeys.getInt(it) }.orEmpty(),
             ).validate()
         }
     }

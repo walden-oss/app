@@ -58,9 +58,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     fun select(distribution: Distribution) = state.update { it.copy(selected = distribution) }
     fun shizuku() = access.connect()
 
-    fun save(settings: Settings) {
+    fun save(settings: Settings, announce: Boolean = true) {
         runCatching { store.save(settings) }
-            .onSuccess { state.update { it.copy(settings = settings, status = "配置已保存") } }
+            .onSuccess { state.update { it.copy(settings = settings, status = if (announce) "配置已保存" else null) } }
             .onFailure { message(it.localizedMessage) }
     }
 
@@ -103,7 +103,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     fun applyPreset(index: Int) {
         val current = state.value.settings
         runCatching { ProbePreset(current.retainedProbeProfiles[index]).applyTo(current) }
-            .onSuccess(::save).onFailure { message(it.localizedMessage) }
+            .onSuccess { save(it) }.onFailure { message(it.localizedMessage) }
     }
 
     fun export(uri: Uri) {

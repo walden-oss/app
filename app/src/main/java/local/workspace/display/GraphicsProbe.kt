@@ -15,6 +15,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
 import local.workspace.model.Settings
 import local.workspace.model.TouchMode
+import local.workspace.input.DesktopKeys
+import local.workspace.input.KeyboardLayout
+import local.workspace.input.LocalHardwareInputRouter
 import kotlin.concurrent.thread
 
 internal object NativeDisplay {
@@ -49,13 +52,25 @@ internal fun OutputWindow(settings: Settings) {
 @Composable
 internal fun GraphicsProbe(settings: Settings, onEvent: (String) -> Unit, onComplete: (String) -> Unit) {
     OutputWindow(settings)
+    val keyboard = LocalHardwareInputRouter.current
     AndroidView(factory = { context ->
         object : SurfaceView(context) {
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
-                val scan = settings.keyMap[event.scanCode] ?: event.scanCode
-                onEvent("key ${event.scanCode} → $scan · ${event.action}")
-                return true
+            private val keys = DesktopKeys(settings) { action, code ->
+                val label = if (action == KeyEvent.ACTION_DOWN) "按下" else "释放"
+                onEvent("Linux ${KeyboardLayout.label(code)} ($code) $label")
+            }
+            private var listener: AutoCloseable? = null
+
+            override fun onAttachedToWindow() {
+                super.onAttachedToWindow()
+                listener = keyboard.listen(keys::handle)
+            }
+
+            override fun onDetachedFromWindow() {
+                listener?.close()
+                listener = null
+                keys.clear()
+                super.onDetachedFromWindow()
             }
         }.apply {
             isFocusableInTouchMode = true

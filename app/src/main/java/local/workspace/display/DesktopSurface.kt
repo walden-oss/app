@@ -1,6 +1,5 @@
 package local.workspace.display
 
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -15,6 +14,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import local.workspace.model.TouchMode
 import local.workspace.model.DisplayPath
 import local.workspace.runtime.DesktopSession
+import local.workspace.input.DesktopKeys
+import local.workspace.input.LocalHardwareInputRouter
 import kotlin.concurrent.thread
 
 private class DesktopSurface(private val onReady: () -> Unit) {
@@ -63,6 +64,7 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
         return
     }
     OutputWindow(settings)
+    val keyboard = LocalHardwareInputRouter.current
     AndroidView(factory = { context ->
         object : SurfaceView(context) {
             @Volatile private var disposed = false
@@ -75,6 +77,10 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
                     else hostStop()
                 }
             }
+            private val keys = DesktopKeys(settings) { action, code ->
+                host.event(DesktopSurface.KEY, action, code, 0.0, 0.0)
+            }
+            private var keyListener: AutoCloseable? = null
 
             private fun hostStop() {
                 host.event(DesktopSurface.STOP, 0, 0, 0.0, 0.0)
@@ -111,18 +117,24 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
                 })
             }
 
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.keyCode == KeyEvent.KEYCODE_BACK || event.scanCode == 0)
-                    return super.dispatchKeyEvent(event)
-                val code = settings.keyMap[event.scanCode] ?: event.scanCode
-                if (code != 0 && event.repeatCount == 0 && event.action in KeyEvent.ACTION_DOWN..KeyEvent.ACTION_UP)
-                    host.event(DesktopSurface.KEY, event.action, code, 0.0, 0.0)
-                return true
+            override fun onAttachedToWindow() {
+                super.onAttachedToWindow()
+                keyListener = keyboard.listen(keys::handle)
+            }
+
+            override fun onDetachedFromWindow() {
+                keyListener?.close()
+                keyListener = null
+                keys.clear()
+                super.onDetachedFromWindow()
             }
 
             override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
                 super.onWindowFocusChanged(hasWindowFocus)
-                if (!hasWindowFocus) host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
+                if (!hasWindowFocus) {
+                    keys.clear()
+                    host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
+                }
             }
 
             private fun motion(event: MotionEvent, index: Int, type: Int, action: Int, code: Int = 0) {

@@ -47,8 +47,16 @@ Android 的 `WorkspaceWayland` 日志按配置间隔报告 SHM/AHB 帧数、被�
   [Material 3 Expressive](https://m3.material.io/blog/building-with-m3-expressive)
   [Android 自适应导航](https://developer.android.com/develop/ui/compose/layouts/adaptive/build-adaptive-navigation)
 
-当前开发构建的检查覆盖编译和打包。完整的桌面运行、帧率与旧 Probe 场景对照
-需要真机验收。
+## 键盘映射
+
+从「设置 › 键盘与触控 › 键盘映射」打开完整 ANSI 104 键布局和扩展键。
+点击键帽或按下实体键选中输入，再点输出并选择目标键帽。可以忽略某个键，
+也可以恢复默认。音量等系统键设定映射后会转发到 Linux 桌面。
+Android 实际交给应用的按键才会显示在检测器中。
+
+在平板上用虚拟实体键盘验证了扫描码检测、映射保存，以及
+PRoot 内 Wayland 客户端收到音量加减的按下和释放。Fedora 桌面帧率
+和旧 Probe 场景仍需分别验收。
 
 ## 构建
 

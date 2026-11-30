@@ -4,12 +4,14 @@ set -euo pipefail
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
 out=$1/arm64-v8a
 ndk=$2
+app_package=$4
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 : "${sdk:?Android SDK path is required}"
 compiler="$sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang"
 
 mkdir -p "$out"
 "$compiler" -std=c17 -Wall -Wextra -Werror -O2 -pie -Wl,-z,relro,-z,now \
+    "-DWORKSPACE_PACKAGE_ID=\"$app_package\"" \
     "$repo/app/src/main/cpp/isolate.c" "$repo/app/src/main/cpp/shm_bridge.c" \
     "$repo/app/src/main/cpp/proc_view.c" -o "$out/libworkspace_isolate.so"
 "$compiler" -std=c17 -Wall -Wextra -Werror -O2 -shared -fPIC -ffreestanding -fno-stack-protector -nostdlib \

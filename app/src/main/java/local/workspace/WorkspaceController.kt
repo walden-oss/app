@@ -216,8 +216,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         }
                     }, verifying = { stage(tr(R.string.workspace_install_verify)) })
                     stage(tr(R.string.workspace_install_unpack))
-                    val nameservers = if (plan.image.remote != null || plan.preset != null) downloadNameservers() else emptyList()
-                    store.install(plan, archive, nameservers,
+                    store.install(plan, archive, downloadNameservers(),
                         provision = { distribution, rootfs ->
                             installer.install(distribution, rootfs, output, ::record) { step ->
                                 stage(tr(R.string.workspace_guest_preset_provisioning, step))
@@ -305,8 +304,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     }
 
     private fun downloadNameservers(): List<String> {
-        val connectivity = context.getSystemService(ConnectivityManager::class.java)
-        val addresses = connectivity.getLinkProperties(connectivity.activeNetwork)?.dnsServers.orEmpty()
+        val addresses = runCatching {
+            val connectivity = context.getSystemService(ConnectivityManager::class.java)
+            connectivity.getLinkProperties(connectivity.activeNetwork)?.dnsServers.orEmpty()
+        }.getOrDefault(emptyList())
         return addresses.filterNot { it.isLoopbackAddress || it.isAnyLocalAddress || it.isLinkLocalAddress }
             .mapNotNull { it.hostAddress?.substringBefore('%') }.distinct().take(3)
             .ifEmpty { listOf("1.1.1.1", "8.8.8.8") }
@@ -331,6 +332,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 rootfs = RootfsState(install = checkpoint?.plan, installStep = checkpoint?.step,
                     installFailed = checkpoint?.failed == true))
             if (selected?.release == null) detectRootfs()
+            scope.launch(Dispatchers.IO) { runCatching { store.purgeRemoved() }.onFailure { message(it.localizedMessage) } }
         }.onFailure { message(it.localizedMessage) }
     }
 
@@ -562,6 +564,33 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     fun importRootfs(uri: Uri, name: String) {
         if (!canStartRootfsWork() || state.value.rootfs.install != null) return
         captureRootfs(uri) { image -> RootfsInstall(name, image, null) }
+    }
+
+    fun deleteContainer(distribution: Distribution) {
+        if (!canStartRootfsWork() || state.value.rootfs.install?.targetId == distribution.id) return
+        state.update { it.copy(importing = true) }
+        scope.launch {
+            try {
+                detection?.cancelAndJoin()
+                readinessJob?.cancelAndJoin()
+                runInterruptible(Dispatchers.IO) { store.remove(distribution) }
+                message(tr(if (distribution.external == null) R.string.container_deleted else R.string.container_unlinked,
+                    distribution.name))
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                message(error.localizedMessage ?: tr(R.string.container_delete_failed))
+            } finally {
+                val entries = store.distributions()
+                val selected = store.selected(entries)
+                if (state.value.selected?.id == distribution.id && selected != null && selected.id != distribution.id)
+                    runCatching { store.select(selected) }.onFailure { message(it.localizedMessage) }
+                state.update { it.copy(distributions = entries, selected = selected, settings = store.settings(selected),
+                    importing = false, readiness = null, desktopResult = it.desktopResult?.takeUnless { result ->
+                        result.first == distribution.id
+                    }) }
+            }
+        }
     }
 
     fun resetContainer(distribution: Distribution, archive: Uri? = null) {

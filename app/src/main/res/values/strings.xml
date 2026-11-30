@@ -1,5 +1,5 @@
 <resources>
-    <string name="workspace_app_name">Wayland Workspace</string>
+    <string name="workspace_app_name">Walden</string>
     <string name="workspace_key_service">Workspace hardware keyboard forwarding</string>
     <string name="workspace_key_service_summary">Forward hardware keys while the Workspace desktop or keyboard editor has focus.</string>
     <string name="workspace_language">App language</string>
@@ -115,4 +115,22 @@
     <string name="workspace_install_discard">Discard</string>
     <string name="workspace_check_authorize_button">Authorize chroot</string>
     <string name="workspace_check_last_launch">Last desktop launch</string>
+    <string name="container_actions">Container actions</string>
+    <string name="container_delete">Delete container</string>
+    <string name="container_unlink">Unlink rootfs</string>
+    <string name="container_delete_prompt">Delete %1$s and all files inside its root filesystem?</string>
+    <string name="container_unlink_prompt">Remove %1$s from Walden? The files at %2$s stay on disk.</string>
+    <string name="container_deleted">Deleted %1$s</string>
+    <string name="container_unlinked">Unlinked %1$s</string>
+    <string name="container_delete_failed">Could not remove the container</string>
+    <string name="desktop_environment_overrides">Desktop environment overrides</string>
+    <string name="desktop_legacy_niri">Niri for containers without a preset</string>
+    <string name="desktop_reuse_niri_config">Reuse the linked user’s Niri configuration when available</string>
+    <string name="desktop_preset_no_actions">This preset has no desktop actions.</string>
+    <string name="desktop_preset_command">Command arguments</string>
+    <string name="desktop_preset_directory">Working directory</string>
+    <string name="desktop_preset_environment">Environment from the preset</string>
+    <string name="desktop_preset_dbus">Starts a D-Bus session when available.</string>
+    <string name="workspace_check_processes">Container process listing</string>
+    <string name="workspace_check_disk">Root filesystem space</string>
 </resources>

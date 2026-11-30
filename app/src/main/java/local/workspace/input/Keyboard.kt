@@ -8,6 +8,8 @@ import android.view.InputDevice
 import androidx.compose.runtime.staticCompositionLocalOf
 import local.workspace.model.Settings
 
+internal fun isDirectionalKey(keyCode: Int) = keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT
+
 internal enum class KeyNamespace { Evdev, Android }
 
 internal data class SourceKey(val namespace: KeyNamespace, val code: Int) {

@@ -1,0 +1,64 @@
+# Display, graphics and input
+
+Walden provides a Wayland server and submits frames to an Android surface.
+The basic transport is shared memory (SHM). A compatible PanVK WSI build can
+render into an Android Hardware Buffer (AHB). The compositor imports and
+submits the same buffer and returns it after consumption. Acquire fences
+can be transferred on supported paths. The optional nested heap exposes
+only the whitelisted `/dev/dma_heap/system` character device in Chroot.
+
+Resolution presets are percentages of the native Android window. The
+settings preview and session use the same orientation rule. Custom width and
+height are available alongside refresh mode, frame cap and buffer settings.
+The guest refresh rate describes the output the compositor reports. The
+Android display mode determines what the physical screen can present.
+
+The **Debug** page separates local Android rendering tests from guest
+Wayland launches. Its probe profiles cover SurfaceControl, Android Vulkan
+WSI, Vulkan AHB, EGL, software output and headless Wayland. They can be
+imported and exported as JSON. Android `WorkspaceWayland` logs report SHM/AHB
+submission counts and timing. Use Android presentation timestamps when
+measuring displayed FPS.
+
+## Mesa builds
+
+Use **Settings → Linux session → Mesa driver file** to browse LFDev,
+ZenithBlue, nihui or Banners releases. Walden uses the container's
+`os-release` to match the GPU package against its distro and ABI. Archives
+are checked against release metadata when size and digest are available.
+Android Bionic packages can be downloaded for export. Linux Vulkan ICDs
+can be injected into the selected runtime. Locally imported tarballs
+are filtered for ARM64 driver content.
+
+Chroot mounts compatible cached drivers read-only. PRoot stages a session
+copy when the Android app can open the required GPU node. If PRoot cannot
+access it, the session uses Mesa software rendering. The container still
+provides the EGL vendor and Zink stack. Select its existing driver to use an
+in-place Mesa or AHB configuration.
+
+## Input
+
+The **Keyboard mapping** editor has an ANSI 104-key layout and extra
+system keys. Select an incoming key by pressing it or by selecting a keycap.
+Assign an output, ignore the key, or restore the default mapping.
+The Android accessibility service can intercept extra shortcuts while
+Walden's window is in focus. Firmware can reserve global shortcuts before
+Android offers them to the app.
+
+Wayland receives evdev key codes. The four arrow keys go through the
+surface's pre-IME path when it has focus. Text composition uses
+`text-input-v3` on compatible clients. Android Back can send Backspace,
+open the keyboard, or trigger another configured action. A quick double
+Back leaves the desktop.
+
+Pointer and trackpad modes support drag, two-finger horizontal and vertical
+scroll, two-finger right click, three-finger middle click and a three-finger
+down swipe for the shortcut bar. A mouse can use pointer capture. Settings
+include pointer speed and axes, scroll inversion, stylus-as-mouse and
+shortcut-bar position and transparency.
+
+The built-in terminal renders 256 colors, accepts compatible Kitty
+keyboard sequences and supports OSC 11 for its background and OSC 9;4 for
+progress. Its palette can track the app theme or use a stored scheme.
+**Appearance** also includes Android dynamic color, light/dark modes,
+font size and online Nerd Font and terminal palette catalogs.

@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
+import local.workspace.input.isDirectionalKey
 import local.workspace.R
 import local.workspace.tr
 import local.workspace.model.TerminalPalette
@@ -288,7 +289,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     }
 
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
-        val hasPriority = keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT ||
+        val hasPriority = isDirectionalKey(keyCode) ||
             event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0 && terminal.priorityKey(event)
         return hasPriority && dispatchTerminalKey(event) || super.onKeyPreIme(keyCode, event)
     }

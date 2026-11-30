@@ -35,6 +35,7 @@ internal class WorkspaceStore(files: File) {
     private val settingsFile = AtomicFile(File(files, "workspace.json"))
     private val oldProfiles = File(files, "profiles.json")
     private val distros = File(files, "distros").apply { mkdirs() }
+    private val removedPrefix = ".removed-"
     private val selection = AtomicFile(File(files, "selected-distro"))
     private val sessionLog = AtomicFile(File(files, "last-session.log"))
     private val pendingInstall = AtomicFile(File(files, "rootfs-install.json"))
@@ -271,6 +272,47 @@ internal class WorkspaceStore(files: File) {
             throw error
         }
         return entry
+    }
+
+    @Synchronized
+    fun remove(distribution: Distribution) {
+        require(validId(distribution.id))
+        val current = distributions().firstOrNull { it.id == distribution.id } ?: return
+        require(current.storageId == distribution.storageId &&
+            current.external?.path == distribution.external?.path &&
+            current.external?.user == distribution.external?.user)
+        require(pendingRootfs()?.plan?.targetId != current.id)
+        val source = File(distros, current.id).toPath()
+        require(Files.isDirectory(source, NOFOLLOW_LINKS))
+        Files.move(source, File(distros, "$removedPrefix${current.id}").toPath(), ATOMIC_MOVE)
+        purgeRemoved()
+    }
+
+    @Synchronized
+    fun purgeRemoved() {
+        val removed = distros.listFiles().orEmpty().filter {
+            it.name.startsWith(removedPrefix) && validId(it.name.removePrefix(removedPrefix)) &&
+                Files.isDirectory(it.toPath(), NOFOLLOW_LINKS)
+        }
+        if (removed.isEmpty()) return
+        val installed = distributions()
+        for (entry in removed) {
+            val id = entry.name.removePrefix(removedPrefix)
+            val metadata = entry.toPath().resolve("metadata.json")
+            if (Files.isRegularFile(metadata, NOFOLLOW_LINKS)) {
+                val data = JSONObject(Files.readString(metadata))
+                val storageId = data.optString("storageId", id)
+                if (!data.has("external") && storageId != id && validId(storageId) &&
+                    installed.none { it.id == storageId || it.storageId == storageId }) {
+                    removeTree(File(distros, storageId).toPath())
+                }
+            }
+            val record = settingsRecord()
+            val settings = overrides(record)
+            if (installed.none { it.id == id } && settings.remove(id) != null)
+                writeSettings(Settings.decode(record).encode(), settings)
+            removeTree(entry.toPath())
+        }
     }
 
     fun install(plan: RootfsInstall, archive: File, nameservers: List<String>,

@@ -100,6 +100,11 @@ static void build_device_directory(int root, bool mali, bool kgsl, bool dma_heap
     if (fstatfs(device, &fs)) fail("check device mount");
     require(fs.f_type == 0x01021994, "Device targets must be on the private tmpfs");
     mount_guest_pty(device);
+    if (symlinkat("/proc/self/fd", device, "fd") ||
+        symlinkat("/proc/self/fd/0", device, "stdin") ||
+        symlinkat("/proc/self/fd/1", device, "stdout") ||
+        symlinkat("/proc/self/fd/2", device, "stderr"))
+        fail("create guest descriptor links");
     if (mkdirat(device, "shm", 01777)) fail("create guest shared memory directory");
     tmp_mount(device, "shm", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=1777,size=256m");
     static const char *const names[] = {"null", "zero", "random", "urandom", "tty"};
@@ -437,7 +442,10 @@ static void desktop_mount(int root, const struct options *options)
     close(users);
     bind_file(source, runtime, options->ahb ? "piperella-wayland-0" : "wayland-0", options->app_uid, unix_socket);
     if (options->ahb) bind_file(source, runtime, "ahb", options->app_uid, unix_socket);
-    bind_file(source, runtime, "niri.kdl", options->app_uid, read_only_file);
+    if (fstatat(source, "niri.kdl", &st, AT_SYMLINK_NOFOLLOW) == 0)
+        bind_file(source, runtime, "niri.kdl", options->app_uid, read_only_file);
+    else if (errno != ENOENT)
+        fail("inspect generated Niri configuration");
     if (fchown(runtime, options->uid, options->gid)) fail("set guest runtime owner");
     close(runtime);
     close(source);
@@ -671,7 +679,7 @@ int main(int argc, char **argv)
 {
     require(argc >= 5 && geteuid() == 0, "Use superuser to launch an isolated workspace");
     const char *package = argv[1];
-    require(!strcmp(package, "local.fedorawayland.test"), "Unexpected application package");
+    require(!strcmp(package, WORKSPACE_PACKAGE_ID), "Unexpected application package");
     const char *id = argv[2];
     size_t len = strlen(id);
     require(len > 0 && len <= 48 &&

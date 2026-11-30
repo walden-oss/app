@@ -61,7 +61,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     init {
         val x11 = File(storage, ".X11-unix").apply { mkdir() }
         Os.chmod(x11.path, 0x3ff)
-        File(storage, "niri.kdl").writeText(buildString {
+        if (action == null && preset == null) File(storage, "niri.kdl").writeText(buildString {
             appendLine("output \"winit\" { scale 1.0; }")
             appendLine("hotkey-overlay { skip-at-startup; }")
             if (settings.startNoctalia) appendLine(
@@ -80,18 +80,22 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         speakerEnabled = playAudio
         val runtime = "/run/user/" + if (mode == RuntimeMode.Chroot) guestUid else 0
         add("/usr/bin/env")
-        add("HOME=${external?.home ?: settings.guestHome}")
+        if (action == null) add("HOME=${external?.home ?: settings.guestHome}")
         add("XDG_SESSION_TYPE=wayland")
         if (action == null) add("XDG_CURRENT_DESKTOP=niri")
         add("QT_QPA_PLATFORM=wayland")
-        add("NIRI_WINIT_REFRESH_MILLIHZ=${settings.refreshHz * 1000}")
+        val usesNiri = if (action != null) action.command.argv.first().substringAfterLast('/') == "niri"
+            else preset == null || preset.program.substringAfterLast('/') == "niri"
+        if (usesNiri) add("NIRI_WINIT_REFRESH_MILLIHZ=${settings.refreshHz * 1000}")
         val icd = driver?.let { "${MesaInstall.guestDirectory}/driver.json" } ?: settings.panvkIcd
         if (icd.isNotEmpty() && !softwareFallback) {
             add("VK_DRIVER_FILES=$icd")
             add("MESA_LOADER_DRIVER_OVERRIDE=zink")
             add("GALLIUM_DRIVER=zink")
-            add("NIRI_WINIT_BUFFER_AGE=1")
-            add("NIRI_WINIT_EARLY_FRAME_CALLBACKS=1")
+            if (usesNiri) {
+                add("NIRI_WINIT_BUFFER_AGE=1")
+                add("NIRI_WINIT_EARLY_FRAME_CALLBACKS=1")
+            }
         } else {
             add("LIBGL_ALWAYS_SOFTWARE=1")
         }
@@ -109,7 +113,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                 add("PROBE_WSI_NESTED_HEAP=1")
             }
         }
-        for ((name, value) in settings.guestEnvironment) {
+        for ((name, value) in action?.command?.environment.orEmpty() + settings.guestEnvironment) {
             val acceleration = name in accelerationVariables || name.startsWith("PROBE_WSI_")
             if ((!softwareFallback && driver == null) || !acceleration) add("$name=$value")
         }
@@ -126,7 +130,6 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         }
         if (action != null) {
             val launch = action.command
-            addAll(launch.environment.map { (key, value) -> "$key=$value" })
             add("XDG_RUNTIME_DIR=$runtime")
             add("WAYLAND_DISPLAY=${socket.name}")
             addAll(listOf("/bin/sh", "-c", START_PRESET, "workspace-preset", launch.workingDirectory,

@@ -5,6 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val waldenPackage = "com.w57736e.walden"
 val ndkRevision = "29.0.14206865"
 val binaries = layout.buildDirectory.dir("workspace-native")
 val generatedAssets = layout.buildDirectory.dir("workspace-assets")
@@ -12,8 +13,10 @@ val buildNative = tasks.register<Exec>("buildWorkspaceNative") {
     inputs.files(fileTree("src/main/cpp"), rootProject.file("scripts/build-native.sh"), rootProject.file("scripts/generate-keymap.py"),
         rootProject.file("scripts/libvterm-csi-leaders.patch"))
     inputs.property("ndkRevision", ndkRevision)
+    inputs.property("applicationId", waldenPackage)
     outputs.dirs(binaries, generatedAssets)
-    commandLine("bash", rootProject.file("scripts/build-native.sh"), binaries.get().asFile, ndkRevision, generatedAssets.get().asFile)
+    commandLine("bash", rootProject.file("scripts/build-native.sh"), binaries.get().asFile, ndkRevision,
+        generatedAssets.get().asFile, waldenPackage)
 }
 
 android {
@@ -22,11 +25,11 @@ android {
     ndkVersion = ndkRevision
 
     defaultConfig {
-        applicationId = "local.fedorawayland.test"
+        applicationId = waldenPackage
         minSdk = 34
         targetSdk = 36
-        versionCode = 21
-        versionName = "0.5.0-alpha.1"
+        versionCode = 22
+        versionName = "0.5.0-alpha.2"
         ndk.abiFilters += "arm64-v8a"
     }
     buildFeatures {

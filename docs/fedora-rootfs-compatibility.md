@@ -1,6 +1,6 @@
 # Fedora rootfs 兼容性梳理
 
-本文覆盖官方 Fedora ARM64 镜像和手动连接的 Fedora rootfs。目标是官方 arm64 rootfs 可以直接进入 shell 并运行发行版原版工具。桌面会话从该发行版的软件源安装桌面组件，Workspace 提供 Android 所缺的会话接口。链接旧 rootfs 时可以继续沿用它的用户和配置。
+本文覆盖官方 Fedora ARM64 镜像和手动连接的 Fedora rootfs。目标是官方 arm64 rootfs 可以直接进入 shell 并运行发行版原版工具。桌面会话从该发行版的软件源安装桌面组件，Walden 提供 Android 所缺的会话接口。链接旧 rootfs 时可以继续沿用它的用户和配置。
 
 ## 当前 Fedora 环境里的定制
 

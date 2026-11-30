@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "WaylandWorkspace"
+rootProject.name = "Walden"
 include(":app")

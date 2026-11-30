@@ -82,6 +82,8 @@ import local.workspace.model.TouchMode
 import local.workspace.model.DesktopOrientation
 import local.workspace.model.PointerAxes
 import local.workspace.model.ToolbarEdge
+import local.workspace.preset.GuestAction
+import local.workspace.preset.GuestActionKind
 import local.workspace.input.DesktopKeyService
 
 internal enum class SettingSection(private val titleId: Int, private val summaryId: Int) {
@@ -156,9 +158,12 @@ internal fun SettingsWorkspace(
                             active != null -> SettingsDetail(state, controller, settings, runtime, distribution, active, save, onDetail)
                             else -> SectionMenu(sections, null, onSection, Modifier.fillMaxWidth())
                         }
-                        if (distribution != null && distribution.external == null && detail == null &&
+                        if (distribution != null && detail == null &&
                             (active == null || active == SettingSection.Linux)) {
-                            ContainerReset(distribution, state, controller)
+                            FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (distribution.external == null) ContainerReset(distribution, state, controller)
+                                ContainerDeleteButton(distribution, state, controller)
+                            }
                         }
                     }
                 }
@@ -178,7 +183,6 @@ private fun ContainerReset(distribution: Distribution, state: WorkspaceState, co
     val resettingThis = pending?.targetId == distribution.id
     FilledTonalButton(
         onClick = { if (resettingThis) controller.showRootfsInstall() else confirm = true },
-        modifier = Modifier.padding(top = 16.dp),
         enabled = resettingThis || (pending == null && !state.importing && !state.running),
         colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.errorContainer,
             contentColor = MaterialTheme.colorScheme.onErrorContainer),
@@ -238,7 +242,7 @@ private fun SettingsDetail(
         when (section) {
             SettingSection.Display -> DisplaySettings(settings, save)
             SettingSection.Input -> InputSettings(settings, save, distribution == null) { onDetail(SettingDetail.Keyboard) }
-            SettingSection.Linux -> LinuxSettings(settings, runtime, distribution?.let { it.chrootOnly || it.prootOnly } == true,
+            SettingSection.Linux -> LinuxSettings(settings, runtime, distribution,
                 state.drivers.installed.firstOrNull { it.id == settings.mesaPackage }?.label, save) {
                 onDetail(SettingDetail.Mesa)
             }
@@ -521,12 +525,14 @@ private fun AccessibilityKeyboardSetting() {
 private enum class LinuxDialog { Niri, Environment }
 
 @Composable
-private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, fixedRuntime: Boolean,
+private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution: Distribution?,
     driverLabel: String?, save: (Settings) -> Unit, drivers: () -> Unit,
 ) {
     var dialogue by remember { mutableStateOf<LinuxDialog?>(null) }
+    var action by remember { mutableStateOf<GuestAction?>(null) }
+    val preset = distribution?.preset
     SettingsPanel(tr(R.string.text_container_runtime)) {
-        if (fixedRuntime) Text(runtime.label)
+        if (distribution?.let { it.chrootOnly || it.prootOnly } == true) Text(runtime.label)
         else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (mode in RuntimeMode.entries) {
                 FilterChip(mode == settings.runtime, onClick = { save(settings.copy(runtime = mode)) },
@@ -539,14 +545,51 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, fixedRuntime
             RuntimeMode.PRoot -> tr(R.string.text_runs_with_the_android_app_s_credentials)
         }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    SettingsPanel(tr(R.string.linux_desktop_settings)) {
-        SettingAction(tr(R.string.text_niri_executable_and_configuration), if (settings.niriConfig.isEmpty()) tr(R.string.text_use_built_in_kdl) else settings.niriConfig,
-            onClick = { dialogue = LinuxDialog.Niri })
-        ToggleRow(tr(R.string.text_start_noctalia), tr(R.string.text_with_the_built_in_niri_configuration), settings.startNoctalia) {
-            save(settings.copy(startNoctalia = it))
+    if (preset != null) {
+        val actions = preset.launchActions.filter { it.kind == GuestActionKind.Wayland }
+        SettingsPanel(tr(R.string.linux_desktop_settings)) {
+            if (actions.isEmpty()) Text(tr(R.string.desktop_preset_no_actions), style = MaterialTheme.typography.bodyMedium)
+            for (entry in actions) {
+                SettingAction(entry.label, entry.command.argv.first(), onClick = { action = entry })
+            }
+            if (actions.isNotEmpty()) DesktopEnvironmentRow(settings) { dialogue = LinuxDialog.Environment }
         }
-        SettingAction(tr(R.string.text_environment_variables), tr(R.string.text_1_custom_variables, settings.guestEnvironment.size),
-            onClick = { dialogue = LinuxDialog.Environment })
+    } else {
+        SettingsPanel(tr(R.string.linux_desktop_settings)) {
+            DesktopEnvironmentRow(settings) { dialogue = LinuxDialog.Environment }
+        }
+        SettingsPanel(tr(R.string.desktop_legacy_niri)) {
+            val config = settings.niriConfig.ifEmpty {
+                if (distribution?.external != null) tr(R.string.desktop_reuse_niri_config)
+                else tr(R.string.text_use_built_in_kdl)
+            }
+            SettingAction(tr(R.string.text_niri_executable_and_configuration), config, onClick = { dialogue = LinuxDialog.Niri })
+            if (settings.niriConfig.isEmpty() && distribution?.external == null) ToggleRow(tr(R.string.text_start_noctalia),
+                tr(R.string.text_with_the_built_in_niri_configuration), settings.startNoctalia) {
+                save(settings.copy(startNoctalia = it))
+            }
+        }
+    }
+    action?.let {
+        AlertDialog(
+            onDismissRequest = { action = null },
+            title = { Text(it.label) },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(tr(R.string.desktop_preset_command), style = MaterialTheme.typography.labelLarge)
+                    Text(it.command.argv.joinToString("\n"), style = MaterialTheme.typography.bodyMedium)
+                    Text(tr(R.string.desktop_preset_directory), style = MaterialTheme.typography.labelLarge)
+                    Text(it.command.workingDirectory)
+                    if (it.command.environment.isNotEmpty()) {
+                        Text(tr(R.string.desktop_preset_environment), style = MaterialTheme.typography.labelLarge)
+                        Text(it.command.environment.keys.sorted().joinToString(", "))
+                    }
+                    if (it.sessionBus) Text(tr(R.string.desktop_preset_dbus))
+                }
+            },
+            confirmButton = { TextButton(onClick = { action = null }) { Text(tr(R.string.workspace_close)) } },
+        )
     }
     SettingsPanel(tr(R.string.text_graphics_driver)) {
         SettingAction(tr(R.string.text_mesa_driver_file), driverLabel
@@ -564,14 +607,22 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, fixedRuntime
         }
     }
     when (dialogue) {
-        LinuxDialog.Niri -> EditDialog(tr(R.string.text_niri_executable_and_configuration), listOf(
-            EditField(tr(R.string.text_guest_home_directory), settings.guestHome),
-            EditField(tr(R.string.text_niri_executable), settings.niriProgram),
-            EditField("Niri KDL", settings.niriConfig, tr(R.string.text_leave_blank_to_use_the_built_in_configuration)),
-        ), { dialogue = null }) { (home, program, config) ->
-            settings.copy(guestHome = home.trim(), niriProgram = program.trim(), niriConfig = config.trim()).validate().also(save)
+        LinuxDialog.Niri -> {
+            val home = distribution?.external?.home
+            val fields = buildList {
+                if (home == null) add(EditField(tr(R.string.text_guest_home_directory), settings.guestHome))
+                add(EditField(tr(R.string.text_niri_executable), settings.niriProgram))
+                val hint = tr(if (home == null) R.string.text_leave_blank_to_use_the_built_in_configuration
+                    else R.string.desktop_reuse_niri_config)
+                add(EditField("Niri KDL", settings.niriConfig, hint))
+            }
+            EditDialog(tr(R.string.text_niri_executable_and_configuration), fields, { dialogue = null }) { values ->
+                val (program, config) = values.takeLast(2)
+                settings.copy(guestHome = if (home == null) values.first().trim() else settings.guestHome,
+                    niriProgram = program.trim(), niriConfig = config.trim()).validate().also(save)
+            }
         }
-        LinuxDialog.Environment -> EditDialog(tr(R.string.text_guest_environment_variables), listOf(EditField(tr(R.string.text_environment_variables),
+        LinuxDialog.Environment -> EditDialog(tr(R.string.desktop_environment_overrides), listOf(EditField(tr(R.string.text_environment_variables),
             settings.guestEnvironment.entries.joinToString("\n") { "${it.key}=${it.value}" },
             tr(R.string.text_one_name_value_per_line), multiline = true)), { dialogue = null }) { (text) ->
             val variables = text.lineSequence().filter(String::isNotBlank).associate { line ->
@@ -583,6 +634,12 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, fixedRuntime
         }
         null -> Unit
     }
+}
+
+@Composable
+private fun DesktopEnvironmentRow(settings: Settings, onClick: () -> Unit) {
+    SettingAction(tr(R.string.desktop_environment_overrides), tr(R.string.text_1_custom_variables, settings.guestEnvironment.size),
+        onClick = onClick)
 }
 
 internal data class EditField(val label: String, val initial: String, val hint: String? = null,

@@ -504,33 +504,7 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
     val canCreate = !state.running && !state.importing && state.rootfs.install == null
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         SettingsPanel(tr(R.string.text_distribution)) {
-            for (distribution in state.distributions) {
-                val selected = distribution.id == state.selected?.id
-                Surface(onClick = { controller.select(distribution) }, modifier = Modifier.fillMaxWidth(),
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(14.dp)) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SettingGlyph(SettingSection.Linux, Modifier.size(22.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(distribution.name, style = MaterialTheme.typography.titleMedium)
-                            distribution.release?.let {
-                                Text(listOfNotNull(it.label.takeIf { name -> name != distribution.name },
-                                    it.target).joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            distribution.external?.let {
-                                Text(tr(R.string.text_chroot_only_1_2, it.user, it.path),
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        if (selected) Text(tr(R.string.text_active), style = MaterialTheme.typography.labelMedium)
-                        IconButton(onClick = { configure(distribution) }, enabled = !state.running) {
-                            Icon(Icons.Default.Settings, tr(R.string.container_settings))
-                        }
-                    }
-                }
-            }
+            ContainerRows(state, controller, configure)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (state.rootfs.install != null) FilledTonalButton(onClick = controller::showRootfsInstall) {
                     Text(tr(if (state.rootfs.install.targetId == null) R.string.workspace_install_view else R.string.workspace_reset_title))

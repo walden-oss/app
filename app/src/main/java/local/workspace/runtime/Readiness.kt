@@ -30,6 +30,8 @@ internal class GuestReadiness(private val cache: File) {
             "shell" to (tr(R.string.workspace_check_shell) to true),
             "pty" to (tr(R.string.workspace_check_pty) to true),
             "ttyname" to (tr(R.string.workspace_check_tty) to false),
+            "processes" to (tr(R.string.workspace_check_processes) to false),
+            "disk" to (tr(R.string.workspace_check_disk) to false),
             "cpuinfo" to ("/proc/cpuinfo" to false),
             "shm" to ("/dev/shm" to false),
         )
@@ -42,7 +44,7 @@ internal class GuestReadiness(private val cache: File) {
             listOf(key, action.command.argv.first(), action.command.workingDirectory,
                 (action.requiredFiles + listOfNotNull(config)).distinct().joinToString("\n"))
         } + legacyDesktop?.let { (program, config) ->
-            checks["legacy-desktop"] = "Niri" to true
+            checks["legacy-desktop"] = "Niri" to false
             listOf("legacy-desktop", program, "/", config)
         }.orEmpty()
         val log = File.createTempFile("readiness-", ".log", cache)
@@ -93,6 +95,8 @@ internal class GuestReadiness(private val cache: File) {
             if command -v tty >/dev/null; then
                 report ttyname sh -c 'tty >/dev/null 2>&1'
             fi
+            report processes sh -c 'test -r "/proc/$$/stat" && ps >/dev/null 2>&1'
+            report disk sh -c 'df -P / >/dev/null 2>&1'
             report cpuinfo test -r /proc/cpuinfo
             report shm sh -c 'p=${'$'}(mktemp /dev/shm/.workspace-check.XXXXXX) && rm -f -- "${'$'}p"'
             action() {

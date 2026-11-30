@@ -5,6 +5,8 @@ import local.workspace.tr
 
 import android.content.Context
 import android.os.Process
+import android.system.Os
+import android.util.AtomicFile
 import local.workspace.model.Distribution
 import local.workspace.bridge.SystemBusBridge
 import local.workspace.model.ExternalRootfs
@@ -114,7 +116,9 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
             arguments += listOf("-b", "/dev/$node")
         }
         val shm = File(request.rootfs.parentFile, "shm")
-        if (shm.isDirectory || shm.mkdir()) arguments += listOf("-b", "${shm.path}:/dev/shm!")
+        val sharedMemory = shm.takeIf { it.isDirectory || it.mkdir() }
+        sharedMemory?.let { arguments += listOf("-b", "${it.path}:/dev/shm!") }
+        arguments += mountTable(request.rootfs, sharedMemory)
         if (File("/proc/cpuinfo").canRead()) arguments += listOf("-b", "/proc/cpuinfo")
         if (File("/proc/self/fd").canRead()) {
             arguments += listOf("-b", "/proc/self/fd:/dev/fd!", "-b", "/proc/self/fd:/proc/self/fd!")
@@ -159,6 +163,38 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
                 put("LANG", "C.UTF-8")
                 put("container", "workspace-proot")
             }
+        }
+    }
+
+    private fun mountTable(rootfs: File, sharedMemory: File?): List<String> {
+        val storage = checkNotNull(rootfs.parentFile)
+        val mounts = listOfNotNull(
+            Triple("walden-rootfs", "/", rootfs),
+            sharedMemory?.let { Triple("walden-shm", "/dev/shm", it) },
+        )
+        val table = AtomicFile(File(storage, "proc-mounts"))
+        val info = AtomicFile(File(storage, "proc-mountinfo"))
+        writeMountTable(table, mounts.joinToString("\n", postfix = "\n") { (name, target, _) ->
+            "$name $target proot rw,nosuid,nodev 0 0"
+        })
+        writeMountTable(info, mounts.mapIndexed { index, (name, target, source) ->
+            val device = Os.stat(source.path).st_dev
+            val major = (device shr 8 and 0xfff) or (device shr 32 and 0xfffff000)
+            val minor = (device and 0xff) or (device shr 12 and 0xffffff00)
+            "${index + 1} ${if (index == 0) 0 else 1} $major:$minor / $target rw,nosuid,nodev - proot $name rw"
+        }.joinToString("\n", postfix = "\n"))
+        return listOf("-b", "${table.baseFile.path}:/proc/mounts!",
+            "-b", "${table.baseFile.path}:/proc/self/mounts!", "-b", "${info.baseFile.path}:/proc/self/mountinfo!")
+    }
+
+    private fun writeMountTable(file: AtomicFile, contents: String) {
+        val output = file.startWrite()
+        try {
+            output.write(contents.encodeToByteArray())
+            file.finishWrite(output)
+        } catch (error: Exception) {
+            file.failWrite(output)
+            throw error
         }
     }
 }

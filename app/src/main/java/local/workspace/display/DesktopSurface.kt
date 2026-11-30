@@ -38,6 +38,7 @@ import local.workspace.runtime.DesktopSession
 import local.workspace.input.DesktopKeys
 import local.workspace.input.KeyboardLayout
 import local.workspace.input.LocalHardwareInputRouter
+import local.workspace.input.isDirectionalKey
 import local.workspace.input.PointerGestures
 import kotlin.concurrent.thread
 
@@ -268,7 +269,10 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 val stylus = options.stylusAsMouse && (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
                     event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER)
                 val mouse = event.isFromSource(InputDevice.SOURCE_MOUSE) || stylus
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) shortcutsEnabled = true
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    shortcutsEnabled = true
+                    if (!hasFocus()) requestFocus()
+                }
                 if (settings.touch == TouchMode.Disabled && !mouse)
                     return false
                 if (!mouse && (settings.touch == TouchMode.Pointer || settings.touch == TouchMode.Trackpad))
@@ -327,6 +331,11 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                     manager.showSoftInput(this, 0)
                     true
                 }
+            }
+
+            override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+                if (isDirectionalKey(keyCode) && keyboard.dispatch(event)) return true
+                return super.onKeyPreIme(keyCode, event)
             }
 
             override fun onCheckIsTextEditor() = true

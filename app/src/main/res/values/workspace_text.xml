@@ -310,7 +310,7 @@
     <string name="text_output_key_1">Output key %1$s</string>
     <string name="text_run_linux">Run Linux</string>
     <string name="text_run_probes_and_manage_configurations">Run probes and manage configurations</string>
-    <string name="text_runtime_niri_and_drivers">Runtime, Niri and drivers</string>
+    <string name="text_runtime_niri_and_drivers">Runtime, desktop launch and drivers</string>
     <string name="text_run_display_probe">Run display probe</string>
     <string name="text_run_configuration">Run configuration</string>
     <string name="text_back">Back</string>

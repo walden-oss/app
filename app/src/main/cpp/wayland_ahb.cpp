@@ -112,15 +112,16 @@ struct WaylandAhb::Impl {
     wl_event_source* release_timer = nullptr;
     int server = -1, width, height, limit;
     bool export_fence;
+    uid_t guest;
     std::vector<std::unique_ptr<Connection>> connections;
     std::vector<std::shared_ptr<Allocation>> pool;
     std::vector<std::unique_ptr<Commit>> queued;
 
     struct Parameters : BufferFields { Impl* self; explicit Parameters(Impl* parent) : self(parent) {} };
 
-    Impl(wl_display* owner, ANativeWindow* window, int w, int h, int count, bool acquire) :
+    Impl(wl_display* owner, ANativeWindow* window, int w, int h, int count, bool acquire, uid_t guest_uid) :
         display(owner), loop(wl_display_get_event_loop(owner)), width(w), height(h),
-        limit(std::clamp(count * 4, 8, 32)), export_fence(acquire) {
+        limit(std::clamp(count * 4, 8, 32)), export_fence(acquire), guest(guest_uid) {
         if (inspect && submit) layer = ASurfaceControl_createFromWindow(window, "Workspace Wayland AHB");
     }
 
@@ -194,7 +195,7 @@ struct WaylandAhb::Impl {
         ucred credentials{};
         socklen_t len = sizeof(credentials);
         if (connections.size() >= 16 || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &len) ||
-            credentials.uid != getuid()) {
+            (credentials.uid != getuid() && credentials.uid != guest)) {
             close(fd);
             return;
         }
@@ -308,8 +309,8 @@ struct WaylandAhb::Impl {
     }
 };
 
-WaylandAhb::WaylandAhb(wl_display* display, ANativeWindow* window, int width, int height, int image_limit, bool acquire)
-    : impl(std::make_unique<Impl>(display, window, width, height, image_limit, acquire)) {}
+WaylandAhb::WaylandAhb(wl_display* display, ANativeWindow* window, int width, int height, int image_limit, bool acquire, uid_t guest)
+    : impl(std::make_unique<Impl>(display, window, width, height, image_limit, acquire, guest)) {}
 WaylandAhb::~WaylandAhb() = default;
 
 bool WaylandAhb::start(const std::string& path) {
@@ -320,7 +321,7 @@ bool WaylandAhb::start(const std::string& path) {
     memcpy(address.sun_path, path.c_str(), path.size() + 1);
     self.server = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (self.server < 0 || bind(self.server, reinterpret_cast<sockaddr*>(&address),
-        offsetof(sockaddr_un, sun_path) + path.size() + 1) || listen(self.server, 16)) return false;
+        offsetof(sockaddr_un, sun_path) + path.size() + 1) || chmod(path.c_str(), 0666) || listen(self.server, 16)) return false;
     self.socket_source = wl_event_loop_add_fd(self.loop, self.server, WL_EVENT_READABLE, [](int, uint32_t, void* data) {
         static_cast<Impl*>(data)->accept(); return 0;
     }, &self);

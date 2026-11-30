@@ -68,6 +68,7 @@ import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
 import local.workspace.display.GraphicsProbe
 import local.workspace.display.DesktopOutput
+import local.workspace.display.DesktopInputPort
 import local.workspace.model.DisplayPath
 import local.workspace.model.ProbePreset
 import local.workspace.runtime.DesktopSession
@@ -88,6 +89,8 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
     if (desktop != null) {
         val current = checkNotNull(desktop)
         val close = { controller.stop(); desktop = null }
+        val input = remember(current) { DesktopInputPort() }
+        var extraKeys by remember(current) { mutableStateOf(false) }
         var started by remember(current) { mutableStateOf(false) }
         LaunchedEffect(started, state.running) {
             if (started && !state.running) desktop = null
@@ -100,14 +103,16 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         }
         BackHandler(onBack = close)
         Box(Modifier.fillMaxSize()) {
-            DesktopOutput(current, {
+            DesktopOutput(current, input, { extraKeys = !extraKeys }, {
                 controller.startDesktop(current)
                 started = true
             }) {
-                controller.message(it)
+                controller.append(it)
+                if (!started) controller.message(it)
                 desktop = null
             }
-            TextButton(onClick = close, Modifier.align(Alignment.TopEnd).padding(18.dp)) { Text("结束桌面") }
+            DesktopControls(input, extraKeys, { extraKeys = !extraKeys }, close,
+                Modifier.align(Alignment.TopEnd).padding(14.dp))
         }
         return
     }
@@ -240,6 +245,26 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
 }
 
 @Composable
+private fun DesktopControls(input: DesktopInputPort, expanded: Boolean, toggle: () -> Unit, close: () -> Unit,
+    modifier: Modifier) {
+    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(19.dp)) {
+        Column(Modifier.padding(horizontal = 6.dp)) {
+            Row(Modifier.align(Alignment.End)) {
+                TextButton(onClick = toggle) { Text(if (expanded) "收起按键" else "快捷键") }
+                TextButton(onClick = close) { Text("结束桌面") }
+            }
+            if (expanded) FlowRow(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                val keys = listOf("Esc" to 1, "Tab" to 15, "Super" to 125, "←" to 105, "↑" to 103,
+                    "↓" to 108, "→" to 106, "Enter" to 28)
+                for ((label, code) in keys) TextButton(onClick = { input.tap(code) }) { Text(label) }
+                TextButton(onClick = { input.tap(29, 46) }) { Text("Ctrl+C") }
+            }
+        }
+    }
+}
+
+@Composable
 private fun Home(state: WorkspaceState, controller: WorkspaceController, onContainers: () -> Unit, onDesktop: () -> Unit,
     onSettings: (SettingSection) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -254,7 +279,8 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
                         Button(onClick = onContainers) { Text("打开容器管理") }
                     } else {
                         val condition = if (state.running) "会话正在运行" else "可以启动会话"
-                        Text("${state.settings.runtime.label} · $condition", style = MaterialTheme.typography.bodyLarge)
+                        val runtime = if (state.selected.chrootOnly) "仅 Chroot" else state.settings.runtime.label
+                        Text("$runtime · $condition", style = MaterialTheme.typography.bodyLarge)
                         if (state.running) FilledTonalButton(onClick = controller::stop) { Text("停止会话") }
                         else FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(onClick = onDesktop) { Text("启动 Niri 桌面") }
@@ -326,6 +352,7 @@ private fun Terminal(state: WorkspaceState, controller: WorkspaceController) {
 private fun Containers(state: WorkspaceState, controller: WorkspaceController) {
     var name by rememberSaveable { mutableStateOf("") }
     var naming by rememberSaveable { mutableStateOf(false) }
+    var attaching by rememberSaveable { mutableStateOf(false) }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { controller.importRootfs(it, name) }
     }
@@ -342,12 +369,21 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         SettingGlyph(SettingSection.Linux, Modifier.size(22.dp))
-                        Text(distribution.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        Column(Modifier.weight(1f)) {
+                            Text(distribution.name, style = MaterialTheme.typography.titleMedium)
+                            distribution.external?.let {
+                                Text("仅 Chroot · ${it.user} · ${it.path}",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         if (selected) Text("当前使用", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
-            Button(onClick = { naming = true }, enabled = !state.importing) { Text("导入发行版") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { naming = true }, enabled = !state.importing) { Text("导入发行版") }
+                FilledTonalButton(onClick = { attaching = true }, enabled = !state.importing) { Text("连接现有 rootfs") }
+            }
             if (state.importing) CircularProgressIndicator()
         }
     }
@@ -356,6 +392,13 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController) {
         require(value.trim().length in 1..80) { "请输入 1 至 80 个字符" }
         name = value.trim()
         open.launch(arrayOf("*/*"))
+    }
+    if (attaching) EditDialog("连接现有 rootfs", listOf(
+        EditField("发行版名称", "Fedora"),
+        EditField("rootfs 路径", "/data/local/fedora-chroot/rootfs", "支持 /data/local 下的 Linux 根文件系统"),
+        EditField("Linux 用户名", "w57736e", "使用现有非 root 账号 · 仅 Chroot"),
+    ), { attaching = false }, confirmLabel = "连接") { (label, path, user) ->
+        controller.attachRootfs(label, path, user)
     }
 }
 
@@ -383,6 +426,9 @@ private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGrap
     }
     val exportConfig = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(controller::export)
+    }
+    val exportLog = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        uri?.let(controller::exportLog)
     }
     var preset by remember(state.settings.retainedProbeProfiles) { mutableStateOf(0) }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -420,6 +466,9 @@ private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGrap
             Text(state.shizuku, style = MaterialTheme.typography.bodyMedium)
             FilledTonalButton(onClick = controller::shizuku) { Text("连接 Shizuku") }
         }
-        if (state.logs.isNotBlank()) Terminal(state, controller)
+        if (state.logs.isNotBlank()) SettingsPanel("会话日志") {
+            Terminal(state, controller)
+            TextButton(onClick = { exportLog.launch("workspace-session.log") }) { Text("导出日志") }
+        }
     }
 }

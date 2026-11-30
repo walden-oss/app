@@ -9,6 +9,7 @@
 #include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <algorithm>
@@ -37,7 +38,7 @@ uint32_t timestamp(Clock::time_point now = Clock::now()) {
 }
 
 struct Input {
-    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel } type;
+    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop } type;
     int action;
     int code;
     double x;
@@ -104,6 +105,8 @@ struct Surface {
     wl_resource* resource;
     wl_resource* shell = nullptr;
     wl_resource* toplevel = nullptr;
+    wl_resource* subsurface = nullptr;
+    BufferRef parent;
     BufferRef pending, ready;
     bool attached = false;
     uint32_t configure = 0;
@@ -228,6 +231,7 @@ Surface::~Surface() {
     finish_callbacks(active_callbacks, false);
     if (shell) wl_resource_set_user_data(shell, nullptr);
     if (toplevel) wl_resource_set_user_data(toplevel, nullptr);
+    if (subsurface) wl_resource_set_user_data(subsurface, nullptr);
 }
 Surface* surface_of(wl_resource* resource) {
     return static_cast<Surface*>(wl_resource_get_user_data(resource));
@@ -278,6 +282,34 @@ const struct wl_compositor_interface compositor_methods = {
     destroy
 };
 
+const struct wl_subsurface_interface subsurface_methods = {
+    destroy, no_size, no_surface, no_surface, no_request, no_request
+};
+
+const struct wl_subcompositor_interface subcompositor_methods = {
+    destroy,
+    [](wl_client* client, wl_resource* resource, uint32_t id, wl_resource* child, wl_resource* parent) {
+        auto* surface = surface_of(child);
+        bool cycle = false;
+        for (auto* entry = parent; entry && !cycle; entry = surface_of(entry)->parent.resource)
+            cycle = entry == child;
+        if (!surface || surface->shell || surface->subsurface || cycle) {
+            wl_resource_post_error(resource, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "Invalid subsurface role");
+            return;
+        }
+        auto* role = wl_resource_create(client, &wl_subsurface_interface, 1, id);
+        if (!role) { wl_client_post_no_memory(client); return; }
+        surface->parent.set(parent);
+        surface->subsurface = role;
+        wl_resource_set_implementation(role, &subsurface_methods, surface, [](wl_resource* r) {
+            if (auto* surface = surface_of(r)) {
+                surface->subsurface = nullptr;
+                surface->parent.set(nullptr);
+            }
+        });
+    }
+};
+
 void adjust_fullscreen(wl_client*, wl_resource* r, wl_resource*) {
     if (auto* surface = surface_of(r); surface && surface->configure)
         surface->host->configure(*surface);
@@ -320,7 +352,7 @@ const struct xdg_wm_base_interface wm_methods = {
     [](wl_client*, wl_resource* r, uint32_t) { wl_resource_post_error(r, XDG_WM_BASE_ERROR_INVALID_POSITIONER, "Popups unavailable"); },
     [](wl_client* client, wl_resource* parent, uint32_t id, wl_resource* target) {
         auto* s = surface_of(target);
-        if (!s || s->shell) {
+        if (!s || s->shell || s->subsurface) {
             wl_resource_post_error(parent, XDG_WM_BASE_ERROR_ROLE, "Surface already has a shell");
             return;
         }
@@ -527,8 +559,15 @@ void Host::input(Input event) {
             else if (event.type == Input::Button) wl_pointer_send_button(r, tick, when, event.code,
                 event.action == 0 ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
             else if (event.type == Input::Axis) {
+                if (wl_resource_get_version(r) >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION)
+                    wl_pointer_send_axis_source(r, event.code == 1 ? WL_POINTER_AXIS_SOURCE_FINGER : WL_POINTER_AXIS_SOURCE_WHEEL);
                 if (event.x) wl_pointer_send_axis(r, when, WL_POINTER_AXIS_HORIZONTAL_SCROLL, x);
                 if (event.y) wl_pointer_send_axis(r, when, WL_POINTER_AXIS_VERTICAL_SCROLL, y);
+            } else if (event.type == Input::AxisStop) {
+                if (wl_resource_get_version(r) >= WL_POINTER_AXIS_STOP_SINCE_VERSION) {
+                    wl_pointer_send_axis_stop(r, when, WL_POINTER_AXIS_HORIZONTAL_SCROLL);
+                    wl_pointer_send_axis_stop(r, when, WL_POINTER_AXIS_VERTICAL_SCROLL);
+                }
             } else if (event.type != Input::Cancel) continue;
             if (event.type == Input::Cancel && button_down)
                 wl_pointer_send_button(r, tick, when, 272, WL_POINTER_BUTTON_STATE_RELEASED);
@@ -571,6 +610,8 @@ bool Host::start(int listener) {
     }
     return wl_global_create(display, &wl_compositor_interface, 4, this, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
         bind(client, data, v, id, wl_compositor_interface, compositor_methods);
+    }) && wl_global_create(display, &wl_subcompositor_interface, 1, this, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
+        bind(client, data, v, id, wl_subcompositor_interface, subcompositor_methods);
     }) && wl_global_create(display, &xdg_wm_base_interface, 1, this, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
         bind(client, data, v, id, xdg_wm_base_interface, wm_methods);
     }) && wl_global_create(display, &wl_seat_interface, 5, this, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
@@ -579,7 +620,7 @@ bool Host::start(int listener) {
         wl_resource_set_implementation(r, &seat_methods, data, nullptr);
         wl_seat_send_capabilities(r, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD | WL_SEAT_CAPABILITY_TOUCH);
         if (v >= WL_SEAT_NAME_SINCE_VERSION) wl_seat_send_name(r, "workspace");
-    }) && wl_global_create(display, &wl_output_interface, 3, this, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
+    }) && wl_global_create(display, &wl_output_interface, 4, this, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
         auto* host = static_cast<Host*>(data);
         auto* r = wl_resource_create(client, &wl_output_interface, v, id);
         if (!r) { wl_client_post_no_memory(client); return; }
@@ -591,6 +632,10 @@ bool Host::start(int listener) {
         wl_output_send_geometry(r, 0, 0, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "Android", "Workspace", WL_OUTPUT_TRANSFORM_NORMAL);
         wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, host->width, host->height, host->hz * 1000);
         if (v >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(r, 1);
+        if (v >= WL_OUTPUT_NAME_SINCE_VERSION) {
+            wl_output_send_name(r, "ANDROID-1");
+            wl_output_send_description(r, "Workspace nested output");
+        }
         if (v >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(r);
         if (host->owns(r)) wl_surface_send_enter(host->shown->resource, r);
     });
@@ -603,13 +648,18 @@ Host* active = nullptr;
 extern "C" JNIEXPORT jstring JNICALL
 Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobject surface, jstring socket_path,
     jstring ahb_path, jint width, jint height, jint hz, jint cap, jint buffers, jboolean acquire, jboolean fullscreen,
-    jstring keymap, jint stats_seconds)
+    jstring keymap, jint stats_seconds, jint guest_uid)
 {
     std::unique_ptr<ANativeWindow, decltype(&ANativeWindow_release)> window(
         surface ? ANativeWindow_fromSurface(env, surface) : nullptr, ANativeWindow_release);
     if (surface && !window) return env->NewStringUTF("Android Surface 不可用");
-    if (width <= 0) width = window ? ANativeWindow_getWidth(window.get()) : 1920;
-    if (height <= 0) height = window ? ANativeWindow_getHeight(window.get()) : 1280;
+    // WindowTarget later sets its SHM buffer geometry to the guest resolution.
+    // The SurfaceControl child needs the original on-screen extent.
+    const int display_width = window ? ANativeWindow_getWidth(window.get()) : 1920;
+    const int display_height = window ? ANativeWindow_getHeight(window.get()) : 1280;
+    if (display_width < 1 || display_height < 1) return env->NewStringUTF("Android Surface 尺寸无效");
+    if (width <= 0) width = display_width;
+    if (height <= 0) height = display_height;
     const char* map = env->GetStringUTFChars(keymap, nullptr);
     std::string text = map ? map : "";
     if (map) env->ReleaseStringUTFChars(keymap, map);
@@ -623,7 +673,7 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
     if (length >= sizeof(address.sun_path)) return env->NewStringUTF("Wayland 套接字路径过长");
     int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (listener < 0 || bind(listener, reinterpret_cast<sockaddr*>(&address),
-        offsetof(sockaddr_un, sun_path) + length + 1) || listen(listener, 16)) {
+        offsetof(sockaddr_un, sun_path) + length + 1) || chmod(address.sun_path, 0666) || listen(listener, 16)) {
         if (listener >= 0) close(listener);
         return env->NewStringUTF("无法创建 Wayland 套接字");
     }
@@ -639,7 +689,8 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
     std::string pool_socket = pool_path;
     env->ReleaseStringUTFChars(ahb_path, pool_path);
     if (!pool_socket.empty()) {
-        host.ahb = std::make_unique<WaylandAhb>(host.display, window.get(), width, height, buffers, acquire);
+        host.ahb = std::make_unique<WaylandAhb>(host.display, window.get(), display_width, display_height,
+            buffers, acquire, guest_uid);
         if (!host.ahb->start(pool_socket)) return env->NewStringUTF("无法启动 AHardwareBuffer 会话");
     }
     {
@@ -659,6 +710,6 @@ Java_local_workspace_display_DesktopSurface_event(JNIEnv*, jobject, jint type, j
     jdouble x, jdouble y)
 {
     std::lock_guard lock(active_mutex);
-    if (active && type >= Input::Stop && type <= Input::Cancel)
+    if (active && type >= Input::Stop && type <= Input::AxisStop)
         active->enqueue({static_cast<Input::Type>(type), action, code, x, y});
 }

@@ -72,7 +72,11 @@ internal class ProbePreset(encoded: String) {
                 json.optInt("diagnostics.interval", current.statisticsSeconds).coerceIn(0, 60)
                 else 0,
             panvkIcd = json.optString("graphics.icd").ifEmpty { legacyIcd },
-            mesaEglVendor = json.optString("graphics.egl_vendor").ifEmpty { current.mesaEglVendor },
+            mesaEglVendor = json.optString("graphics.egl_vendor").ifEmpty {
+                if (renderer == "zink-panvk-27") "/opt/fedora-chroot/panvk-egl/50_mesa.json" else current.mesaEglVendor
+            },
+            niriProgram = program.takeIf { isGuest && it.endsWith("/niri") } ?: current.niriProgram,
+            niriConfig = niriConfig.takeIf { isGuest && program.endsWith("/niri") && it.isNotEmpty() } ?: current.niriConfig,
             desktopAhb = when (json.optString("graphics.transport")) {
                 "piperella-ahb" -> true
                 "driver" -> false

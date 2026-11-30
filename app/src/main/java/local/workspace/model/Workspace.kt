@@ -11,9 +11,14 @@ internal enum class DisplayPath(val label: String) {
     Vulkan("Android Vulkan WSI"), VulkanAhb("Android Vulkan AHB 直显"),
 }
 internal enum class TouchMode(val label: String) {
-    Direct("触控"), Pointer("指针"), Disabled("关闭")
+    Direct("原生触控"), Pointer("模拟触屏"), Disabled("关闭"), Trackpad("触控板")
 }
-internal data class Distribution(val id: String, val name: String)
+internal data class ExternalRootfs(val path: String, val user: String, val uid: Int, val home: String)
+
+internal data class Distribution(val id: String, val name: String, val external: ExternalRootfs? = null) {
+    val chrootOnly get() = external != null
+    fun runtime(requested: RuntimeMode) = if (chrootOnly) RuntimeMode.Chroot else requested
+}
 
 internal data class Settings(
     val runtime: RuntimeMode = RuntimeMode.Auto,
@@ -25,7 +30,7 @@ internal data class Settings(
     val acquireFence: Boolean = true,
     val fullscreen: Boolean = true,
     val hdr: Boolean = false,
-    val touch: TouchMode = TouchMode.Direct,
+    val touch: TouchMode = TouchMode.Pointer,
     val keyMap: Map<Int, Int> = emptyMap(),
     val retainedProbeProfiles: List<String> = emptyList(),
     val displayModeId: Int = 0,
@@ -107,7 +112,7 @@ internal data class Settings(
                 json.optString("resolution", "native"), json.optInt("refreshHz", 120),
                 json.optInt("frameCapHz"), json.optInt("buffers", 6), json.optBoolean("acquireFence", true),
                 json.optBoolean("fullscreen", true), json.optBoolean("hdr"),
-                TouchMode.valueOf(json.optString("touch", TouchMode.Direct.name)),
+                TouchMode.valueOf(json.optString("touch", TouchMode.Pointer.name)),
                 keys?.keys()?.asSequence()?.associate { it.toInt() to keys.getInt(it) }.orEmpty(),
                 profiles?.let { array -> List(array.length()) { array.getJSONObject(it).toString() } }.orEmpty(),
                 json.optInt("displayModeId"), json.optInt("benchmarkSeconds", 12),

@@ -75,7 +75,7 @@ internal fun KeyboardEditor(settings: Settings, save: (Settings) -> Unit) {
     var listening by rememberSaveable { mutableStateOf(true) }
     var picking by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(router, listening) {
-        val watch = if (listening) router.listen { stroke ->
+        val watch = if (listening) router.listen(throughAccessibility = true) { stroke ->
             if (stroke.down && stroke.repeat == 0) {
                 last = stroke
                 down = stroke.source

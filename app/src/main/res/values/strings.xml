@@ -1,0 +1,4 @@
+<resources>
+    <string name="workspace_key_service">Workspace 实体键转发</string>
+    <string name="workspace_key_service_summary">在 Workspace 桌面或键盘映射窗口获得焦点时转发实体按键。</string>
+</resources>

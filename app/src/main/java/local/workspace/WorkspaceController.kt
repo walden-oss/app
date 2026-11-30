@@ -42,7 +42,8 @@ internal data class WorkspaceState(
 internal class WorkspaceController(private val context: Context) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store = WorkspaceStore(context.filesDir)
-    private val engines = listOf(ChrootEngine(context), PRootEngine(context)).associateBy { it.mode }
+    private val chroot = ChrootEngine(context)
+    private val engines = listOf(chroot, PRootEngine(context)).associateBy { it.mode }
     private val access = ShizukuAccess(context) { value -> state.update { it.copy(shizuku = value) } }
     val state = MutableStateFlow(WorkspaceState())
     @Volatile private var handle: SessionHandle? = null
@@ -51,15 +52,20 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     init {
         runCatching {
             val distributions = store.distributions()
-            state.value = WorkspaceState(store.settings(), distributions, distributions.firstOrNull())
+            val selected = store.selected(distributions)
+            state.value = WorkspaceState(store.settings(selected), distributions, selected, logs = store.lastLog())
         }.onFailure { message(it.localizedMessage) }
     }
 
-    fun select(distribution: Distribution) = state.update { it.copy(selected = distribution) }
+    fun select(distribution: Distribution) {
+        runCatching { store.settings(distribution).also { store.select(distribution) } }
+            .onSuccess { settings -> state.update { it.copy(selected = distribution, settings = settings) } }
+            .onFailure { message(it.localizedMessage) }
+    }
     fun shizuku() = access.connect()
 
     fun save(settings: Settings, announce: Boolean = true) {
-        runCatching { store.save(settings) }
+        runCatching { store.save(settings, state.value.selected) }
             .onSuccess { state.update { it.copy(settings = settings, status = if (announce) "配置已保存" else null) } }
             .onFailure { message(it.localizedMessage) }
     }
@@ -71,8 +77,27 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             try {
                 val result = withContext(Dispatchers.IO) {
                     requireNotNull(context.contentResolver.openInputStream(uri)).use { store.import(name, it) }
+                        .also(store::select)
                 }
-                state.update { it.copy(distributions = store.distributions(), selected = result, status = "根文件系统已导入") }
+                val settings = store.settings(result)
+                state.update { it.copy(distributions = store.distributions(), selected = result, settings = settings, status = "根文件系统已导入") }
+            } catch (error: Exception) {
+                message(error.localizedMessage)
+            } finally {
+                state.update { it.copy(importing = false) }
+            }
+        }
+    }
+
+    fun attachRootfs(name: String, path: String, user: String) {
+        if (state.value.importing) return
+        state.update { it.copy(importing = true, status = "正在读取现有 rootfs") }
+        scope.launch {
+            try {
+                val entry = withContext(Dispatchers.IO) { store.attach(name, chroot.inspect(path, user)).also(store::select) }
+                val settings = store.settings(entry)
+                state.update { it.copy(distributions = store.distributions(), selected = entry, settings = settings,
+                    status = "根文件系统已连接 · 仅 Chroot") }
             } catch (error: Exception) {
                 message(error.localizedMessage)
             } finally {
@@ -118,28 +143,37 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
+    fun exportLog(uri: Uri) {
+        val content = state.value.logs
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    requireNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(content) }
+                }
+            }.onSuccess { message("会话日志已导出") }.onFailure { message(it.localizedMessage) }
+        }
+    }
+
     fun prepareDesktop(presetIndex: Int? = null): DesktopSession? {
-        if (state.value.selected == null || session?.isActive == true) return null
+        val distribution = state.value.selected ?: return null
+        if (session?.isActive == true) return null
         val settings = state.value.settings
         return runCatching {
             val preset = presetIndex?.let { ProbePreset(settings.retainedProbeProfiles[it]) }
-            DesktopSession(context, preset?.applyTo(settings) ?: settings, preset)
+            DesktopSession(context, preset?.applyTo(settings) ?: settings, distribution, preset)
         }
             .onFailure { message(it.localizedMessage) }.getOrNull()
     }
 
-    fun startDesktop(desktop: DesktopSession) {
-        runCatching { desktop.command() }
-            .onSuccess { start(it, desktop) }
-            .onFailure { message(it.localizedMessage) }
-    }
+    fun startDesktop(desktop: DesktopSession) = start(desktop = desktop)
 
     fun start(command: List<String> = listOf("/bin/sh", "-i"), desktop: DesktopSession? = null) {
         val distribution = state.value.selected ?: return
         if (session?.isActive == true || command.isEmpty()) return
-        val requested = desktop?.settings?.runtime ?: state.value.settings.runtime
+        val requested = distribution.runtime(desktop?.settings?.runtime ?: state.value.settings.runtime)
         state.update { it.copy(running = true, status = null, logs = "") }
         session = scope.launch(Dispatchers.IO) {
+            var exitCode: Int? = null
             try {
                 val request = SessionRequest(distribution, store.rootfs(distribution), command, desktop = desktop)
                 val modes = if (requested == RuntimeMode.Auto) listOf(RuntimeMode.Chroot, RuntimeMode.PRoot) else listOf(requested)
@@ -153,7 +187,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         val needsSoftware = mode == RuntimeMode.PRoot && desktop?.wantsMali == true &&
                             !File("/dev/mali0").let { it.canRead() && it.canWrite() }
                         if (needsSoftware) append("PRoot 使用 Mesa 软件渲染")
-                        val args = if (needsSoftware) checkNotNull(desktop).command(softwareFallback = true) else command
+                        val args = desktop?.command(mode, softwareFallback = needsSoftware) ?: command
                         engines.getValue(mode).start(request.copy(cpuSnapshot = file, command = args)).start()
                     } catch (error: Exception) {
                         file?.delete()
@@ -195,12 +229,21 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     }
                     if (!process.isAlive) {
                         val code = process.waitFor()
+                        exitCode = code
                         append("${mode.label} 退出 $code")
                         if (initialized || code == 0 || !state.value.running) break
                     } else break
                 }
             } catch (error: Exception) { append(error.localizedMessage ?: "启动失败") }
-            finally { state.update { it.copy(running = false) } }
+            finally {
+                runCatching { store.saveLog(state.value.logs) }
+                state.update {
+                    val failed = it.running && exitCode != 0
+                    it.copy(running = false, status = if (failed) {
+                        exitCode?.let { code -> "会话退出 $code · 详见下方日志" } ?: "无法启动 · 详见下方日志"
+                    } else it.status)
+                }
+            }
         }
     }
 

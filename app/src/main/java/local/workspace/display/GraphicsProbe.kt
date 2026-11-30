@@ -7,6 +7,7 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowInsets
+import android.view.WindowManager
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -34,6 +35,8 @@ internal fun OutputWindow(settings: Settings) {
     DisposableEffect(window, settings.fullscreen, settings.displayModeId, settings.hdr) {
         val oldMode = window?.attributes?.preferredDisplayModeId
         val oldColorMode = window?.colorMode
+        val keepOn = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (window != null) window.attributes = window.attributes.apply {
             preferredDisplayModeId = settings.displayModeId
         }
@@ -45,6 +48,7 @@ internal fun OutputWindow(settings: Settings) {
                 preferredDisplayModeId = oldMode
             }
             if (window != null && oldColorMode != null) window.colorMode = oldColorMode
+            if (!keepOn) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 }
@@ -63,7 +67,7 @@ internal fun GraphicsProbe(settings: Settings, onEvent: (String) -> Unit, onComp
 
             override fun onAttachedToWindow() {
                 super.onAttachedToWindow()
-                listener = keyboard.listen(keys::handle)
+                listener = keyboard.listen(handler = keys::handle)
             }
 
             override fun onDetachedFromWindow() {

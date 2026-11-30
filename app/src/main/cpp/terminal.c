@@ -6,9 +6,37 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
+
+static volatile sig_atomic_t stopped;
+
+static void stop_signal(int signal_number)
+{
+    (void)signal_number;
+    stopped = 1;
+}
+
+static int reap(pid_t child)
+{
+    int status = 1 << 8;
+    const struct timespec delay = {.tv_nsec = 20000000};
+    for (int attempt = 0; attempt < 35; ++attempt) {
+        pid_t result = waitpid(child, &status, WNOHANG);
+        if (result == child) break;
+        if (result < 0 && errno != EINTR) break;
+        if (attempt == 5) (void)kill(-child, SIGTERM);
+        if (attempt == 25) {
+            (void)kill(-child, SIGKILL);
+            (void)kill(child, SIGKILL);
+        }
+        nanosleep(&delay, NULL);
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
 
 static int transfer(int source, int target)
 {
@@ -35,9 +63,11 @@ int main(int argc, char **argv)
         perror("allocate terminal");
         return 1;
     }
+    pid_t owner = getpid();
     pid_t child = fork();
     if (child < 0) return 1;
     if (!child) {
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != owner) _exit(126);
         close(master);
         if (setsid() < 0 || ioctl(slave, TIOCSCTTY, 0) < 0) _exit(126);
         for (int fd = 0; fd < 3; ++fd) {
@@ -49,20 +79,24 @@ int main(int argc, char **argv)
         _exit(127);
     }
     close(slave);
+    struct sigaction action = {.sa_handler = stop_signal};
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGTERM, &action, NULL);
+    sigaction(SIGHUP, &action, NULL);
+    sigaction(SIGINT, &action, NULL);
+    signal(SIGPIPE, SIG_IGN);
     struct pollfd fds[] = {{master, POLLIN, 0}, {STDIN_FILENO, POLLIN, 0}};
-    for (;;) {
+    while (!stopped) {
         int ready = poll(fds, 2, -1);
         if (ready < 0 && errno == EINTR) continue;
         if (ready < 0) break;
         if (fds[0].revents & POLLIN) {
             if (transfer(master, STDOUT_FILENO) <= 0) break;
-        } else if (fds[0].revents & (POLLHUP | POLLERR)) break;
+        } else if (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
         if (fds[1].revents & POLLIN) {
             if (transfer(STDIN_FILENO, master) <= 0) break;
-        } else if (fds[1].revents & (POLLHUP | POLLERR)) break;
+        } else if (fds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
     }
     close(master);
-    int status = 1 << 8;
-    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    return reap(child);
 }

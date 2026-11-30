@@ -4,6 +4,7 @@ import android.system.Os
 import android.os.Process
 import android.util.AtomicFile
 import local.workspace.model.Distribution
+import local.workspace.model.ExternalRootfs
 import local.workspace.model.Settings
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.json.JSONObject
@@ -11,9 +12,11 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.FileSystemException
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
 import java.util.UUID
 import java.util.zip.GZIPInputStream
 
@@ -21,21 +24,59 @@ internal class WorkspaceStore(files: File) {
     private val settingsFile = AtomicFile(File(files, "workspace.json"))
     private val oldProfiles = File(files, "profiles.json")
     private val distros = File(files, "distros").apply { mkdirs() }
+    private val selection = AtomicFile(File(files, "selected-distro"))
+    private val sessionLog = AtomicFile(File(files, "last-session.log"))
 
-    fun settings(): Settings {
+    fun lastLog(): String = runCatching { sessionLog.readFully().toString(Charsets.UTF_8).takeLast(30000) }
+        .getOrDefault("")
+
+    fun saveLog(text: String) {
+        val output = sessionLog.startWrite()
+        try {
+            output.write(text.toByteArray(Charsets.UTF_8))
+            sessionLog.finishWrite(output)
+        } catch (error: Exception) {
+            sessionLog.failWrite(output)
+            throw error
+        }
+    }
+
+    private fun settingsRecord(): JSONObject {
         if (settingsFile.baseFile.isFile || File(settingsFile.baseFile.path + ".bak").isFile)
-            return Settings.decode(JSONObject(settingsFile.readFully().toString(Charsets.UTF_8)))
-        if (!oldProfiles.isFile || oldProfiles.length() > 524288) return Settings()
+            return JSONObject(settingsFile.readFully().toString(Charsets.UTF_8))
+        if (!oldProfiles.isFile || oldProfiles.length() > 524288) return Settings().encode()
         val profiles = JSONObject(oldProfiles.readText()).getJSONArray("profiles")
         require(profiles.length() in 1..500)
-        return Settings(retainedProbeProfiles = List(profiles.length()) { profiles.getJSONObject(it).toString() })
+        return Settings(retainedProbeProfiles = List(profiles.length()) { profiles.getJSONObject(it).toString() }).encode()
+    }
+
+    fun settings(distribution: Distribution? = null): Settings {
+        val record = settingsRecord()
+        val override = distribution?.let { record.optJSONObject("distributionSettings")?.optJSONObject(it.id) }
+        if (override != null) for (key in distributionKeys) {
+            override.opt(key)?.let { record.put(key, it) }
+        }
+        return Settings.decode(record)
     }
 
     @Synchronized
-    fun save(settings: Settings) {
+    fun save(settings: Settings, distribution: Distribution?) {
+        val previous = settingsRecord()
+        val distributions = previous.optJSONObject("distributionSettings") ?: JSONObject()
+        val record = settings.validate().encode()
+        if (distribution != null) {
+            val defaults = Settings.decode(previous).encode()
+            val chosen = JSONObject()
+            for (key in distributionKeys) {
+                chosen.put(key, record.get(key))
+                record.put(key, defaults.get(key))
+            }
+            distributions.put(distribution.id, chosen)
+        }
+        record.put("distributionSettings", distributions)
         val output = settingsFile.startWrite()
         try {
-            output.write(settings.validate().encode().toString(2).toByteArray())
+            output.write(record.toString(2).toByteArray())
             settingsFile.finishWrite(output)
         } catch (error: Exception) {
             settingsFile.failWrite(output)
@@ -45,12 +86,57 @@ internal class WorkspaceStore(files: File) {
 
     fun distributions(): List<Distribution> = distros.listFiles().orEmpty()
         .filter { validId(it.name) && File(it, "metadata.json").isFile }
-        .map { Distribution(it.name, JSONObject(File(it, "metadata.json").readText()).getString("name")) }
+        .map {
+            val info = JSONObject(File(it, "metadata.json").readText())
+            val external = info.optJSONObject("external")?.let { source ->
+                ExternalRootfs(source.getString("path"), source.getString("user"), source.getInt("uid"), source.getString("home"))
+            }
+            Distribution(it.name, info.getString("name"), external)
+        }
         .sortedBy { it.name.lowercase() }
+
+    fun selected(distributions: List<Distribution>): Distribution? {
+        val id = runCatching { selection.readFully().toString(Charsets.UTF_8) }.getOrNull()
+        return distributions.firstOrNull { it.id == id } ?: distributions.firstOrNull()
+    }
+
+    fun select(distribution: Distribution) {
+        val output = selection.startWrite()
+        try {
+            output.write(distribution.id.toByteArray(Charsets.UTF_8))
+            selection.finishWrite(output)
+        } catch (error: Exception) {
+            selection.failWrite(output)
+            throw error
+        }
+    }
 
     fun rootfs(distribution: Distribution): File {
         require(validId(distribution.id))
+        distribution.external?.let { return File(it.path) }
         return File(distros, "${distribution.id}/rootfs").also { require(Files.isDirectory(it.toPath(), NOFOLLOW_LINKS)) }
+    }
+
+    @Synchronized
+    fun attach(name: String, source: ExternalRootfs): Distribution {
+        require(name.isNotBlank() && name.trim().length <= 80) { "发行版名称须为 1 至 80 个字符" }
+        val current = distributions().firstOrNull { row ->
+            row.external?.let { it.path == source.path && it.user == source.user } == true
+        }
+        val entry = Distribution(current?.id ?: UUID.randomUUID().toString(), name.trim(), source)
+        val directory = File(distros, entry.id).apply { mkdirs() }
+        val metadata = AtomicFile(File(directory, "metadata.json"))
+        val output = metadata.startWrite()
+        try {
+            val data = JSONObject().put("name", entry.name).put("external", JSONObject()
+                .put("path", source.path).put("user", source.user).put("uid", source.uid).put("home", source.home))
+            output.write(data.toString().toByteArray(Charsets.UTF_8))
+            metadata.finishWrite(output)
+        } catch (error: Exception) {
+            metadata.failWrite(output)
+            throw error
+        }
+        return entry
     }
 
     fun import(name: String, archive: InputStream): Distribution {
@@ -130,7 +216,11 @@ internal class WorkspaceStore(files: File) {
             safeParents(root, destination.parent)
             safeParents(root, origin.parent)
             require(Files.isRegularFile(origin, NOFOLLOW_LINKS)) { "无效的硬链接目标" }
-            Files.createLink(destination, origin)
+            try {
+                Files.createLink(destination, origin)
+            } catch (_: FileSystemException) {
+                Files.copy(origin, destination, COPY_ATTRIBUTES)
+            }
         }
     }
 
@@ -150,4 +240,10 @@ internal class WorkspaceStore(files: File) {
     }
 
     private fun validId(id: String) = Regex("[a-z0-9-]{1,48}").matches(id)
+
+    private companion object {
+        val distributionKeys = listOf("runtime", "resolution", "refreshHz", "frameCapHz", "buffers", "acquireFence",
+            "niriProgram", "niriConfig", "guestHome", "panvkIcd", "mesaEglVendor", "startNoctalia",
+            "desktopAhb", "nestedDmaHeap", "guestEnvironment")
+    }
 }

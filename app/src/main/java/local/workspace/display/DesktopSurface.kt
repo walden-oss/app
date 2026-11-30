@@ -1,6 +1,7 @@
 package local.workspace.display
 
 import android.view.MotionEvent
+import android.view.InputDevice
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -16,13 +17,14 @@ import local.workspace.model.DisplayPath
 import local.workspace.runtime.DesktopSession
 import local.workspace.input.DesktopKeys
 import local.workspace.input.LocalHardwareInputRouter
+import local.workspace.input.PointerGestures
 import kotlin.concurrent.thread
 
 private class DesktopSurface(private val onReady: () -> Unit) {
     init { System.loadLibrary("workspace_wayland") }
     @Keep fun ready() = onReady()
     external fun run(surface: Surface?, socket: String, ahb: String, width: Int, height: Int, hz: Int,
-        cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int): String
+        cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int, guestUid: Int): String
     external fun event(type: Int, action: Int, code: Int, x: Double, y: Double)
 
     companion object {
@@ -33,11 +35,23 @@ private class DesktopSurface(private val onReady: () -> Unit) {
         const val TOUCH = 4
         const val AXIS = 5
         const val CANCEL = 6
+        const val AXIS_STOP = 7
+    }
+}
+
+internal class DesktopInputPort {
+    var send: ((Int, Int) -> Unit)? = null
+
+    fun tap(vararg codes: Int) {
+        val output = send ?: return
+        for (code in codes) output(0, code)
+        for (index in codes.indices.reversed()) output(1, codes[index])
     }
 }
 
 @Composable
-internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: (String) -> Unit) {
+internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onToolbarToggle: () -> Unit,
+    onReady: () -> Unit, onEnd: (String) -> Unit) {
     val settings = session.settings
     if (settings.display == DisplayPath.Headless) {
         val view = LocalView.current
@@ -53,7 +67,7 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
             val (width, height) = settings.dimensions ?: (1920 to 1280)
             thread(name = "workspace-headless") {
                 val result = host.run(null, session.socket.path, "", width, height, settings.refreshHz,
-                    settings.frameCapHz, settings.buffers, false, true, session.keymap, settings.statisticsSeconds)
+                    settings.frameCapHz, settings.buffers, false, true, session.keymap, settings.statisticsSeconds, session.guestUid)
                 view.post { if (!stopped.get()) onEnd(result) }
             }
             onDispose {
@@ -81,6 +95,13 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
                 host.event(DesktopSurface.KEY, action, code, 0.0, 0.0)
             }
             private var keyListener: AutoCloseable? = null
+            private val gestures = PointerGestures(this, settings.touch == TouchMode.Trackpad,
+                move = { x, y -> sendMotion(x, y, DesktopSurface.POINTER, 0, 0) },
+                button = { code, down -> host.event(DesktopSurface.BUTTON, if (down) 0 else 1, code, 0.0, 0.0) },
+                scroll = { x, y -> host.event(DesktopSurface.AXIS, 0, 1, x.toDouble(), y.toDouble()) },
+                endScroll = { host.event(DesktopSurface.AXIS_STOP, 0, 0, 0.0, 0.0) },
+                toggleToolbar = onToolbarToggle,
+            )
 
             private fun hostStop() {
                 host.event(DesktopSurface.STOP, 0, 0, 0.0, 0.0)
@@ -103,7 +124,7 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
                             val result = try {
                                 host.run(holder.surface, session.socket.path, session.ahbSocket?.path.orEmpty(),
                                     renderWidth, renderHeight, settings.refreshHz, settings.frameCapHz, settings.buffers,
-                                    settings.acquireFence, true, session.keymap, settings.statisticsSeconds)
+                                    settings.acquireFence, true, session.keymap, settings.statisticsSeconds, session.guestUid)
                             } catch (error: Exception) {
                                 error.localizedMessage ?: "Wayland 会话失败"
                             }
@@ -119,13 +140,16 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
 
             override fun onAttachedToWindow() {
                 super.onAttachedToWindow()
-                keyListener = keyboard.listen(keys::handle)
+                keyListener = keyboard.listen(throughAccessibility = true, handler = keys::handle)
+                input.send = { action, code -> host.event(DesktopSurface.KEY, action, code, 0.0, 0.0) }
             }
 
             override fun onDetachedFromWindow() {
                 keyListener?.close()
                 keyListener = null
+                input.send = null
                 keys.clear()
+                gestures.cancel()
                 super.onDetachedFromWindow()
             }
 
@@ -133,27 +157,35 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
                 super.onWindowFocusChanged(hasWindowFocus)
                 if (!hasWindowFocus) {
                     keys.clear()
+                    gestures.cancel()
                     host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
                 }
             }
 
             private fun motion(event: MotionEvent, index: Int, type: Int, action: Int, code: Int = 0) {
+                sendMotion(event.getX(index), event.getY(index), type, action, code)
+            }
+
+            private fun sendMotion(x: Float, y: Float, type: Int, action: Int, code: Int) {
                 val w = guestWidth.coerceAtLeast(1)
                 val h = guestHeight.coerceAtLeast(1)
                 host.event(type, action, code,
-                    event.getX(index).toDouble() * w / width.coerceAtLeast(1),
-                    event.getY(index).toDouble() * h / height.coerceAtLeast(1))
+                    x.toDouble() * w / width.coerceAtLeast(1),
+                    y.toDouble() * h / height.coerceAtLeast(1))
             }
 
             override fun onTouchEvent(event: MotionEvent): Boolean {
-                if (settings.touch == TouchMode.Disabled && !event.isFromSource(android.view.InputDevice.SOURCE_MOUSE))
+                val mouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
+                if (settings.touch == TouchMode.Disabled && !mouse)
                     return false
+                if (!mouse && (settings.touch == TouchMode.Pointer || settings.touch == TouchMode.Trackpad))
+                    return gestures.handle(event)
                 if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
                     host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
                     return true
                 }
                 val idx = event.actionIndex
-                if (settings.touch == TouchMode.Direct && !event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) {
+                if (!mouse) {
                     if (event.actionMasked == MotionEvent.ACTION_MOVE) {
                         for (index in 0 until event.pointerCount)
                             motion(event, index, DesktopSurface.TOUCH, 2, event.getPointerId(index))
@@ -162,6 +194,7 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
                         motion(event, idx, DesktopSurface.TOUCH, if (up) 1 else 0, event.getPointerId(idx))
                     }
                 } else if (event.pointerCount == 1) {
+                    gestures.sync(event.x, event.y)
                     motion(event, idx, DesktopSurface.POINTER, 0)
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN -> motion(event, idx, DesktopSurface.BUTTON, 0, 272)
@@ -173,8 +206,10 @@ internal fun DesktopOutput(session: DesktopSession, onReady: () -> Unit, onEnd: 
 
             override fun onGenericMotionEvent(event: MotionEvent): Boolean {
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE ->
+                    MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                        gestures.sync(event.x, event.y)
                         motion(event, 0, DesktopSurface.POINTER, 0)
+                    }
                     MotionEvent.ACTION_SCROLL -> host.event(DesktopSurface.AXIS, 0, 0,
                         -10.0 * event.getAxisValue(MotionEvent.AXIS_HSCROLL),
                         -10.0 * event.getAxisValue(MotionEvent.AXIS_VSCROLL))

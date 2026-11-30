@@ -1,5 +1,9 @@
 package local.workspace.ui
 
+import android.content.Intent
+import android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +61,7 @@ import local.workspace.model.DisplayPath
 import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
 import local.workspace.model.TouchMode
+import local.workspace.input.DesktopKeyService
 
 internal enum class SettingSection(val title: String, val summary: String) {
     Display("显示与渲染", "分辨率、刷新率与缓冲"),
@@ -250,9 +257,31 @@ private fun InputSettings(settings: Settings, save: (Settings) -> Unit, keyboard
         }
         Text(when (settings.touch) {
             TouchMode.Direct -> "将多点触控事件发送到 Linux 桌面。"
-            TouchMode.Pointer -> "点击和拖动映射为鼠标左键与指针移动。"
+            TouchMode.Pointer -> "触摸位置对应指针位置。轻触点击，长按拖动，双指滚动。"
             TouchMode.Disabled -> "触屏不会驱动桌面，鼠标与触控板仍可使用。"
+            TouchMode.Trackpad -> "单指相对移动，双指滚动，双指或三指轻触触发右键或中键。"
         }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    SettingsPanel("实体键快捷键") { AccessibilityKeyboardSetting() }
+}
+
+@Composable
+private fun AccessibilityKeyboardSetting() {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    fun enabled(): Boolean = manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any {
+        it.resolveInfo.serviceInfo.packageName == context.packageName &&
+            it.resolveInfo.serviceInfo.name == DesktopKeyService::class.java.name
+    }
+    var granted by remember(manager) { mutableStateOf(enabled()) }
+    DisposableEffect(manager) {
+        val observer = AccessibilityManager.AccessibilityServicesStateChangeListener { granted = enabled() }
+        manager.addAccessibilityServicesStateChangeListener(context.mainExecutor, observer)
+        onDispose { manager.removeAccessibilityServicesStateChangeListener(observer) }
+    }
+    SettingAction(if (granted) "无障碍键盘转发已启用" else "设置无障碍键盘转发",
+        "桌面或键盘映射窗口获得焦点时接收 Android 提供的实体键") {
+        context.startActivity(Intent(ACTION_ACCESSIBILITY_SETTINGS))
     }
 }
 

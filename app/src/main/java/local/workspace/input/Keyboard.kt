@@ -81,23 +81,27 @@ internal data class HardwareStroke(
 
 /** Handles keys before they reach focused Compose controls or Android volume handling. */
 internal class HardwareInputRouter {
-    private var listener: ((HardwareStroke) -> Boolean)? = null
+    private data class Listener(val throughAccessibility: Boolean, val handler: (HardwareStroke) -> Boolean)
+    private var listener: Listener? = null
     private val claimed = mutableSetOf<Triple<Int, Int, Int>>()
 
-    fun listen(handler: (HardwareStroke) -> Boolean): AutoCloseable {
-        listener = handler
-        return AutoCloseable { if (listener === handler) listener = null }
+    fun listen(throughAccessibility: Boolean = false, handler: (HardwareStroke) -> Boolean): AutoCloseable {
+        val registered = Listener(throughAccessibility, handler)
+        listener = registered
+        return AutoCloseable { if (listener === registered) listener = null }
     }
 
-    fun dispatch(event: KeyEvent): Boolean {
+    fun dispatch(event: KeyEvent, fromAccessibility: Boolean = false): Boolean {
+        val current = listener?.takeIf { !fromAccessibility || it.throughAccessibility }
+        if (fromAccessibility && current == null) return false
         val stroke = HardwareStroke.from(event) ?: return false
         val id = stroke.id
         if (!stroke.down && claimed.remove(id)) {
-            listener?.invoke(stroke)
+            current?.handler?.invoke(stroke)
             return true
         }
         if (stroke.down && stroke.repeat > 0 && id in claimed) return true
-        if (listener?.invoke(stroke) == true) {
+        if (current?.handler?.invoke(stroke) == true) {
             if (stroke.down) claimed += id
             return true
         }

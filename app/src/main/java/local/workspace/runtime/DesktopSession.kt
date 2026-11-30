@@ -1,43 +1,48 @@
 package local.workspace.runtime
 
 import android.content.Context
+import android.os.Process
 import local.workspace.model.DisplayPath
+import local.workspace.model.Distribution
 import local.workspace.model.ProbePreset
+import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
 import java.io.File
 import java.nio.file.Files
 import android.system.Os
 
-internal class DesktopSession(context: Context, val settings: Settings, private val preset: ProbePreset? = null) : AutoCloseable {
+internal class DesktopSession(context: Context, val settings: Settings, distribution: Distribution,
+    private val preset: ProbePreset? = null) : AutoCloseable {
     val storage: File = Files.createTempDirectory(context.cacheDir.toPath(), "ww-").toFile()
     val useAhb = settings.panvkIcd.isNotEmpty() && settings.desktopAhb && settings.display != DisplayPath.Headless
     val socket = File(storage, if (useAhb) "piperella-wayland-0" else "wayland-0")
     val ahbSocket = if (useAhb) File(storage, "ahb") else null
     val wantsMali = settings.panvkIcd.isNotEmpty() || preset?.mali == true
     val wantsDmaHeap = useAhb && wantsMali && settings.nestedDmaHeap
+    private val external = distribution.external
+    val guestUid = external?.uid ?: Process.myUid()
     val keymap = context.assets.open("workspace-us.xkb").bufferedReader().use { it.readText() }
 
     init {
         val x11 = File(storage, ".X11-unix").apply { mkdir() }
         Os.chmod(x11.path, 0x3ff)
-        if (settings.niriConfig.isEmpty()) {
-            File(storage, "niri.kdl").writeText(buildString {
-                appendLine("output \"winit\" { scale 1.0; }")
-                if (settings.startNoctalia) appendLine("spawn-at-startup \"noctalia-shell\"")
-                appendLine("binds {")
-                appendLine("    Mod+T { spawn \"ghostty\"; }")
-                appendLine("    Mod+D { spawn \"fuzzel\"; }")
-                appendLine("    Mod+Shift+E { quit; }")
-                appendLine("}")
-            })
-        }
+        File(storage, "niri.kdl").writeText(buildString {
+            appendLine("output \"winit\" { scale 1.0; }")
+            if (settings.startNoctalia) appendLine(
+                """spawn-at-startup "/bin/sh" "-c" "if command -v noctalia >/dev/null; then exec noctalia; elif command -v noctalia-shell >/dev/null; then exec noctalia-shell; fi""""
+            )
+            appendLine("binds {")
+            appendLine("""    Mod+T { spawn "/bin/sh" "-c" "for app in ghostty alacritty foot; do if command -v ${'$'}app >/dev/null; then exec ${'$'}app; fi; done"; }""")
+            appendLine("    Mod+D { spawn \"fuzzel\"; }")
+            appendLine("    Mod+Shift+E { quit; }")
+            appendLine("}")
+        })
     }
 
-    fun command(softwareFallback: Boolean = false): List<String> = buildList {
+    fun command(mode: RuntimeMode, softwareFallback: Boolean = false): List<String> = buildList {
+        val runtime = if (mode == RuntimeMode.Chroot) "/tmp/workspace-runtime" else "/tmp"
         add("/usr/bin/env")
-        add("HOME=${settings.guestHome}")
-        add("XDG_RUNTIME_DIR=/tmp")
-        add("WAYLAND_DISPLAY=${socket.name}")
+        add("HOME=${external?.home ?: settings.guestHome}")
         add("XDG_SESSION_TYPE=wayland")
         add("XDG_CURRENT_DESKTOP=niri")
         add("QT_QPA_PLATFORM=wayland")
@@ -55,7 +60,7 @@ internal class DesktopSession(context: Context, val settings: Settings, private 
             add("__EGL_VENDOR_LIBRARY_FILENAMES=${settings.mesaEglVendor}")
         if (useAhb && !softwareFallback) {
             add("PROBE_WSI_AHB=1")
-            add("PIPERELLA_AHB_SOCKET=/tmp/ahb")
+            add("PIPERELLA_AHB_SOCKET=$runtime/ahb")
             add("PROBE_WSI_AHB_IMAGE=1")
             add("PROBE_WSI_AHB_IMAGES=${settings.buffers}")
             if (settings.acquireFence) add("PROBE_WSI_AHB_ASYNC=1")
@@ -67,16 +72,16 @@ internal class DesktopSession(context: Context, val settings: Settings, private 
         for ((name, value) in settings.guestEnvironment)
             if (!softwareFallback || name !in accelerationVariables) add("$name=$value")
         if (preset == null) {
-            add("XDG_RUNTIME_DIR=/tmp")
+            add("XDG_RUNTIME_DIR=$runtime")
             add("WAYLAND_DISPLAY=${socket.name}")
-            addAll(listOf("/usr/bin/dbus-run-session", "--", settings.niriProgram, "--config"))
-            add(settings.niriConfig.ifEmpty { "/tmp/niri.kdl" })
+            addAll(listOf("/bin/sh", "-c", START_NIRI, "workspace-niri", settings.niriProgram,
+                settings.niriConfig, if (external != null) "reuse" else "built-in"))
         } else {
             addAll(preset.environment().filterNot {
                 softwareFallback && it.substringBefore('=') in accelerationVariables
             })
             // Keep the Android connection and the runtime dir anchored to this session.
-            add("XDG_RUNTIME_DIR=/tmp")
+            add("XDG_RUNTIME_DIR=$runtime")
             add("WAYLAND_DISPLAY=${socket.name}")
             if (preset.dbus) addAll(listOf("/usr/bin/dbus-run-session", "--"))
             require(preset.program.startsWith('/') && !preset.program.any(Char::isISOControl)) { "客体程序须使用绝对路径" }
@@ -94,6 +99,30 @@ internal class DesktopSession(context: Context, val settings: Settings, private 
     }
 
     private companion object {
+        val START_NIRI = """
+            if [ ! -x "${'$'}1" ]; then
+                echo "Niri 未安装或不可执行：${'$'}1" >&2
+                exit 127
+            fi
+            if [ -f /etc/alpine-release ] && [ ! -r /usr/lib/libwayland-server.so.0 ]; then
+                echo "Alpine 缺少 Niri 的 Wayland 服务端库。需要软件包 wayland-libs-server。" >&2
+                exit 78
+            fi
+            config=${'$'}2
+            if [ -z "${'$'}config" ]; then
+                if [ "${'$'}3" = reuse ] && [ -r "${'$'}HOME/.config/niri/config.kdl" ]; then
+                    config="${'$'}HOME/.config/niri/config.kdl"
+                else
+                    config="${'$'}XDG_RUNTIME_DIR/niri.kdl"
+                fi
+            fi
+            if command -v dbus-run-session >/dev/null; then
+                exec dbus-run-session -- "${'$'}1" --config "${'$'}config"
+            fi
+            echo "缺少 dbus-run-session，桌面应用可能无法启动" >&2
+            exec "${'$'}1" --config "${'$'}config"
+        """.trimIndent()
+
         val accelerationVariables = setOf("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "LIBGL_ALWAYS_SOFTWARE",
             "GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE", "__EGL_VENDOR_LIBRARY_FILENAMES", "PROBE_WSI_AHB",
             "PROBE_WSI_AHB_NESTED", "PROBE_WSI_NESTED_HEAP", "PROBE_WSI_AHB_ASYNC_NESTED")

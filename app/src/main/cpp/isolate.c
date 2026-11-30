@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <linux/capability.h>
+#include <limits.h>
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
@@ -74,6 +75,18 @@ static void bind_character(int host, int device, const char *name)
     close(source);
 }
 
+static void mount_guest_pty(int device)
+{
+    if (mkdirat(device, "pts", 0755)) fail("create guest PTY directory");
+    int target = directory_at(device, "pts");
+    char to[48];
+    fd_path(target, &to);
+    if (mount("devpts", to, "devpts", MS_NOSUID | MS_NOEXEC,
+            "newinstance,ptmxmode=0666,mode=0600")) fail("mount private devpts");
+    close(target);
+    if (symlinkat("pts/ptmx", device, "ptmx")) fail("create guest PTY multiplexer");
+}
+
 static void build_device_directory(int root, bool mali, bool dma_heap)
 {
     tmp_mount(root, "dev", MS_NOSUID | MS_NOEXEC, "mode=0755,size=1m");
@@ -81,6 +94,7 @@ static void build_device_directory(int root, bool mali, bool dma_heap)
     struct statfs fs;
     if (fstatfs(device, &fs)) fail("check device mount");
     require(fs.f_type == 0x01021994, "Device targets must be on the private tmpfs");
+    mount_guest_pty(device);
     static const char *const names[] = {"null", "zero", "random", "urandom", "tty"};
     int host_dev = open("/dev", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (host_dev < 0) fail("open host device directory");
@@ -99,7 +113,7 @@ static void build_device_directory(int root, bool mali, bool dma_heap)
     close(device);
 }
 
-static void drop_privileges(uid_t uid)
+static void drop_privileges(uid_t uid, gid_t gid)
 {
     const gid_t inet = 3003;
     if (setgroups(1, &inet)) fail("set Android network group");
@@ -110,7 +124,7 @@ static void drop_privileges(uid_t uid)
     }
     struct __user_cap_header_struct header = {_LINUX_CAPABILITY_VERSION_3, 0};
     struct __user_cap_data_struct empty[2] = {{0}};
-    if (setresgid(uid, uid, uid) || setresuid(uid, uid, uid) ||
+    if (setresgid(gid, gid, gid) || setresuid(uid, uid, uid) ||
         syscall(SYS_capset, &header, empty) ||
         prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) ||
         prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) fail("seal session credentials");
@@ -119,29 +133,170 @@ static void drop_privileges(uid_t uid)
 struct options {
     const char *rootfs;
     const char *desktop_path;
-    uid_t uid;
+    const char *guest_user;
+    char home[PATH_MAX];
+    uid_t app_uid, uid;
+    gid_t gid;
+    bool external;
     bool mali;
     bool dma_heap;
+    bool ahb;
     char **command;
 };
 
-static void desktop_mount(int root, const char *path, uid_t uid)
+static int open_external_root(const char *path)
 {
-    int source = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    static const char prefix[] = "/data/local/";
+    require(!strncmp(path, prefix, sizeof(prefix) - 1) && strlen(path) < PATH_MAX,
+            "Existing rootfs must be within /data/local");
+    int current = open("/data/local", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (current < 0) fail("open Android data directory");
+    struct stat base, entry;
+    if (fstat(current, &base)) fail("stat Android data directory");
+    char *parts = strdup(path + sizeof(prefix) - 1);
+    if (!parts) fail("copy rootfs path");
+    char *remaining = parts;
+    char *part;
+    while ((part = strsep(&remaining, "/"))) {
+        require(*part && strcmp(part, ".") && strcmp(part, ".."), "Invalid rootfs path component");
+        int next = directory_at(current, part);
+        close(current);
+        current = next;
+        if (fstat(current, &entry)) fail("stat rootfs directory");
+        require(entry.st_dev == base.st_dev, "Rootfs path crosses an Android filesystem");
+    }
+    free(parts);
+    if (fstat(current, &entry)) fail("stat existing rootfs");
+    require(entry.st_uid == 0 && !(entry.st_mode & 0022),
+            "Existing rootfs must have a root-owned top-level directory");
+    return current;
+}
+
+static unsigned long guest_id(const char *field, uid_t app_uid)
+{
+    char *end;
+    unsigned long value = strtoul(field, &end, 10);
+    require(end != field && !*end && (value == app_uid || (value >= 5000 && value <= 5999)),
+            "External guest UID and GID must use the application UID or Android OEM guest IDs 5000–5999");
+    return value;
+}
+
+static void read_identity(int root, struct options *options)
+{
+    int etc = directory_at(root, "etc");
+    int fd = openat(etc, "passwd", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    close(etc);
     struct stat st;
-    if (source < 0 || fstat(source, &st)) fail("open desktop runtime");
-    require(st.st_uid == uid && (st.st_mode & 077) == 0, "Desktop runtime must be private to the application");
-    int target = directory_at(root, "tmp");
+    if (fd < 0 || fstat(fd, &st)) fail("read guest passwd");
+    require(S_ISREG(st.st_mode) && st.st_size <= 65536, "Invalid guest passwd");
+    FILE *table = fdopen(fd, "r");
+    if (!table) fail("open guest passwd");
+    char *line = NULL;
+    size_t capacity = 0;
+    bool found = false;
+    while (getline(&line, &capacity, table) >= 0) {
+        char *cursor = line;
+        char *name = strsep(&cursor, ":");
+        if (!name || strcmp(name, options->guest_user)) continue;
+        (void)strsep(&cursor, ":");
+        char *uid = strsep(&cursor, ":");
+        char *gid = strsep(&cursor, ":");
+        (void)strsep(&cursor, ":");
+        char *home = strsep(&cursor, ":");
+        require(uid && gid && home && home[0] == '/' && strlen(home) < sizeof(options->home) &&
+                !strpbrk(home, "\t\r\n"), "Invalid guest account entry");
+        options->uid = (uid_t)guest_id(uid, options->app_uid);
+        options->gid = (gid_t)guest_id(gid, options->app_uid);
+        strcpy(options->home, home);
+        found = true;
+        break;
+    }
+    free(line);
+    fclose(table);
+    require(found, "Guest user was not found in /etc/passwd");
+}
+
+enum bind_source { read_only_file, executable_file, unix_socket };
+
+static void bind_file(int source_dir, int target_dir, const char *name, uid_t owner, enum bind_source type)
+{
+    int source = openat(source_dir, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (source < 0 || fstat(source, &st)) fail(name);
+    require(st.st_uid == owner && (type == unix_socket ? S_ISSOCK(st.st_mode) : S_ISREG(st.st_mode)),
+            "Unexpected bind mount source");
+    int target = openat(target_dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (target < 0) fail(name);
     char from[48], to[48];
     fd_path(source, &from);
     fd_path(target, &to);
-    if (mount(from, to, NULL, MS_BIND, NULL)) fail("mount desktop runtime");
+    if (mount(from, to, NULL, MS_BIND, NULL)) fail(name);
     close(target);
-    target = directory_at(root, "tmp");
-    fd_path(target, &to);
-    if (mount(NULL, to, NULL, MS_BIND | MS_REMOUNT | MS_NODEV | MS_NOSUID, NULL))
-        fail("restrict desktop runtime");
+    if (type != unix_socket) {
+        target = openat(target_dir, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+        if (target < 0) fail(name);
+        fd_path(target, &to);
+        unsigned long flags = MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID;
+        if (type == read_only_file) flags |= MS_NOEXEC;
+        if (mount(NULL, to, NULL, flags, NULL))
+            fail("restrict guest bind mount");
+        close(target);
+    }
+    close(source);
+}
+
+static void expose_system_metadata(int root)
+{
+    tmp_mount(root, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0555,size=64k");
+    int source = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (source < 0) fail("open proc metadata");
+    int target = directory_at(root, "proc");
+    static const char *const files[] = {"cpuinfo", "meminfo", "stat", "uptime"};
+    for (size_t index = 0; index < sizeof(files) / sizeof(files[0]); ++index)
+        bind_file(source, target, files[index], 0, read_only_file);
     close(target);
+    close(source);
+}
+
+static void mount_guest_compatibility(int root)
+{
+    char binary[PATH_MAX];
+    ssize_t size = readlink("/proc/self/exe", binary, sizeof(binary) - 1);
+    if (size <= 0 || size >= (ssize_t)sizeof(binary) - 1) fail("resolve launcher directory");
+    binary[size] = '\0';
+    char *leaf = strrchr(binary, '/');
+    require(leaf != NULL, "Missing launcher directory");
+    *leaf = '\0';
+    int source = open(binary, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (source < 0) fail("open launcher directory");
+    int target = directory_at(root, "tmp");
+    struct stat installed;
+    if (fstat(source, &installed)) fail("check launcher directory");
+    require((installed.st_uid == 0 || installed.st_uid == 1000) && !(installed.st_mode & 0022),
+            "Launcher directory must be Android-managed");
+    bind_file(source, target, "libworkspace_guest_exe.so", installed.st_uid, executable_file);
+    close(target);
+    close(source);
+}
+
+static void desktop_mount(int root, const struct options *options)
+{
+    int source = open(options->desktop_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    struct stat st;
+    if (source < 0 || fstat(source, &st)) fail("open desktop runtime");
+    require(st.st_uid == options->app_uid && (st.st_mode & 077) == 0, "Desktop runtime must be private to the application");
+    int tmp = directory_at(root, "tmp");
+    if (mkdirat(tmp, "workspace-runtime", 0700) || mkdirat(tmp, ".X11-unix", 01777)) fail("create desktop runtime");
+    int runtime = directory_at(tmp, "workspace-runtime");
+    int x11 = directory_at(tmp, ".X11-unix");
+    if (fchmod(x11, 01777)) fail("set X11 socket directory mode");
+    close(x11);
+    bind_file(source, runtime, options->ahb ? "piperella-wayland-0" : "wayland-0", options->app_uid, unix_socket);
+    if (options->ahb) bind_file(source, runtime, "ahb", options->app_uid, unix_socket);
+    bind_file(source, runtime, "niri.kdl", options->app_uid, read_only_file);
+    if (fchown(runtime, options->uid, options->gid)) fail("set guest runtime owner");
+    close(runtime);
+    close(tmp);
     close(source);
 }
 
@@ -155,19 +310,28 @@ static void launch_guest(int container, const struct options *options, int gate,
     if (unshare(CLONE_NEWNS | CLONE_NEWUTS) ||
         mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL)) fail("private mount namespace");
 
-    int source = directory_at(container, "rootfs");
+    int source = options->external ? open_external_root(path) : open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     struct stat st;
-    if (fstat(source, &st)) fail("stat rootfs");
-    require(st.st_uid == uid, "The rootfs must belong to the application UID");
-    if (mount(path, path, NULL, MS_BIND, NULL)) fail("bind rootfs");
+    if (source < 0 || fstat(source, &st)) fail("stat rootfs");
+    if (!options->external) {
+        int original = directory_at(container, "rootfs");
+        struct stat check;
+        if (fstat(original, &check)) fail("check managed rootfs");
+        close(original);
+        require(st.st_ino == check.st_ino && st.st_dev == check.st_dev, "Managed rootfs changed during launch");
+    }
+    require(st.st_uid == (options->external ? 0 : options->app_uid), "Unexpected rootfs owner");
+    char source_path[48];
+    fd_path(source, &source_path);
+    if (mount(source_path, source_path, NULL, MS_BIND, NULL)) fail("bind rootfs");
 
     // Reopen from the new mount namespace. The validation descriptors refer to
     // the namespace that existed before unshare().
-    int root = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    int root = options->external ? open_external_root(path) : open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (root < 0) fail("open mounted rootfs");
     struct stat bound;
     if (fstat(root, &bound)) fail("stat bound rootfs");
-    require(st.st_ino == bound.st_ino && st.st_dev == bound.st_dev && bound.st_uid == uid,
+    require(st.st_ino == bound.st_ino && st.st_dev == bound.st_dev && bound.st_uid == st.st_uid,
             "Rootfs changed during launch");
     close(source);
     char mounted[48];
@@ -176,15 +340,21 @@ static void launch_guest(int container, const struct options *options, int gate,
         fail("restrict rootfs");
     if (fchdir(root)) fail("enter mounted rootfs");
     build_device_directory(root, options->mali, options->dma_heap);
-    if (options->desktop_path) desktop_mount(root, options->desktop_path, uid);
-    else tmp_mount(root, "tmp", MS_NOSUID | MS_NODEV, "mode=1777,size=256m");
+    expose_system_metadata(root);
+    tmp_mount(root, "tmp", MS_NOSUID | MS_NODEV, "mode=1777,size=256m");
+    mount_guest_compatibility(root);
+    if (options->desktop_path) desktop_mount(root, options);
     if (syscall(SYS_pivot_root, ".", ".") ||
         umount2(".", MNT_DETACH) || chdir("/")) fail("detach Android root");
     if (notification >= 0 && notification != 3 && dup3(notification, 3, O_CLOEXEC) < 0)
         fail("retain shared memory channel");
     if (syscall(SYS_close_range, notification >= 0 ? 4U : 3U, ~0U, 0)) fail("close host descriptors");
 
-    drop_privileges(uid);
+    drop_privileges(uid, options->gid);
+    if (chdir(options->home)) {
+        if (options->external) fail("enter guest home");
+        if (chdir("/")) fail("select guest working directory");
+    }
     if (notification >= 0) {
         if (shm_intercept(3)) fail("install shared memory transport");
         close(3);
@@ -193,11 +363,16 @@ static void launch_guest(int container, const struct options *options, int gate,
     sigemptyset(&signals);
     if (sigprocmask(SIG_SETMASK, &signals, NULL)) fail("restore signals");
     clearenv();
-    setenv("PATH", "/usr/local/bin:/usr/bin:/bin", 1);
-    setenv("HOME", "/root", 1);
+    setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin", 1);
+    setenv("HOME", options->home, 1);
+    if (options->guest_user) {
+        setenv("USER", options->guest_user, 1);
+        setenv("LOGNAME", options->guest_user, 1);
+    }
     setenv("TERM", "dumb", 1);
     setenv("LANG", "C.UTF-8", 1);
     setenv("container", "workspace-chroot", 1);
+    setenv("LD_PRELOAD", "/tmp/libworkspace_guest_exe.so", 1);
     fputs("WORKSPACE_READY chroot\n", stderr);
     execv(options->command[0], options->command);
     fail("execute guest command");
@@ -272,7 +447,7 @@ static int supervise(int container, const struct options *options)
                     relay[0] = waiters[3].fd = -1;
                     if (waiters[4].fd < 0) break;
                 }
-                if (waiters[4].revents & POLLIN) (void)shm_handle(waiters[4].fd, endpoint, options->uid);
+                if (waiters[4].revents & POLLIN) (void)shm_handle(waiters[4].fd, endpoint, options->app_uid);
                 if (waiters[4].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
             }
             if (waiters[4].fd >= 0) close(waiters[4].fd);
@@ -309,13 +484,28 @@ int main(int argc, char **argv)
     require(!*end && uid >= 10000 && uid <= 99999, "Invalid session credentials");
     int first = 4;
     char desktop[192];
-    struct options options = {.uid = (uid_t)uid};
-    if (!strncmp(argv[first], "--desktop=", 10)) {
+    struct options options = {.uid = (uid_t)uid, .gid = (gid_t)uid, .app_uid = (uid_t)uid, .home = "/root"};
+    bool inspect = false;
+    if (first < argc && !strcmp(argv[first], "--inspect")) {
+        ++first;
+        inspect = true;
+    }
+    if (first + 2 < argc && !strcmp(argv[first], "--rootfs")) {
+        options.external = true;
+        options.rootfs = argv[first + 1];
+        options.guest_user = argv[first + 2];
+        first += 3;
+    }
+    if (first < argc && !strncmp(argv[first], "--desktop=", 10)) {
         const char *leaf = argv[first++] + 10;
         require(!strncmp(leaf, "ww-", 3) && strlen(leaf) > 3 && strlen(leaf) <= 32 &&
             strspn(leaf + 3, "0123456789") == strlen(leaf + 3), "Invalid desktop runtime ID");
         snprintf(desktop, sizeof(desktop), "/data/data/%s/cache/%s", package, leaf);
         options.desktop_path = desktop;
+        if (first < argc && !strcmp(argv[first], "--ahb")) {
+            options.ahb = true;
+            ++first;
+        }
         if (first < argc && !strcmp(argv[first], "--mali")) {
             options.mali = true;
             ++first;
@@ -325,14 +515,28 @@ int main(int argc, char **argv)
             ++first;
         }
     }
-    require(first < argc && argv[first][0] == '/', "Missing guest command");
-    options.command = argv + first;
     int apps = open("/data/data", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (apps < 0) fail("open Android application data");
     int app = directory_at(apps, package);
     struct stat st;
     if (fstat(app, &st)) fail("stat app data");
     require(st.st_uid == (uid_t)uid, "APP UID does not own its storage");
+    if (options.external) {
+        int root = open_external_root(options.rootfs);
+        read_identity(root, &options);
+        close(root);
+        if (inspect) {
+            printf("WORKSPACE_ROOTFS\t%u\t%u\t%s\n", options.uid, options.gid, options.home);
+            return 0;
+        }
+    }
+    require(!inspect && first < argc && argv[first][0] == '/', "Missing guest command");
+    options.command = argv + first;
+    if (options.external) {
+        close(app);
+        close(apps);
+        return supervise(-1, &options);
+    }
     int files = directory_at(app, "files");
     int distros = directory_at(files, "distros");
     int distro = directory_at(distros, id);

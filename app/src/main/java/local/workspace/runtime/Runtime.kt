@@ -3,9 +3,11 @@ package local.workspace.runtime
 import android.content.Context
 import android.os.Process
 import local.workspace.model.Distribution
+import local.workspace.model.ExternalRootfs
 import local.workspace.model.RuntimeMode
 import java.io.Closeable
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 internal data class SessionRequest(
     val distribution: Distribution,
@@ -22,31 +24,64 @@ internal interface GuestEngine {
 
 internal class ChrootEngine(private val context: Context) : GuestEngine {
     override val mode = RuntimeMode.Chroot
-    override fun start(request: SessionRequest): ProcessBuilder {
+    private fun command(id: String, arguments: List<String>): String {
         val runner = File(context.applicationInfo.nativeLibraryDir, "libworkspace_isolate.so")
+        return "exec " + (listOf(runner.path, context.packageName, id, Process.myUid().toString()) + arguments)
+            .joinToString(" ") { "'" + it.replace("'", "'\\''") + "'" }
+    }
+
+    fun inspect(path: String, user: String): ExternalRootfs {
+        val root = path.trim().trimEnd('/')
+        val name = user.trim()
+        require(root.startsWith("/data/local/") && !root.any(Char::isISOControl)) { "填写 /data/local 下的 rootfs 绝对路径" }
+        require(Regex("[A-Za-z_][A-Za-z0-9_.-]{0,63}").matches(name)) { "填写客体 /etc/passwd 中的用户名" }
+        val file = File.createTempFile("rootfs-", ".log", context.cacheDir)
+        try {
+            val process = ProcessBuilder("/system/bin/su", "-c", command("inspect", listOf("--inspect", "--rootfs", root, name)))
+                .redirectErrorStream(true).redirectOutput(file).start()
+            process.outputStream.close()
+            if (!process.waitFor(25, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                error("等待 Root 授权超时")
+            }
+            val output = file.readLines()
+            val result = output.firstOrNull { it.startsWith("WORKSPACE_ROOTFS\t") }?.split('\t')
+            require(process.exitValue() == 0 && result?.size == 4) {
+                output.lastOrNull(String::isNotBlank) ?: "Root 未授权，无法读取这份 rootfs"
+            }
+            val info = checkNotNull(result)
+            return ExternalRootfs(root, name, info[1].toInt(), info[3])
+        } finally {
+            file.delete()
+        }
+    }
+
+    override fun start(request: SessionRequest): ProcessBuilder {
         val arguments = buildList {
-            addAll(listOf(runner.path, context.packageName, request.distribution.id, Process.myUid().toString()))
+            request.distribution.external?.let { addAll(listOf("--rootfs", it.path, it.user)) }
             request.desktop?.let {
                 add("--desktop=${it.storage.name}")
+                if (it.useAhb) add("--ahb")
                 if (it.wantsMali) add("--mali")
                 if (it.wantsDmaHeap) add("--dma-heap")
             }
             addAll(request.command)
         }
         val pty = File(context.applicationInfo.nativeLibraryDir, "libworkspace_pty.so")
-        return ProcessBuilder(pty.path, "/system/bin/su", "-c", "exec " + arguments.joinToString(" ") {
-            "'" + it.replace("'", "'\\''") + "'"
-        }).redirectErrorStream(true)
+        return ProcessBuilder(pty.path, "/system/bin/su", "-c", command(request.distribution.id, arguments))
+            .redirectErrorStream(true)
     }
 }
 
 internal class PRootEngine(private val context: Context) : GuestEngine {
     override val mode = RuntimeMode.PRoot
     override fun start(request: SessionRequest): ProcessBuilder {
+        require(!request.distribution.chrootOnly) { "这份 rootfs 仅支持 Chroot" }
         val bin = File(context.applicationInfo.nativeLibraryDir)
         val arguments = mutableListOf(File(bin, "libworkspace_pty.so").path, File(bin, "libworkspace_proot.so").path,
-            "-0", "-r", request.rootfs.path, "-w", "/")
-        for (node in listOf("null", "zero", "random", "urandom", "tty")) {
+            "--kill-on-exit", "-0", "-r", request.rootfs.path, "-w", "/")
+        // PRoot uses the application's Android credentials for PTY access.
+        for (node in listOf("null", "zero", "random", "urandom", "tty", "ptmx", "pts")) {
             arguments += listOf("-b", "/dev/$node")
         }
         request.cpuSnapshot?.let { arguments += listOf("-b", "${it.path}:/proc/stat") }
@@ -63,7 +98,7 @@ internal class PRootEngine(private val context: Context) : GuestEngine {
                 put("PROOT_LOADER", File(bin, "libworkspace_proot_loader.so").path)
                 put("PROOT_TMP_DIR", context.cacheDir.path)
                 put("PROOT_NO_SECCOMP", "1")
-                put("PATH", "/usr/local/bin:/usr/bin:/bin")
+                put("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin")
                 put("HOME", "/root")
                 put("TERM", "dumb")
                 put("LANG", "C.UTF-8")

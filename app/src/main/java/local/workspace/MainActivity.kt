@@ -12,12 +12,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import local.workspace.ui.WorkspaceScreen
 import local.workspace.input.HardwareInputRouter
+import local.workspace.input.FocusedWorkspaceKeyboard
 import local.workspace.input.LocalHardwareInputRouter
 import local.workspace.ui.workspaceColors
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: WorkspaceController
     private val keyboard = HardwareInputRouter()
+    private var foreground = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,6 +41,19 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) keyboard.clearPressed()
+        FocusedWorkspaceKeyboard.focus(keyboard, hasFocus && foreground)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        FocusedWorkspaceKeyboard.focus(keyboard, hasWindowFocus())
+    }
+
+    override fun onPause() {
+        foreground = false
+        FocusedWorkspaceKeyboard.focus(keyboard, false)
+        super.onPause()
     }
 
     override fun onDestroy() {

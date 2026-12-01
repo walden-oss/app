@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -41,7 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -125,8 +124,10 @@ private fun ContainerRow(distribution: Distribution, active: Boolean, openId: St
         bottomStart = bottom, bottomEnd = bottom + (innerCorner - bottom) * fraction)
     val trailingShape = RoundedCornerShape(topStart = innerCorner, topEnd = innerCorner + (top - innerCorner) * fraction,
         bottomStart = innerCorner, bottomEnd = innerCorner + (bottom - innerCorner) * fraction)
-    BoxWithConstraints(
-        Modifier.fillMaxWidth().clipToBounds().anchoredDraggable(drag, Orientation.Horizontal, enabled = editable),
+    Box(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
+            .anchoredDraggable(drag, Orientation.Horizontal, enabled = editable),
     ) {
         Row(Modifier.matchParentSize().offset { IntOffset((travel + drag.requireOffset()).roundToInt(), 0) },
             horizontalArrangement = Arrangement.spacedBy(gap, Alignment.End)) {
@@ -143,7 +144,7 @@ private fun ContainerRow(distribution: Distribution, active: Boolean, openId: St
         }
         Surface(onClick = {
             if (revealed) scope.launch { drag.animateTo(Reveal.Closed) } else select()
-        }, modifier = Modifier.width((maxWidth - revealWidth * fraction).coerceAtLeast(0.dp)).semantics {
+        }, modifier = Modifier.fillMaxWidth().offset { IntOffset(drag.requireOffset().roundToInt(), 0) }.semantics {
             selected = active
             customActions = buildList {
                 if (editable) add(CustomAccessibilityAction(settings) { configure(); true })

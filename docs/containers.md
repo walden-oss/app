@@ -1,6 +1,7 @@
 # Containers and first run
 
-Walden needs Android 14 or later on an ARM64 device. If you still have the older development app installed,
+Walden needs Android 14 or later. Chroot and the experimental launcher require ARM64.
+If you still have the older development app installed,
 its managed root filesystems and settings are in that app's Android storage.
 Import an original archive or link your existing external chroot in Walden.
 Android treats root, accessibility and Shizuku grants for Walden separately.
@@ -9,7 +10,7 @@ Android treats root, accessibility and Shizuku grants for Walden separately.
 
 | Source | What Walden does |
 | --- | --- |
-| Download a distribution | Downloads an ARM64 rootfs, verifies its SHA-256 and installs the base system. |
+| Download a distribution | Downloads a matching rootfs when the distribution publishes one, verifies its SHA-256 and installs the base system. |
 | Client presets | Installs a pinned base image followed by the chosen preset's packages and files. |
 | Import a local archive | Accepts root filesystems in tar, tar.gz, tar.xz or tar.bz2 format. |
 | Link an existing rootfs | Registers an existing directory below `/data/local/` and a non-root account already in its `/etc/passwd`. Requires Chroot. |
@@ -44,15 +45,15 @@ Settings are global by default. On a container row, swipe
 toward the leading edge or tap the action menu to open container settings.
 These overrides follow the container even after a reset.
 
-**Settings → Linux session → PRoot binary** lets you check the Termux ARM64
-repository, install an update, or import a compatible executable or Debian
+**Settings → Linux session → PRoot binary** lets you check the Termux repository
+for your ABI, install an update, or import a compatible executable or Debian
 package. Tap the installed version to use it for subsequent PRoot sessions.
 Walden keeps the built-in version available. Alternate builds must work with
 the loader and libraries bundled in the APK.
 
 **Settings → Linux session → QEMU user-mode** accepts a statically linked
-ARM64 Linux QEMU executable for x86-64, i686, ARMv7, or RISC-V 64. Import
-a rootfs archive for that architecture. Walden detects it from the guest
+Linux QEMU executable built for the device ABI. Import a rootfs archive
+for the QEMU target. Walden detects it from the guest
 shell and uses the built-in PRoot for the emulated session.
 
 The workspace badge runs checks for the shell, PTY, shared memory and

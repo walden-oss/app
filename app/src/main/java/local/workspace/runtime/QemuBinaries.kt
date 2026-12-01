@@ -49,7 +49,7 @@ internal class QemuBinaries(private val context: Context) {
         val bytes = requireNotNull(context.contentResolver.openInputStream(uri)).use {
             it.readNBytes(maximumBytes + 1)
         }
-        require(bytes.size <= maximumBytes && isStaticArm64(bytes)) { tr(R.string.qemu_invalid_binary) }
+        require(bytes.size <= maximumBytes && isStaticHostExecutable(bytes)) { tr(R.string.qemu_invalid_binary) }
         check(storage.isDirectory || storage.mkdir())
         val candidate = File.createTempFile("qemu-", "", storage)
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "qemu-check-").toFile()
@@ -86,14 +86,19 @@ internal class QemuBinaries(private val context: Context) {
         }
     }
 
-    private fun isStaticArm64(bytes: ByteArray): Boolean {
-        if (bytes.size < 64 || GuestArchitecture.identify(bytes) != GuestArchitecture.ARM64) return false
+    private fun isStaticHostExecutable(bytes: ByteArray): Boolean {
+        val host = GuestArchitecture.host
+        val elf64 = host.bits == 2
+        val headerSize = if (elf64) 64 else 52
+        val entrySize = if (elf64) 56 else 32
+        if (bytes.size < headerSize || GuestArchitecture.identify(bytes) != host) return false
         val elf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         if (elf.getShort(16).toInt() !in 2..3) return false
-        val offset = elf.getLong(32)
-        val size = elf.getShort(54).toInt() and 0xffff
-        val count = elf.getShort(56).toInt() and 0xffff
-        if (size < 56 || count == 0 || offset !in 64L..(bytes.size.toLong() - size.toLong() * count)) return false
+        val offset = if (elf64) elf.getLong(32) else elf.getInt(28).toLong() and 0xffffffffL
+        val size = elf.getShort(if (elf64) 54 else 42).toInt() and 0xffff
+        val count = elf.getShort(if (elf64) 56 else 44).toInt() and 0xffff
+        if (size < entrySize || count == 0 ||
+            offset !in headerSize.toLong()..(bytes.size.toLong() - size.toLong() * count)) return false
         return (0 until count).none { elf.getInt(offset.toInt() + it * size) == 3 }
     }
 

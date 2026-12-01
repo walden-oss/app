@@ -14,6 +14,7 @@ internal enum class RuntimeMode(private val caption: () -> String) {
 
     val label get() = caption()
     val rootless get() = this == PRoot || this == Experimental
+    val available get() = this == Auto || this == PRoot || GuestArchitecture.host == GuestArchitecture.ARM64
 }
 internal enum class DisplayPath(private val caption: () -> String) {
     DirectSurface({ tr(R.string.text_surfacecontrol_direct_output) }), Egl({ "EGL" }), Software({ tr(R.string.text_software_output) }), Headless({ tr(R.string.text_headless) }),
@@ -45,7 +46,7 @@ internal data class Distribution(val id: String, val name: String, val external:
     fun runtime(requested: RuntimeMode) = when {
         chrootOnly -> RuntimeMode.Chroot
         prootOnly -> RuntimeMode.PRoot
-        else -> runtimePin ?: requested
+        else -> (runtimePin ?: requested).takeIf(RuntimeMode::available) ?: RuntimeMode.PRoot
     }
 }
 

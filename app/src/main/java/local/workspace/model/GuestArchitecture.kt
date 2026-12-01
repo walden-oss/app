@@ -1,5 +1,7 @@
 package local.workspace.model
 
+import android.os.Build
+import android.os.Process
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -7,14 +9,25 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 
-internal enum class GuestArchitecture(val machine: Int, val bits: Int, val nameOnLinux: String, val emulator: String?) {
-    ARM64(183, 2, "aarch64", null),
-    ARM(40, 1, "armv7l", "arm"),
-    X86(3, 1, "i686", "i386"),
-    X86_64(62, 2, "x86_64", "x86_64"),
-    RISCV64(243, 2, "riscv64", "riscv64");
+internal enum class GuestArchitecture(
+    val machine: Int, val bits: Int, val nameOnLinux: String, private val qemuTarget: String,
+    val androidAbi: String?, val termuxArch: String?,
+) {
+    ARM64(183, 2, "aarch64", "aarch64", "arm64-v8a", "aarch64"),
+    ARM(40, 1, "armv7l", "arm", "armeabi-v7a", "arm"),
+    X86(3, 1, "i686", "i386", "x86", "i686"),
+    X86_64(62, 2, "x86_64", "x86_64", "x86_64", "x86_64"),
+    RISCV64(243, 2, "riscv64", "riscv64", null, null);
+
+    val emulator get() = qemuTarget.takeUnless { this == host }
 
     companion object {
+        val host: GuestArchitecture by lazy {
+            val abis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
+            abis.firstNotNullOfOrNull { abi -> entries.firstOrNull { it.androidAbi == abi } }
+                ?: error("Unsupported Android ABI")
+        }
+
         fun detect(rootfs: File): GuestArchitecture? = sequenceOf("/bin/sh", "/usr/bin/sh", "/bin/bash", "/usr/bin/bash")
             .mapNotNull { path -> guestFile(rootfs.toPath(), path) }
             .mapNotNull { path -> runCatching { Files.newInputStream(path).use { it.readNBytes(64) } }.getOrNull() }

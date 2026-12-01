@@ -43,9 +43,12 @@ internal interface GuestEngine {
 internal class ChrootEngine(private val context: Context) : GuestEngine {
     override val mode = RuntimeMode.Chroot
 
-    fun requireSuperuser(): String = listOf("/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su")
-        .firstOrNull { File(it).canExecute() }
-        ?: error(tr(R.string.container_chroot_requires_root))
+    fun requireSuperuser(): String {
+        check(mode.available) { tr(R.string.workspace_runtime_arm64_only) }
+        return listOf("/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su")
+            .firstOrNull { File(it).canExecute() }
+            ?: error(tr(R.string.container_chroot_requires_root))
+    }
 
     private fun command(id: String, arguments: List<String>): String {
         val runner = File(context.applicationInfo.nativeLibraryDir, "libworkspace_isolate.so")
@@ -151,6 +154,7 @@ internal class RootlessEngine(
     override fun provision(request: SessionRequest, tty: Boolean): ProcessBuilder = build(request, interactive = tty)
 
     private fun build(request: SessionRequest, interactive: Boolean): ProcessBuilder {
+        check(mode.available) { tr(R.string.workspace_runtime_arm64_only) }
         require(!request.distribution.chrootOnly) { tr(R.string.text_this_root_filesystem_supports_chroot_only) }
         val bin = File(context.applicationInfo.nativeLibraryDir)
         val account = request.account.takeUnless { request.admin }

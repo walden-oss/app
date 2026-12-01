@@ -2,32 +2,58 @@
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
-out=$1/arm64-v8a
 ndk=$2
 app_package=$4
+abi=${5:-arm64-v8a}
+variant=${6:-debug}
+compile_flags=(-O2)
+link_flags=()
+case "$variant" in
+    debug) ;;
+    release)
+        compile_flags=(-O3 -DNDEBUG -ffunction-sections -fdata-sections -flto=thin)
+        link_flags=(-flto=thin -Wl,--gc-sections)
+        ;;
+    *) echo "Unsupported native build variant: $variant" >&2; exit 2 ;;
+esac
+case "$abi" in
+    arm64-v8a)   target=aarch64-linux-android; host=$target ;;
+    armeabi-v7a) target=armv7a-linux-androideabi; host=arm-linux-androideabi ;;
+    x86)         target=i686-linux-android; host=$target ;;
+    x86_64)      target=x86_64-linux-android; host=$target ;;
+    *) echo "Unsupported Android ABI: $abi" >&2; exit 2 ;;
+esac
+out=$1/$abi
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 : "${sdk:?Android SDK path is required}"
-compiler="$sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang"
+toolchain="$sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+compiler="$toolchain/${target}34-clang"
+cxx="$toolchain/${target}34-clang++"
 
 mkdir -p "$out"
-"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -pie -Wl,-z,relro,-z,now \
-    "-DWORKSPACE_PACKAGE_ID=\"$app_package\"" \
-    "$repo/app/src/main/cpp/isolate.c" "$repo/app/src/main/cpp/shm_bridge.c" \
-    "$repo/app/src/main/cpp/proc_view.c" -o "$out/libworkspace_isolate.so"
-"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -shared -fPIC -ffreestanding -fno-stack-protector -nostdlib \
-    "$repo/app/src/main/cpp/guest_exe.c" -o "$out/libworkspace_guest_exe.so"
+native="$repo/app/src/main/cpp/rootless"
+# These launchers implement ARM64-specific ptrace and seccomp behavior.
+if [[ $abi == arm64-v8a ]]; then
+    "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -pie -Wl,-z,relro,-z,now \
+        "-DWORKSPACE_PACKAGE_ID=\"$app_package\"" \
+        "$repo/app/src/main/cpp/isolate.c" "$repo/app/src/main/cpp/shm_bridge.c" \
+        "$repo/app/src/main/cpp/proc_view.c" -o "$out/libworkspace_isolate.so"
+    "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -ffreestanding -fno-stack-protector -nostdlib \
+        "$repo/app/src/main/cpp/guest_exe.c" -o "$out/libworkspace_guest_exe.so"
 
+    "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -fPIE -pie -Wl,-z,relro,-z,now \
+        "$native/supervisor.c" "$native/syscalls.c" "$native/path.c" "$native/exec.c" "$native/proc.c" "$native/links.c" \
+        "$native/archive_links.c" "$native/portable_links.c" "$native/ipc.c" "$native/queues.c" \
+        -o "$out/libwalden_rootless.so"
+    "$compiler" -std=c17 -Wall -Wextra -Werror -O2 -fPIE -ffreestanding -fno-stack-protector -nostdlib \
+        -Wl,--no-dynamic-linker,-e,_start -pie "$native/loader.c" -o "$out/libwalden_elf.so"
+fi
+"$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -pie -DWALDEN_ARCHIVE_LINKS_STANDALONE \
+    "$native/archive_links.c" "$native/portable_links.c" -o "$out/libworkspace_archive_links.so"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-native="$repo/app/src/main/cpp/rootless"
-"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -fPIE -pie -Wl,-z,relro,-z,now \
-    "$native/supervisor.c" "$native/syscalls.c" "$native/path.c" "$native/exec.c" "$native/proc.c" "$native/links.c" \
-    "$native/portable_links.c" "$native/ipc.c" "$native/queues.c" \
-    -o "$out/libwalden_rootless.so"
-"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -fPIE -ffreestanding -fno-stack-protector -nostdlib \
-    -Wl,--no-dynamic-linker,-e,_start -pie "$native/loader.c" -o "$out/libwalden_elf.so"
 rm -f -- "$out/libandroid-support.so" "$out/libffi.so"
-bash "$repo/scripts/build-proot.sh" "$compiler" "$out" "$3" "$stage"
+bash "$repo/scripts/build-proot.sh" "$compiler" "$out" "$3" "$stage" "$abi"
 
 fetch_source() {
     curl -fsSL --retry 2 "$1" -o "$stage/$2"
@@ -41,11 +67,10 @@ tar -xzf "$stage/libffi.tar.gz" -C "$stage"
 tar -xJf "$stage/wayland.tar.xz" -C "$stage"
 ffi="$stage/libffi-3.8.0"
 wayland="$stage/wayland-1.26.0"
-toolchain=$(dirname "$compiler")
 (
     cd "$ffi"
     CC="$compiler" AR="$toolchain/llvm-ar" RANLIB="$toolchain/llvm-ranlib" CFLAGS="-O2 -fPIC" \
-        ./configure --host=aarch64-linux-android --disable-shared --enable-static --disable-docs \
+        ./configure --host="$host" --disable-shared --enable-static --disable-docs \
         --disable-multi-os-directory --prefix="$stage/ffi-installed" > "$stage/ffi-configure.log"
     make -j2 install > "$stage/ffi-make.log"
 )
@@ -77,7 +102,7 @@ core="$wayland/protocol/wayland.xml"
 "$scanner" server-header "$core" "$stage/wayland-server-protocol.h"
 "$scanner" server-header -c "$core" "$stage/wayland-server-protocol-core.h"
 "$scanner" public-code "$core" "$stage/wayland-protocol.c"
-"$compiler" -O2 -shared -fPIC -fvisibility=hidden -include "$stage/config.h" \
+"$compiler" "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -fvisibility=hidden -include "$stage/config.h" \
     -I"$stage" -I"$wayland/src" -I"$stage/ffi-installed/include" \
     "$wayland/src/connection.c" "$wayland/src/wayland-os.c" "$wayland/src/wayland-util.c" \
     "$wayland/src/wayland-server.c" "$wayland/src/wayland-shm.c" "$wayland/src/event-loop.c" \
@@ -87,12 +112,11 @@ mkdir -p "$3"
 install -m 644 "$ffi/LICENSE" "$3/libffi-LICENSE"
 install -m 644 "$wayland/COPYING" "$3/wayland-LICENSE"
 
-cxx="$sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++"
-"$cxx" -std=c++20 -Wall -Wextra -Werror -O2 -shared -fPIC -static-libstdc++ \
+"$cxx" -std=c++20 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ \
     "$repo/app/src/main/cpp/display.cpp" "$repo/app/src/main/cpp/vulkan_display.cpp" "$repo/app/src/main/cpp/vulkan_ahb.cpp" \
     -landroid -lnativewindow -lEGL -lGLESv2 -lvulkan -ldl \
     -o "$out/libworkspace_display.so"
-"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -pie \
+"$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -pie \
     "$repo/app/src/main/cpp/terminal.c" -o "$out/libworkspace_pty.so"
 
 curl -fsSL --retry 2 'https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz' -o "$stage/libvterm.tar.gz"
@@ -101,10 +125,10 @@ tar -xzf "$stage/libvterm.tar.gz" -C "$stage"
 vterm="$stage/libvterm-0.3.3"
 patch -s -d "$vterm" -p1 < "$repo/scripts/libvterm-csi-leaders.patch"
 for source in "$vterm"/src/*.c; do
-    "$compiler" -std=c99 -D_GNU_SOURCE -O2 -fPIC -I"$vterm/include" -I"$vterm/src" \
+    "$compiler" -std=c99 -D_GNU_SOURCE "${compile_flags[@]}" -fPIC -I"$vterm/include" -I"$vterm/src" \
         -c "$source" -o "$stage/libvterm-$(basename "$source" .c).o"
 done
-"$cxx" -std=c++20 -O2 -shared -fPIC -static-libstdc++ -I"$vterm/include" \
+"$cxx" -std=c++20 "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ -I"$vterm/include" \
     "$repo/app/src/main/cpp/terminal_screen.cpp" "$stage"/libvterm-*.o -o "$out/libworkspace_terminal.so"
 mkdir -p "$3"
 install -m 644 "$vterm/LICENSE" "$3/libvterm-LICENSE"
@@ -122,7 +146,7 @@ text_input="$protocols/unstable/text-input/text-input-unstable-v3.xml"
 "$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/xdg-shell.c" -o "$stage/xdg-shell.o"
 "$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/text-input-v3.c" -o "$stage/text-input-v3.o"
 "$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/linux-dmabuf.c" -o "$stage/linux-dmabuf.o"
-"$cxx" -std=c++20 -Wall -Wextra -Werror -O2 -shared -fPIC -static-libstdc++ \
+"$cxx" -std=c++20 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ \
     -I"$wayland/src" -I"$stage" "$repo/app/src/main/cpp/wayland_host.cpp" "$repo/app/src/main/cpp/wayland_ahb.cpp" \
     "$repo/app/src/main/cpp/wayland_memory.cpp" \
     "$stage/xdg-shell.o" "$stage/text-input-v3.o" "$stage/linux-dmabuf.o" -L"$out" -lwayland-server -landroid -lnativewindow -ldl -llog \
@@ -161,3 +185,7 @@ with ZipFile(argv[2], "w", ZIP_DEFLATED, strict_timestamps=False) as binary:
         binary.write(file, file.relative_to(source))
 PY
 install -m 644 "$stage/msgpack-1.1.2/COPYING" "$3/msgpack-LICENSE"
+
+if [[ $variant == release ]]; then
+    "$toolchain/llvm-strip" --strip-unneeded "$out/"*.so
+fi

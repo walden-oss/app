@@ -5,9 +5,9 @@
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 
 <p align="center">
-  <a href=".github/workflows/build.yml"><img src="https://img.shields.io/badge/CI-Android%20build-5856D6?style=for-the-badge" alt="构建流程"></a>
+  <a href=".github/workflows/dev.yml"><img src="https://img.shields.io/badge/CI-Android%20build-5856D6?style=for-the-badge" alt="构建流程"></a>
   <img src="https://img.shields.io/badge/Android-14%2B-3DDC84?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Android 14 及以上">
-  <img src="https://img.shields.io/badge/ABI-arm64--v8a-5865F2?style=for-the-badge" alt="ARM64">
+  <img src="https://img.shields.io/badge/ABI-4%20targets-5865F2?style=for-the-badge" alt="ARM64、ARMv7、x86 和 x86-64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0--or--later-blue?style=for-the-badge" alt="GPL-2.0-or-later"></a>
 </p>
 
@@ -18,18 +18,19 @@ Walden 在 Android 上运行 Linux 终端和 Wayland 应用。可以从最小镜
 
 ## 功能
 
-- 在同一份托管 rootfs 上使用免 root 的 PRoot 或经授权的 Chroot。
-  支持下载 ARM64 镜像、导入本地归档、连接已有 Chroot。
+- 使用免 root 的 PRoot，ARM64 设备也可使用经授权的 Chroot。
+  支持下载本机架构镜像、导入本地归档、连接已有 Chroot。
 - 通过声明式预设安装软件包、写入容器配置，并在首页添加启动按钮。
 - 运行 Wayland 桌面或单个应用，可调分辨率、方向、刷新率、触控和实体键盘映射。
 - 内置 256 色终端和可选的 Android 设备桥接。显示与驱动实验可从独立的调试页启动。
 
 ## 快速开始
 
-1. 从仓库的 Actions 页面找到成功的 **Build Workspace APK** 构建并
-   下载调试 APK，或参照[开发文档](docs/development.md)自行构建。
-   设备需运行 Android 14 或更新版本，架构为 ARM64。
-2. 打开「容器 → 客户端预设」，选择「Fedora 45 · Niri」。只需终端时，选择「下载发行版」。
+1. 从仓库的 Actions 页面找到成功的 **Dev** 构建并
+   下载对应设备架构的调试 APK 或 universal APK，也可参照[开发文档](docs/development.md)自行构建。
+   设备需运行 Android 14 或更新版本。
+2. 在 ARM64 设备上可用「容器 → 客户端预设 → Fedora 45 · Niri」安装桌面。
+   选择「下载发行版」可安装本机架构的 Shell 环境。
 3. 选中容器后回到工作台。点「Niri」进入桌面，或点「启动终端」进入 Shell。
    点击就绪状态可以查看每项检查。
 

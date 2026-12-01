@@ -1,0 +1,24 @@
+name: Android toolchain
+description: Set up the SDK, NDK, Gradle and native Android build dependencies.
+runs:
+  using: composite
+  steps:
+    - name: Install native build packages
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential dpkg-dev gawk libexpat1-dev libxkbcommon0 patch patchelf \
+          python3 wayland-protocols xkb-data xz-utils
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: '17'
+    - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      with:
+        gradle-version: '9.4.1'
+    - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      with:
+        log-accepted-android-sdk-licenses: 'false'
+        packages: platforms;android-37.0 build-tools;36.0.0 ndk;29.0.14206865

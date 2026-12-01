@@ -47,6 +47,7 @@ import local.workspace.R
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
 import local.workspace.model.Distribution
+import local.workspace.model.GuestArchitecture
 import local.workspace.preset.GuestAction
 import local.workspace.preset.GuestActionKind
 import local.workspace.preset.GuestCommand
@@ -374,7 +375,8 @@ private fun RootfsRecipeEditor(distribution: Distribution, recipe: GuestRecipe, 
         val rootfs = if (values[2].isBlank()) null else {
             val (distro, version, url, sha, size) = values
             val sourceJson = JSONObject().put("source", distro.trim()).put("version", version.trim())
-                .put("architecture", "aarch64").put("url", url.trim()).put("sha256", sha.trim().lowercase())
+                .put("architecture", (recipe.rootfs?.architecture ?: distribution.architecture ?: GuestArchitecture.host).nameOnLinux)
+                .put("url", url.trim()).put("sha256", sha.trim().lowercase())
                 .put("size", size.trim().toLong()).put("redirectHosts", JSONArray(values[5].trimmedLines()))
             decodeRecipeRootfs(sourceJson, distribution.name)
         }

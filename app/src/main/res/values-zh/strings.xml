@@ -20,7 +20,8 @@
     <string name="workspace_admin_terminal">管理终端</string>
     <string name="workspace_resolution_width">宽</string>
     <string name="workspace_resolution_height">高</string>
-    <string name="workspace_rootfs_no_arm64">没有可用的 ARM64 根文件系统</string>
+    <string name="workspace_rootfs_unavailable_arch">此架构没有可用的根文件系统</string>
+    <string name="workspace_runtime_arm64_only">此运行方式需要 ARM64 版 Walden。</string>
     <string name="workspace_rootfs_catalog_error">无法加载根文件系统目录</string>
     <string name="workspace_rootfs_install_error">无法安装根文件系统</string>
     <string name="workspace_rootfs_archive_limit">归档超出预期大小</string>

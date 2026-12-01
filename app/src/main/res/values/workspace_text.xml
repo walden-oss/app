@@ -5,7 +5,7 @@
     <string name="text_0_follows_the_refresh_rate">0 follows the refresh rate</string>
     <string name="text_direct_ahb_output">Direct AHB output</string>
     <string name="text_ansi_104_key_layout">ANSI 104-key layout</string>
-    <string name="text_arm64_minimal_root_filesystem">ARM64 · Minimal root filesystem</string>
+    <string name="text_arch_minimal_root_filesystem">%1$s minimal root filesystem</string>
     <string name="text_android_vulkan_ahb_direct_output">Android Vulkan AHB direct output</string>
     <string name="text_android_display_mode_id">Android display mode ID</string>
     <string name="text_invalid_android_display_mode_or_test_duration">Invalid Android display mode or test duration</string>
@@ -426,11 +426,11 @@
     <string name="proot_check_update">Check for Termux updates</string>
     <string name="proot_install_release">Install %1$s</string>
     <string name="proot_import_binary">Import binary</string>
-    <string name="proot_import_notice">Select an Android ARM64 Termux PRoot executable or package from a source you trust. Walden runs it with the app’s permissions to check compatibility.</string>
+    <string name="proot_import_notice">Select a Termux PRoot executable or package for your Android device ABI from a source you trust. Walden runs it with the app’s permissions to check compatibility.</string>
     <string name="proot_release_missing">PRoot is missing from the Termux package index.</string>
     <string name="proot_http_error">Termux repository returned HTTP %1$d.</string>
     <string name="proot_invalid_package">The PRoot package could not be verified or read.</string>
-    <string name="proot_invalid_binary">This file is not a compatible Android ARM64 PRoot executable.</string>
+    <string name="proot_invalid_binary">This PRoot executable is incompatible with the device ABI.</string>
     <string name="proot_missing_features">This binary lacks the Termux PRoot options required by Walden.</string>
     <string name="proot_invalid_signature">The Termux repository signature could not be verified.</string>
     <string name="proot_redirect_ports">Redirect privileged ports</string>
@@ -438,7 +438,7 @@
     <string name="qemu_title">QEMU user-mode</string>
     <string name="qemu_guest_arch">Guest architecture</string>
     <string name="qemu_import">Import static emulator</string>
-    <string name="qemu_invalid_binary">Select a trusted statically linked ARM64 Linux QEMU executable.</string>
+    <string name="qemu_invalid_binary">Select a trusted statically linked Linux QEMU executable for this device architecture.</string>
     <string name="qemu_wrong_target">This QEMU executable does not emulate %1$s.</string>
     <string name="qemu_builtin_required">This architecture uses the built-in PRoot with QEMU.</string>
     <string name="qemu_missing">Import a QEMU emulator for %1$s from Linux session settings.</string>

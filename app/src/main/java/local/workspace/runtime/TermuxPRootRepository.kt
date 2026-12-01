@@ -2,6 +2,7 @@ package local.workspace.runtime
 
 import android.content.Context
 import local.workspace.R
+import local.workspace.model.GuestArchitecture
 import local.workspace.tr
 import org.bouncycastle.bcpg.HashAlgorithmTags
 import org.bouncycastle.openpgp.PGPObjectFactory
@@ -23,7 +24,8 @@ internal class TermuxPRootRepository(private val context: Context) {
         val release = repository("dists/stable/Release") { it.bounded(256 * 1024) }
         val signature = repository("dists/stable/Release.gpg") { it.bounded(64 * 1024) }
         verifyRelease(release, signature)
-        val compressedPath = "main/binary-aarch64/Packages.gz"
+        val architecture = checkNotNull(GuestArchitecture.host.termuxArch)
+        val compressedPath = "main/binary-$architecture/Packages.gz"
         val compressed = release.decodeToString().substringAfter("\nSHA256:\n", "").lineSequence()
             .takeWhile { it.startsWith(' ') }.map { it.trim().split(Regex("\\s+")) }
             .firstOrNull { it.size == 3 && it.last() == compressedPath }
@@ -41,8 +43,8 @@ internal class TermuxPRootRepository(private val context: Context) {
         val path = fields.getValue("Filename")
         val bytes = fields.getValue("Size").toInt()
         val sha256 = fields.getValue("SHA256")
-        require(fields["Architecture"] == "aarch64" &&
-            path.matches(Regex("""pool/main/p/proot/proot_[A-Za-z0-9.+~%_-]+_aarch64\.deb""")) &&
+        require(fields["Architecture"] == architecture &&
+            path.matches(Regex("""pool/main/p/proot/proot_[A-Za-z0-9.+~%_-]+_${architecture}\.deb""")) &&
             bytes in 1..prootBinaryLimit && sha256.matches(Regex("[0-9a-f]{64}"))) {
             tr(R.string.proot_invalid_package)
         }

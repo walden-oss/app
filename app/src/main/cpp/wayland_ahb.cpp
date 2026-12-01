@@ -24,8 +24,8 @@ struct NativeAllocation {
     int data[0];
 };
 struct Key {
-    dev_t device;
-    ino_t inode;
+    uint64_t device;
+    uint64_t inode;
     bool operator==(const Key&) const = default;
 };
 

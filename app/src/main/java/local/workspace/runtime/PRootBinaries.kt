@@ -5,6 +5,7 @@ import android.net.Uri
 import android.system.Os
 import android.util.AtomicFile
 import local.workspace.R
+import local.workspace.model.GuestArchitecture
 import local.workspace.tr
 import org.apache.commons.compress.archivers.ar.ArArchiveInputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -38,7 +39,9 @@ internal data class PRootExecutable(
 internal class PRootBinaries(private val context: Context) {
     private val repository = TermuxPRootRepository(context)
     private val native = File(context.applicationInfo.nativeLibraryDir)
-    private val storage = File(context.filesDir, "host-proot")
+    private val host = GuestArchitecture.host
+    private val storage = File(context.filesDir,
+        if (host == GuestArchitecture.ARM64) "host-proot" else "host-proot-${host.nameOnLinux}")
     private val preferences = context.getSharedPreferences("host-proot", Context.MODE_PRIVATE)
     private val versionPattern = Regex("""\b\d+\.\d+\.\d+(?:[.\w+-]*)""")
     private val nativeBinary = File(native, "libworkspace_proot.so")
@@ -78,7 +81,8 @@ internal class PRootBinaries(private val context: Context) {
                 Os.symlink(bundled.path, talloc.path)
             }
         }
-        return PRootExecutable(listOf("/system/bin/linker64", binary.path), "${dependencies.path}:${native.path}",
+        val linker = if (host.bits == 2) "/system/bin/linker64" else "/system/bin/linker"
+        return PRootExecutable(listOf(linker, binary.path), "${dependencies.path}:${native.path}",
             File(native, "libworkspace_proot_links.so").path)
     }
 
@@ -95,11 +99,11 @@ internal class PRootBinaries(private val context: Context) {
     }
 
     private fun install(source: PRootSource, bytes: ByteArray, packageVersion: String? = null) {
-        require(bytes.size >= 64 && bytes.take(6) == listOf<Byte>(127, 69, 76, 70, 2, 1)) {
+        require(GuestArchitecture.identify(bytes) == host) {
             tr(R.string.proot_invalid_binary)
         }
         val elf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        require(elf.getShort(16).toInt() == 3 && elf.getShort(18).toInt() == 183) {
+        require(elf.getShort(16).toInt() == 3) {
             tr(R.string.proot_invalid_binary)
         }
         check(storage.isDirectory || storage.mkdir())

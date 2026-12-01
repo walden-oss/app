@@ -6,6 +6,30 @@ compiler=$1
 out=$2
 assets=$3
 stage=$4/proot-build
+abi=${5:-arm64-v8a}
+case "$abi" in
+    arm64-v8a)
+        package_arch=aarch64
+        talloc_sha=556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7
+        shmem_sha=0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
+        ;;
+    armeabi-v7a)
+        package_arch=arm
+        talloc_sha=98ace4f1fcbb04b75e859a12b689a9ae4ac91ff8fd34ab221e5359c95ba47f52
+        shmem_sha=5832fd11dca9be2a288dd8fbc2b2799b289c812c7a8764f1f8234c425aa64ce5
+        ;;
+    x86)
+        package_arch=i686
+        talloc_sha=7994c6c6ec74a117630f5e8e88273bd701c4e475e638b69826879a32916f5e64
+        shmem_sha=e9ccecee1aeed7dd70ac93bf44a6ba1bf6d4cb9559aabeb086acdc89accb4ba4
+        ;;
+    x86_64)
+        package_arch=x86_64
+        talloc_sha=b8c6d95f20075dc1f9ec6573575b2444e8d526e48e0d8d6d5cf4e071e6e06530
+        shmem_sha=ffa9e4c87467b158b148d0ff92dda796aa038276c2075af3269cdcdb06f25797
+        ;;
+    *) echo "Unsupported Android ABI: $abi" >&2; exit 2 ;;
+esac
 mkdir -p "$stage" "$assets"
 toolchain=$(dirname "$compiler")
 mirror=${WORKSPACE_PACKAGE_MIRROR:-https://packages.termux.dev/apt/termux-main}
@@ -17,10 +41,8 @@ download() {
 
 download https://codeload.github.com/termux/proot/zip/refs/tags/v5.1.107.102 proot.zip \
     30d12a6e2cc4147123756ff58edea262d3083bbc238c12d0ab9b39e3d1c40852
-download "$mirror/pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb" libtalloc.deb \
-    556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7
-download "$mirror/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb" libandroid-shmem.deb \
-    0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
+download "$mirror/pool/main/libt/libtalloc/libtalloc_2.5.0_${package_arch}.deb" libtalloc.deb "$talloc_sha"
+download "$mirror/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_${package_arch}.deb" libandroid-shmem.deb "$shmem_sha"
 download https://www.samba.org/ftp/talloc/talloc-2.5.0.tar.gz talloc-2.5.0.tar.gz \
     912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007
 download https://codeload.github.com/termux/libandroid-shmem/tar.gz/refs/tags/v0.7 libandroid-shmem-0.7.tar.gz \
@@ -49,7 +71,7 @@ patchelf --replace-needed libtalloc.so.2 libworkspace_talloc.so "$out/libworkspa
 for library in libworkspace_proot.so libworkspace_talloc.so libandroid-shmem.so; do
     patchelf --set-rpath '$ORIGIN' "$out/$library"
 done
-"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -fPIE -ffreestanding -fno-stack-protector -nostdlib \
+"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -fPIE -fomit-frame-pointer -ffreestanding -fno-stack-protector -nostdlib \
     -Wl,--no-dynamic-linker,-e,_start -pie "$repo/app/src/main/cpp/proot_probe.c" -o "$out/libworkspace_proot_probe.so"
 "$compiler" -std=c17 -Wall -Wextra -Werror -O2 -shared -fPIC     "$repo/app/src/main/cpp/proot_links.c" -o "$out/libworkspace_proot_links.so"
 install -m 644 "$source/COPYING" "$assets/proot-COPYING"

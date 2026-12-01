@@ -18,7 +18,8 @@ import local.workspace.model.RuntimeMode
 import local.workspace.tr
 
 internal fun RuntimeMode.detail() = tr(when (this) {
-    RuntimeMode.Auto -> R.string.text_starts_with_chroot_and_falls_back_to_proot
+    RuntimeMode.Auto -> if (RuntimeMode.Chroot.available) R.string.text_starts_with_chroot_and_falls_back_to_proot
+        else R.string.text_runs_with_the_android_app_s_credentials
     RuntimeMode.Chroot -> R.string.text_starts_an_isolated_mount_namespace_with_authorized_root
     RuntimeMode.PRoot -> R.string.text_runs_with_the_android_app_s_credentials
     RuntimeMode.Experimental -> R.string.workspace_runtime_experimental_description
@@ -37,7 +38,7 @@ internal fun RuntimePicker(
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wide = maxWidth >= (410 * LocalDensity.current.fontScale).dp
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                for (options in RuntimeMode.entries.chunked(if (wide) 4 else 2)) {
+                for (options in RuntimeMode.entries.filter(RuntimeMode::available).chunked(if (wide) 4 else 2)) {
                     ChoiceGroup(options, selected, choose) { mode -> Text(mode.label) }
                 }
             }

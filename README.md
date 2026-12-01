@@ -5,9 +5,9 @@
 <p align="center">English · <a href="README_zh.md">简体中文</a></p>
 
 <p align="center">
-  <a href=".github/workflows/build.yml"><img src="https://img.shields.io/badge/CI-Android%20build-5856D6?style=for-the-badge" alt="Build workflow"></a>
+  <a href=".github/workflows/dev.yml"><img src="https://img.shields.io/badge/CI-Android%20build-5856D6?style=for-the-badge" alt="Build workflow"></a>
   <img src="https://img.shields.io/badge/Android-14%2B-3DDC84?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Android 14 and newer">
-  <img src="https://img.shields.io/badge/ABI-arm64--v8a-5865F2?style=for-the-badge" alt="ARM64">
+  <img src="https://img.shields.io/badge/ABI-4%20targets-5865F2?style=for-the-badge" alt="ARM64, ARMv7, x86 and x86-64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0--or--later-blue?style=for-the-badge" alt="GPL-2.0-or-later"></a>
 </p>
 
@@ -20,8 +20,8 @@ minimal root filesystem, use a desktop preset, or link an existing chroot.
 ## Features
 
 - Run managed Linux root filesystems with rootless PRoot or an authorized
-  Chroot. Choose an ARM64 image, import a tarball,
-  or link an existing chroot.
+  Chroot on ARM64. Download a native image, import a tarball, or link an
+  existing chroot.
 - Install a desktop from a declarative preset. A preset can install packages,
   place files inside the container and add its own launch buttons.
 - Run a Wayland desktop or a single app with configurable display size,
@@ -31,11 +31,11 @@ minimal root filesystem, use a desktop preset, or link an existing chroot.
 
 ## Quickstart
 
-1. Download the debug APK from a successful **Build Workspace APK** run in the repository’s Actions tab
-   or [build it locally](docs/development.md). Install it on a 64-bit ARM
-   device running Android 14 or later.
-2. Open **Containers → Guest preset** and select **Fedora 45 · Niri**. For a
-   shell-only setup, choose **Download a distribution** instead.
+1. Download a debug APK from a successful **Dev** run in the repository’s Actions tab
+   or [build it locally](docs/development.md). Choose the APK for your
+   device or use the universal APK. Walden requires Android 14 or later.
+2. On ARM64, use **Containers → Guest preset → Fedora 45 · Niri** to install
+   a desktop. Use **Download a distribution** to start with a native shell.
 3. Select the container and return to **Workspace**. Use the preset's **Niri**
    button for the desktop, or **Open terminal** for a shell. Tap the readiness
    badge to see what was checked.

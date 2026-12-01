@@ -1,6 +1,7 @@
 package local.workspace.store
 
 import local.workspace.R
+import local.workspace.model.GuestArchitecture
 import local.workspace.tr
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,27 +33,37 @@ internal enum class RootfsSource(val id: String, val label: String, val host: St
 
 internal data class RootfsRelease(
     val distroId: String, val label: String, val version: String, val url: String, val digest: String, val size: Long?,
-    val hosts: Set<String>,
+    val hosts: Set<String>, val architecture: GuestArchitecture = GuestArchitecture.ARM64,
 ) {
     constructor(source: RootfsSource, version: String, url: String, digest: String, size: Long?) :
-        this(source.id, source.label, version, url, digest, size, source.hosts)
+        this(source.id, source.label, version, url, digest, size, source.hosts, GuestArchitecture.host)
 
     val name get() = "$label $version"
     fun encode() = JSONObject().put("distro", distroId).put("label", label).put("version", version)
         .put("url", url).put("digest", digest).put("size", size).put("hosts", JSONArray(hosts.toList()))
+        .put("architecture", architecture.nameOnLinux)
 
     companion object {
         fun decode(json: JSONObject): RootfsRelease {
             val hosts = json.getJSONArray("hosts")
             return RootfsRelease(json.getString("distro"), json.getString("label"), json.getString("version"),
                 json.getString("url"), json.getString("digest"), json.optLong("size").takeIf { it > 0 },
-                List(hosts.length()) { hosts.getString(it) }.toSet())
+                List(hosts.length()) { hosts.getString(it) }.toSet(),
+                GuestArchitecture.entries.first { it.nameOnLinux == json.optString("architecture", "aarch64") })
         }
     }
 }
 
 internal class RootfsDepot {
     private var streamProducts: JSONObject? = null
+    private val native = GuestArchitecture.host
+    private val debianArch = when (native) {
+        GuestArchitecture.ARM64 -> "arm64"
+        GuestArchitecture.ARM -> "armhf"
+        GuestArchitecture.X86 -> "i386"
+        GuestArchitecture.X86_64 -> "amd64"
+        GuestArchitecture.RISCV64 -> "riscv64"
+    }
 
     fun catalog(source: RootfsSource, refresh: Boolean = false): List<RootfsRelease> = when (source) {
         RootfsSource.Alpine -> alpine()
@@ -157,10 +168,15 @@ internal class RootfsDepot {
     private fun alpine(): List<RootfsRelease> {
         val source = RootfsSource.Alpine
         val host = "https://${source.host}/alpine"
+        val arch = when (native) {
+            GuestArchitecture.ARM -> "armv7"
+            GuestArchitecture.X86 -> "x86"
+            else -> native.nameOnLinux
+        }
         fun branch(name: String): RootfsRelease {
-            val base = "$host/$name/releases/aarch64/"
-            val archive = Regex("(?m)^  file: (alpine-minirootfs-([0-9]+\\.[0-9]+\\.[0-9]+)-aarch64\\.tar\\.gz)$")
-                .find(text(source, base + "latest-releases.yaml")) ?: error(tr(R.string.workspace_rootfs_no_arm64))
+            val base = "$host/$name/releases/$arch/"
+            val archive = Regex("""(?m)^  file: (alpine-minirootfs-([0-9]+\.[0-9]+\.[0-9]+)-$arch\.tar\.gz)$""")
+                .find(text(source, base + "latest-releases.yaml")) ?: error(tr(R.string.workspace_rootfs_unavailable_arch))
             val file = archive.groupValues[1]
             val checksum = checksumPattern.find(text(source, base + file + ".sha256"))?.value
                 ?: error(tr(R.string.workspace_rootfs_checksum))
@@ -174,11 +190,12 @@ internal class RootfsDepot {
     }
 
     private fun ubuntu(): List<RootfsRelease> {
+        if (native == GuestArchitecture.X86) return emptyList()
         val source = RootfsSource.Ubuntu
         val index = "https://${source.host}/ubuntu-base/releases/"
         val versions = Regex("href=\"([0-9]{2}\\.04)/\"").findAll(text(source, index))
             .map { it.groupValues[1] }.distinct().sortedDescending().take(3).toList()
-        val checksum = Regex("(?m)^([a-f0-9]{64}) +\\*?(ubuntu-base-([0-9.]+)-base-arm64\\.tar\\.gz)$")
+        val checksum = Regex("""(?m)^([a-f0-9]{64}) +\*?(ubuntu-base-([0-9.]+)-base-$debianArch\.tar\.gz)$""")
         return versions.mapNotNull { version ->
             optional {
                 val base = "$index$version/release/"
@@ -192,6 +209,7 @@ internal class RootfsDepot {
     private fun void(): List<RootfsRelease> {
         val source = RootfsSource.Void
         val base = "https://${source.host}/live/"
+        val voidChecksum = Regex("""(?m)^SHA256 \((void-${native.nameOnLinux}(-musl)?-ROOTFS-([0-9]{8})\.tar\.xz)\) = ([a-f0-9]{64})[ \t]*$""")
         val archives = voidChecksum.findAll(text(source, base + "current/sha256sum.txt")).toList()
         return listOf("", "-musl").mapNotNull { suffix ->
             val entry = archives.filter { it.groupValues[2] == suffix }.maxByOrNull { it.groupValues[3] }
@@ -224,13 +242,13 @@ internal class RootfsDepot {
             else -> error("Linux Containers source required")
         }
         return releases.mapNotNull { release ->
-            val product = products.optJSONObject("${source.id}:$release:arm64:default") ?: return@mapNotNull null
-            if (product.optString("arch") != "arm64" || product.optString("variant") != "default") return@mapNotNull null
+            val product = products.optJSONObject("${source.id}:$release:$debianArch:default") ?: return@mapNotNull null
+            if (product.optString("arch") != debianArch || product.optString("variant") != "default") return@mapNotNull null
             val builds = product.optJSONObject("versions") ?: return@mapNotNull null
             val artifact = builds.keys().asSequence().filter(streamBuild::matches).sortedDescending().firstNotNullOfOrNull { build ->
                 val file = builds.optJSONObject(build)?.optJSONObject("items")?.optJSONObject("root.tar.xz")
                     ?: return@firstNotNullOfOrNull null
-                val path = "images/${source.id}/$release/arm64/default/$build/rootfs.tar.xz"
+                val path = "images/${source.id}/$release/$debianArch/default/$build/rootfs.tar.xz"
                 if (file.optString("path") == path) file else null
             } ?: return@mapNotNull null
             val sha = artifact.optString("sha256").takeIf(checksumPattern::matches)
@@ -244,27 +262,28 @@ internal class RootfsDepot {
                 RootfsSource.CentOs -> "centos" to release.substringBefore('-')
                 else -> source.id to release
             }
-            RootfsRelease(id, source.label, shown, "https://${source.host}/${artifact.getString("path")}", sha, size, source.hosts)
+            RootfsRelease(id, source.label, shown, "https://${source.host}/${artifact.getString("path")}", sha, size, source.hosts, native)
         }
     }
 
     private fun fedora(): List<RootfsRelease> {
+        if (native.bits != 2) return emptyList()
         val source = RootfsSource.Fedora
         val registry = "https://${source.host}/v2/fedora"
         fun manifest(reference: String) = document(source, "$registry/manifests/$reference", manifestTypes)
         fun image(tag: String): RootfsRelease {
             val index = manifest(tag).getJSONArray("manifests")
-            val arm = (0 until index.length()).asSequence().map(index::getJSONObject).first {
+            val target = (0 until index.length()).asSequence().map(index::getJSONObject).first {
                 val platform = it.optJSONObject("platform")
-                platform?.optString("architecture") == "arm64" && platform.optString("os") == "linux"
+                platform?.optString("architecture") == debianArch && platform.optString("os") == "linux"
             }
-            val reply = verifiedDocument(source, "$registry/manifests", arm, manifestTypes)
+            val reply = verifiedDocument(source, "$registry/manifests", target, manifestTypes)
             val layers = reply.getJSONArray("layers")
             require(layers.length() == 1) { tr(R.string.workspace_rootfs_format, source.label) }
             val layer = layers.getJSONObject(0)
             require(layer.getString("mediaType") in gzipLayerTypes) { tr(R.string.workspace_rootfs_format, source.label) }
             val config = verifiedDocument(source, "$registry/blobs", reply.getJSONObject("config"))
-            require(config.getString("architecture") == "arm64" && config.getString("os") == "linux")
+            require(config.getString("architecture") == debianArch && config.getString("os") == "linux")
             val version = config.getJSONObject("config").getJSONObject("Labels").getString("org.opencontainers.image.version")
             require(version.matches(Regex("[0-9]{2,3}")))
             val digest = digest(layer)
@@ -355,7 +374,6 @@ internal class RootfsDepot {
             "blr1lxdmirror01.do.letsbuildthe.cloud", "syd1lxdmirror01.do.letsbuildthe.cloud",
             "sfo3lxdmirror01.do.letsbuildthe.cloud", "lxd-images.server1.bg",
         )
-        val voidChecksum = Regex("""(?m)^SHA256 \((void-aarch64(-musl)?-ROOTFS-([0-9]{8})\.tar\.xz)\) = ([a-f0-9]{64})[ \t]*$""")
         val gzipLayerTypes = setOf("application/vnd.oci.image.layer.v1.tar+gzip",
             "application/vnd.docker.image.rootfs.diff.tar.gzip")
         const val manifestTypes = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, " +

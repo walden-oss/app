@@ -1,5 +1,6 @@
 package local.workspace.preset
 
+import local.workspace.model.GuestArchitecture
 import local.workspace.store.RootfsRelease
 import org.json.JSONArray
 import org.json.JSONObject
@@ -168,14 +169,15 @@ internal data class GuestPreset(val id: String, val name: String, val configurat
 }
 
 internal fun encodeRecipeRootfs(release: RootfsRelease) =
-    JSONObject().put("source", release.distroId).put("version", release.version).put("architecture", "aarch64")
+    JSONObject().put("source", release.distroId).put("version", release.version)
+        .put("architecture", release.architecture.nameOnLinux)
         .put("url", release.url).put("sha256", release.digest).put("size", release.size)
         .put("redirectHosts", JSONArray(release.hosts.filter { it != URI(release.url).host }))
 
 internal fun decodeRecipeRootfs(image: JSONObject, name: String): RootfsRelease {
     val distro = image.getString("source")
     require(distro.matches(Regex("[a-z0-9][a-z0-9.-]{0,31}")))
-    require(image.getString("architecture") == "aarch64")
+    val architecture = GuestArchitecture.entries.first { it.nameOnLinux == image.getString("architecture") }
     val version = image.getString("version")
     val digest = image.getString("sha256")
     val size = image.getLong("size")
@@ -186,7 +188,8 @@ internal fun decodeRecipeRootfs(image: JSONObject, name: String): RootfsRelease 
         url.port in setOf(-1, 443) && url.fragment == null)
     val redirects = image.optJSONArray("redirectHosts")?.strings(8).orEmpty()
     require(redirects.all { it.matches(Regex("[a-zA-Z0-9.-]{1,253}")) })
-    return RootfsRelease(distro, name, version, url.toString(), digest, size, (redirects + checkNotNull(url.host)).toSet())
+    return RootfsRelease(distro, name, version, url.toString(), digest, size,
+        (redirects + checkNotNull(url.host)).toSet(), architecture)
 }
 
 private fun List<GuestCommand>.encoded() = JSONArray(map(GuestCommand::encode))

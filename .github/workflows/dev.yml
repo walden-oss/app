@@ -1,0 +1,31 @@
+name: Dev
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ${{ github.event.repository.private && 'walden-hk' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/android-toolchain
+      - name: Build debug APK
+        run: >-
+          gradle --no-daemon --max-workers=2
+          -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8"
+          -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug
+      - name: Check and name APKs
+        run: python3 scripts/stage-apks.py debug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: walden-debug
+          path: dist/
+          if-no-files-found: error

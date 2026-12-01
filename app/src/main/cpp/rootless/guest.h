@@ -104,6 +104,7 @@ bool guest_link_backing(const struct guest *guest, const char *path, char resolv
 unsigned int guest_link_count(const struct guest *guest, const char *resolved);
 bool guest_portable_backing(const struct guest *guest, const char *path, char resolved[PATH_MAX]);
 unsigned int guest_portable_count(const struct guest *guest, const char *path);
+int guest_archive_links(const char *root);
 int guest_portable_create(const struct guest *guest, const char *source, const char *destination);
 void guest_portable_removed(const struct guest *guest, const char *path);
 void guest_link_removed(const struct guest *guest, const char *anchor);

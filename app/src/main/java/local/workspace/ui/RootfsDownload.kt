@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
+import local.workspace.model.GuestArchitecture
 import local.workspace.model.RuntimeMode
 import local.workspace.model.defaultGuestUsername
 import local.workspace.model.validGuestUsername
@@ -71,7 +72,9 @@ import local.workspace.terminal.TerminalProgress
 
 @Composable
 internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceController, close: () -> Unit) {
-    var source by rememberSaveable { mutableStateOf(RootfsSource.Fedora) }
+    var source by rememberSaveable {
+        mutableStateOf(if (GuestArchitecture.host.bits == 2) RootfsSource.Fedora else RootfsSource.Alpine)
+    }
     var selectedVersion by remember(source) { mutableStateOf<String?>(null) }
     var runtime by rememberSaveable { mutableStateOf(state.defaults.runtime.takeUnless { it == RuntimeMode.Auto } ?: RuntimeMode.PRoot) }
     var dropPrivileges by rememberSaveable { mutableStateOf(true) }
@@ -98,7 +101,8 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
                         }
                     }
                 }
-                Text(tr(R.string.text_arm64_minimal_root_filesystem), style = MaterialTheme.typography.bodySmall)
+                Text(tr(R.string.text_arch_minimal_root_filesystem, GuestArchitecture.host.nameOnLinux),
+                    style = MaterialTheme.typography.bodySmall)
                 RuntimePicker(runtime) { runtime = it }
                 InstallAccountFields(dropPrivileges, { dropPrivileges = it }, username, { username = it })
             }

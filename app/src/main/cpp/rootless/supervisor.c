@@ -415,46 +415,6 @@ static int parse_id(const char *value, unsigned int *id)
     return 0;
 }
 
-static int archive_links(struct guest *guest, const char *root)
-{
-    if (!realpath(root, guest->root) || !strcmp(guest->root, "/")) return 125;
-    char physical[2][PATH_MAX], *line = NULL;
-    size_t capacity = 0, position = 0;
-    int status = 0;
-    ssize_t size;
-    while ((size = getdelim(&line, &capacity, 0, stdin)) > 0) {
-        if (size >= PATH_MAX || line[size - 1] || !*line || *line == '/' ||
-            strstr(line, "//") || strstr(line, "/../") || !strncmp(line, "../", 3) ||
-            !strcmp(line, "..") || (size > 3 && !strcmp(line + size - 4, "/.."))) {
-            status = -EINVAL;
-            break;
-        }
-        int length = snprintf(physical[position], PATH_MAX, "%s/%s", guest->root, line);
-        if (length < 0 || length >= PATH_MAX) {
-            status = -ENAMETOOLONG;
-            break;
-        }
-        if (!position) {
-            position = 1;
-            continue;
-        }
-        char backing[PATH_MAX];
-        if (guest_portable_backing(guest, physical[0], backing))
-            status = guest_portable_create(guest, physical[0], physical[1]);
-        else if (link(physical[0], physical[1]) < 0) {
-            if (errno == EPERM || errno == EACCES)
-                status = guest_portable_create(guest, physical[0], physical[1]);
-            else status = -errno;
-        }
-        if (status < 0) break;
-        position = 0;
-    }
-    if (!status && (ferror(stdin) || position)) status = -EIO;
-    if (status < 0) fprintf(stderr, "Walden archive link %s: %s\n", line ? line : "", strerror(-status));
-    free(line);
-    return status < 0 ? 125 : 0;
-}
-
 int main(int argc, char **argv)
 {
     static struct guest guest;
@@ -462,7 +422,7 @@ int main(int argc, char **argv)
     guest.host_uid = getuid();
     guest.host_gid = getgid();
     if (guest.host_uid == 0 || geteuid() != guest.host_uid) return 125;
-    if (argc == 3 && !strcmp(argv[1], "--archive-links")) return archive_links(&guest, argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "--archive-links")) return guest_archive_links(argv[2]);
     int i = 1;
     for (; i < argc; ++i) {
         const char *flag = argv[i];

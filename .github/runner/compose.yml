@@ -1,0 +1,20 @@
+name: walden-actions
+services:
+  runner:
+    build: .
+    init: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      ANDROID_SDK_ROOT: /runner-state/android-sdk
+      ANDROID_HOME: /runner-state/android-sdk
+    volumes:
+      - state:/runner-state
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+volumes:
+  state:

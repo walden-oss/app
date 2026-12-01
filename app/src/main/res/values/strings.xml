@@ -21,7 +21,8 @@
     <string name="workspace_admin_terminal">Admin terminal</string>
     <string name="workspace_resolution_width">Width</string>
     <string name="workspace_resolution_height">Height</string>
-    <string name="workspace_rootfs_no_arm64">No ARM64 root filesystem is available</string>
+    <string name="workspace_rootfs_unavailable_arch">No root filesystem is available for this architecture</string>
+    <string name="workspace_runtime_arm64_only">This runtime requires an ARM64 build of Walden.</string>
     <string name="workspace_rootfs_catalog_error">Could not load the root filesystem catalog</string>
     <string name="workspace_rootfs_install_error">Could not install the root filesystem</string>
     <string name="workspace_rootfs_archive_limit">Archive exceeds the expected size</string>

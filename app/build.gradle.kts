@@ -8,24 +8,10 @@ plugins {
 val waldenPackage = "com.w57736e.walden"
 val ndkRevision = "29.0.14206865"
 val androidAbis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-val buildTypesWithNative = listOf("debug", "release")
-val buildNative = buildTypesWithNative.associateWith { variant ->
-    val binaries = layout.buildDirectory.dir("workspace-native/$variant")
-    androidAbis.map { abi ->
-        tasks.register<Exec>("buildWorkspaceNative_${variant}_${abi.replace('-', '_')}") {
-            val generatedAssets = layout.buildDirectory.dir("workspace-assets/$variant/$abi")
-            inputs.files(fileTree("src/main/cpp"), rootProject.file("scripts/build-native.sh"), rootProject.file("scripts/generate-keymap.py"),
-                rootProject.file("scripts/libvterm-csi-leaders.patch"), rootProject.file("scripts/build-proot.sh"),
-                rootProject.file("scripts/proot-walden.patch"))
-            inputs.property("ndkRevision", ndkRevision)
-            inputs.property("applicationId", waldenPackage)
-            inputs.property("abi", abi)
-            inputs.property("variant", variant)
-            outputs.dirs(binaries.map { it.dir(abi) }, generatedAssets)
-            commandLine("bash", rootProject.file("scripts/build-native.sh"), binaries.get().asFile, ndkRevision,
-                generatedAssets.get().asFile, waldenPackage, abi, variant)
-        }
-    }
+
+abstract class BuildWorkspaceNative : Exec() {
+    @get:OutputDirectory abstract val libraries: DirectoryProperty
+    @get:OutputDirectory abstract val assets: DirectoryProperty
 }
 
 android {
@@ -54,21 +40,34 @@ android {
     }
     packaging.jniLibs.useLegacyPackaging = true
     packaging.resources.merges += "META-INF/LICENSE.md"
-    for (variant in buildTypesWithNative) {
-        val source = sourceSets.getByName(variant)
-        source.jniLibs.directories.add(layout.buildDirectory.dir("workspace-native/$variant").get().asFile.absolutePath)
-        source.assets.directories.add(layout.buildDirectory.dir("workspace-assets/$variant/arm64-v8a").get().asFile.absolutePath)
-    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
 kotlin.compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
-for ((variant, nativeTasks) in buildNative) {
-    val variantName = variant.replaceFirstChar { it.uppercaseChar() }
-    tasks.matching { it.name == "merge${variantName}JniLibFolders" || it.name == "merge${variantName}Assets" }.configureEach {
-        dependsOn(nativeTasks)
+
+androidComponents.onVariants { variant ->
+    val variantName = variant.name
+    val buildType = checkNotNull(variant.buildType)
+    for (abi in androidAbis) {
+        val nativeTask = tasks.register<BuildWorkspaceNative>("buildWorkspaceNative_${variantName}_${abi.replace('-', '_')}") {
+            libraries.set(layout.buildDirectory.dir("workspace-native/$variantName/$abi"))
+            assets.set(layout.buildDirectory.dir("workspace-assets/$variantName/$abi"))
+            inputs.files(fileTree("src/main/cpp"), rootProject.file("scripts/build-native.sh"), rootProject.file("scripts/generate-keymap.py"),
+                rootProject.file("scripts/libvterm-csi-leaders.patch"), rootProject.file("scripts/build-proot.sh"),
+                rootProject.file("scripts/proot-walden.patch"))
+            inputs.property("ndkRevision", ndkRevision)
+            inputs.property("applicationId", waldenPackage)
+            inputs.property("abi", abi)
+            inputs.property("buildType", buildType)
+            commandLine("bash", rootProject.file("scripts/build-native.sh"), libraries.get().asFile, ndkRevision,
+                assets.get().asFile, waldenPackage, abi, buildType)
+        }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(nativeTask, BuildWorkspaceNative::libraries)
+        if (abi == "arm64-v8a") {
+            variant.sources.assets?.addGeneratedSourceDirectory(nativeTask, BuildWorkspaceNative::assets)
+        }
     }
 }
 dependencies {

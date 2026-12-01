@@ -2,14 +2,14 @@ package local.workspace.model
 
 import local.workspace.R
 import local.workspace.tr
-import local.workspace.preset.GuestPreset
+import local.workspace.preset.GuestConfiguration
 import local.workspace.store.RootfsImage
 
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class RuntimeMode(private val caption: () -> String) {
-    Auto({ tr(R.string.text_auto) }), Chroot({ "Chroot" }), PRoot({ "PRoot" }),
+    Auto({ tr(R.string.runtime_mixed) }), Chroot({ "Chroot" }), PRoot({ "PRoot" }),
     Experimental({ tr(R.string.workspace_runtime_experimental) });
 
     val label get() = caption()
@@ -28,16 +28,16 @@ internal data class ExternalRootfs(val path: String, val user: String, val uid: 
     val release: GuestRelease? = null)
 
 internal data class Distribution(val id: String, val name: String, val external: ExternalRootfs? = null,
-    val release: GuestRelease? = external?.release, val preset: GuestPreset? = null,
+    val release: GuestRelease? = external?.release, val configuration: GuestConfiguration = GuestConfiguration(),
     val image: RootfsImage? = null, val storageId: String = id, val legacyLinks: Boolean = false,
-    val architecture: GuestArchitecture? = null) {
+    val architecture: GuestArchitecture? = null, val runtimePin: RuntimeMode? = null,
+    val hasManagedUser: Boolean = false) {
     val chrootOnly get() = external != null
     val prootOnly get() = legacyLinks || architecture?.emulator != null
-    val hasPresetUser get() = preset != null
     fun runtime(requested: RuntimeMode) = when {
         chrootOnly -> RuntimeMode.Chroot
         prootOnly -> RuntimeMode.PRoot
-        else -> requested
+        else -> runtimePin ?: requested
     }
 }
 

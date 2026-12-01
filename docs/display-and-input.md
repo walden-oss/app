@@ -7,9 +7,11 @@ submits the same buffer and returns it after consumption. Acquire fences
 can be transferred on supported paths. The optional nested heap exposes
 only the whitelisted `/dev/dma_heap/system` character device in Chroot.
 
-Resolution presets are percentages of the native Android window. The
-settings preview and session use the same orientation rule. Custom width and
-height are available alongside refresh mode, frame cap and buffer settings.
+Resolution choices preserve the native aspect ratio and show their pixel
+dimensions. **Display behavior** has icon buttons for automatic rotation,
+landscape and portrait. The preview and session use the same orientation.
+Custom width and height are available alongside refresh mode, frame cap and
+buffer settings.
 The guest refresh rate describes the output the compositor reports. The
 Android display mode determines what the physical screen can present.
 

@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,8 +83,6 @@ import local.workspace.model.TouchMode
 import local.workspace.model.DesktopOrientation
 import local.workspace.model.PointerAxes
 import local.workspace.model.ToolbarEdge
-import local.workspace.preset.GuestAction
-import local.workspace.preset.GuestActionKind
 import local.workspace.input.DesktopKeyService
 
 internal enum class SettingSection(private val titleId: Int, private val summaryId: Int) {
@@ -97,7 +96,7 @@ internal enum class SettingSection(private val titleId: Int, private val summary
     val summary get() = tr(summaryId)
 }
 
-internal enum class SettingDetail { Keyboard, Mesa }
+internal enum class SettingDetail { Keyboard, Mesa, Configuration }
 
 @Composable
 internal fun SettingsWorkspace(
@@ -129,6 +128,7 @@ internal fun SettingsWorkspace(
             val heading = when (detail) {
                 SettingDetail.Keyboard -> tr(R.string.text_keyboard_mapping)
                 SettingDetail.Mesa -> tr(R.string.text_mesa_driver_file)
+                SettingDetail.Configuration -> tr(R.string.container_config_title)
                 null -> if (twoPane || active == null) distribution?.name ?: tr(R.string.text_settings) else active.title
             }
             Text(heading, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge,
@@ -155,6 +155,7 @@ internal fun SettingsWorkspace(
                         when {
                             detail == SettingDetail.Keyboard -> KeyboardEditor(settings, save)
                             detail == SettingDetail.Mesa -> DriverSettings(state, controller, settings, distribution, save)
+                            detail == SettingDetail.Configuration && distribution != null -> ContainerConfigurationEditor(distribution, state, controller)
                             active != null -> SettingsDetail(state, controller, settings, runtime, distribution, active, save, onDetail)
                             else -> SectionMenu(sections, null, onSection, Modifier.fillMaxWidth())
                         }
@@ -175,7 +176,7 @@ internal fun SettingsWorkspace(
 @Composable
 private fun ContainerReset(distribution: Distribution, state: WorkspaceState, controller: WorkspaceController) {
     var confirm by rememberSaveable(distribution.id) { mutableStateOf(false) }
-    val needsArchive = distribution.image == null && distribution.preset == null
+    val needsArchive = distribution.image == null && distribution.configuration.recipe?.rootfs == null
     val pickArchive = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) controller.resetContainer(distribution, uri)
     }
@@ -192,7 +193,7 @@ private fun ContainerReset(distribution: Distribution, state: WorkspaceState, co
         title = { Text(tr(R.string.workspace_reset_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(tr(if (distribution.preset != null) R.string.workspace_reset_preset_prompt else
+                Text(tr(if (distribution.configuration.recipe != null) R.string.workspace_reset_recipe_prompt else
                     R.string.workspace_reset_rootfs_prompt, distribution.name))
                 if (needsArchive) Text(tr(R.string.workspace_reset_choose_archive))
             }
@@ -243,10 +244,9 @@ private fun SettingsDetail(
             SettingSection.Display -> DisplaySettings(settings, save)
             SettingSection.Input -> InputSettings(settings, save, distribution == null) { onDetail(SettingDetail.Keyboard) }
             SettingSection.Linux -> {
-                LinuxSettings(settings, runtime, distribution,
-                    state.drivers.installed.firstOrNull { it.id == settings.mesaPackage }?.label, save) {
-                    onDetail(SettingDetail.Mesa)
-                }
+                LinuxSettings(settings, runtime, distribution, controller,
+                    state.drivers.installed.firstOrNull { it.id == settings.mesaPackage }?.label, save,
+                    editConfiguration = { onDetail(SettingDetail.Configuration) }, openDrivers = { onDetail(SettingDetail.Mesa) })
                 if (distribution == null) {
                     PRootSettings(state.prootBinaries, controller)
                     QemuSettings(state.qemu, controller)
@@ -266,16 +266,17 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
     val supportsPip = LocalContext.current.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     var dialogue by rememberSaveable { mutableStateOf<DisplayDialog?>(null) }
     val geometry = desktopGeometry(settings)
-    val presets = listOf(50, 75, 100)
+    val presets = (listOf(100, 90, 80, 75, 67, 60, 50, 40, 33) + settings.desktop.renderScale)
+        .distinct().sortedBy { if (it == 100) Int.MIN_VALUE else -it }.distinctBy(geometry::scaled)
     SettingsPanel(tr(R.string.text_desktop_output)) {
         DisplayPreview(geometry.resolve(settings), settings.refreshHz, settings.dimensions == null && settings.desktop.renderScale == 100)
         Text(tr(R.string.text_guest_resolution), style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (percent in presets) {
-                val selected = settings.dimensions == null && settings.desktop.renderScale == percent
+                val selected = settings.dimensions == null && geometry.scaled(percent) == geometry.resolve(settings)
                 FilterChip(selected, onClick = { save(settings.copy(resolution = "native",
                     desktop = settings.desktop.copy(renderScale = percent))) }, label = {
-                    Text(if (percent == 100) tr(R.string.text_native) else "$percent% · ${geometry.scaled(percent).dimensionLabel()}")
+                    Text(if (percent == 100) tr(R.string.text_native) else geometry.scaled(percent).dimensionLabel())
                 })
             }
             FilterChip(settings.dimensions != null,
@@ -323,8 +324,16 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
         if (supportsPip) ToggleRow(tr(R.string.workspace_picture_in_picture), "", settings.desktop.pictureInPicture) {
             save(settings.copy(desktop = settings.desktop.copy(pictureInPicture = it)))
         }
-        CatalogSelect(tr(R.string.text_screen_orientation), settings.desktop.orientation, DesktopOrientation.entries, { it.label }) {
+        Text(tr(R.string.text_screen_orientation), style = MaterialTheme.typography.titleSmall)
+        ChoiceGroup(DesktopOrientation.entries, settings.desktop.orientation, {
             save(settings.copy(desktop = settings.desktop.copy(orientation = it)))
+        }) { orientation ->
+            val glyph = when (orientation) {
+                DesktopOrientation.Auto -> R.drawable.ic_orientation_auto
+                DesktopOrientation.Landscape -> R.drawable.ic_orientation_landscape
+                DesktopOrientation.Portrait -> R.drawable.ic_orientation_portrait
+            }
+            Icon(painterResource(glyph), orientation.label, Modifier.size(22.dp))
         }
         SettingAction(tr(R.string.text_buffers_and_display_mode), tr(R.string.text_1_buffers, settings.buffers) +
             if (settings.frameCapHz == 0) tr(R.string.text_follow_refresh_rate) else tr(R.string.text_cap_1_hz, settings.frameCapHz),
@@ -528,83 +537,40 @@ private fun AccessibilityKeyboardSetting() {
     }
 }
 
-private enum class LinuxDialog { Niri, Environment }
+private enum class LinuxDialog { Environment }
+private data class RuntimeChoice(val mode: RuntimeMode?)
 
 @Composable
 private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution: Distribution?,
-    driverLabel: String?, save: (Settings) -> Unit, drivers: () -> Unit,
-) {
-    var dialogue by remember { mutableStateOf<LinuxDialog?>(null) }
-    var action by remember { mutableStateOf<GuestAction?>(null) }
-    val preset = distribution?.preset
+                          controller: WorkspaceController, driverLabel: String?, save: (Settings) -> Unit,
+                          editConfiguration: () -> Unit, openDrivers: () -> Unit) {
+    var dialogue by rememberSaveable { mutableStateOf<LinuxDialog?>(null) }
     SettingsPanel(tr(R.string.text_container_runtime)) {
-        if (distribution?.chrootOnly == true) Text(runtime.label)
-        else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (mode in RuntimeMode.entries.filter { distribution?.prootOnly != true || it == RuntimeMode.PRoot }) {
-                FilterChip(mode == runtime, onClick = { save(settings.copy(runtime = mode)) },
-                    label = { Text(mode.label) })
-            }
+        if (distribution?.chrootOnly == true || distribution?.prootOnly == true) {
+            Text(runtime.label, style = MaterialTheme.typography.titleMedium)
+            Text(if (distribution.architecture?.emulator != null) tr(R.string.qemu_builtin_required) else runtime.detail(),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (distribution != null) {
+            val choices = listOf(RuntimeChoice(null)) + RuntimeMode.entries.map(::RuntimeChoice)
+            CatalogSelect("", RuntimeChoice(distribution.runtimePin), choices,
+                { it.mode?.label ?: tr(R.string.runtime_inherit) }) { controller.pinRuntime(distribution, it.mode) }
+            RuntimeDescription(runtime)
+        } else {
+            RuntimePicker(runtime, label = "") { save(settings.copy(runtime = it)) }
         }
-        Text(if (distribution?.architecture?.emulator != null) tr(R.string.qemu_builtin_required) else when (runtime) {
-            RuntimeMode.Auto -> tr(R.string.text_starts_with_chroot_and_falls_back_to_proot)
-            RuntimeMode.Chroot -> tr(R.string.text_starts_an_isolated_mount_namespace_with_authorized_root)
-            RuntimeMode.PRoot -> tr(R.string.text_runs_with_the_android_app_s_credentials)
-            RuntimeMode.Experimental -> tr(R.string.workspace_runtime_experimental_description)
-        }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (runtime == RuntimeMode.Auto || runtime == RuntimeMode.PRoot) {
             ToggleRow(tr(R.string.proot_redirect_ports), tr(R.string.proot_redirect_ports_detail),
                 settings.redirectPrivilegedPorts) { save(settings.copy(redirectPrivilegedPorts = it)) }
         }
     }
-    if (preset != null) {
-        val actions = preset.launchActions.filter { it.kind == GuestActionKind.Wayland }
-        SettingsPanel(tr(R.string.linux_desktop_settings)) {
-            if (actions.isEmpty()) Text(tr(R.string.desktop_preset_no_actions), style = MaterialTheme.typography.bodyMedium)
-            for (entry in actions) {
-                SettingAction(entry.label, entry.command.argv.first(), onClick = { action = entry })
-            }
-            if (actions.isNotEmpty()) DesktopEnvironmentRow(settings) { dialogue = LinuxDialog.Environment }
-        }
-    } else {
-        SettingsPanel(tr(R.string.linux_desktop_settings)) {
-            DesktopEnvironmentRow(settings) { dialogue = LinuxDialog.Environment }
-        }
-        SettingsPanel(tr(R.string.desktop_legacy_niri)) {
-            val config = settings.niriConfig.ifEmpty {
-                if (distribution?.external != null) tr(R.string.desktop_reuse_niri_config)
-                else tr(R.string.text_use_built_in_kdl)
-            }
-            SettingAction(tr(R.string.text_niri_executable_and_configuration), config, onClick = { dialogue = LinuxDialog.Niri })
-            if (settings.niriConfig.isEmpty() && distribution?.external == null) ToggleRow(tr(R.string.text_start_noctalia),
-                tr(R.string.text_with_the_built_in_niri_configuration), settings.startNoctalia) {
-                save(settings.copy(startNoctalia = it))
-            }
-        }
-    }
-    action?.let {
-        AlertDialog(
-            onDismissRequest = { action = null },
-            title = { Text(it.label) },
-            text = {
-                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(tr(R.string.desktop_preset_command), style = MaterialTheme.typography.labelLarge)
-                    Text(it.command.argv.joinToString("\n"), style = MaterialTheme.typography.bodyMedium)
-                    Text(tr(R.string.desktop_preset_directory), style = MaterialTheme.typography.labelLarge)
-                    Text(it.command.workingDirectory)
-                    if (it.command.environment.isNotEmpty()) {
-                        Text(tr(R.string.desktop_preset_environment), style = MaterialTheme.typography.labelLarge)
-                        Text(it.command.environment.keys.sorted().joinToString(", "))
-                    }
-                    if (it.sessionBus) Text(tr(R.string.desktop_preset_dbus))
-                }
-            },
-            confirmButton = { TextButton(onClick = { action = null }) { Text(tr(R.string.workspace_close)) } },
-        )
+    SettingsPanel(tr(R.string.linux_desktop_settings)) {
+        if (distribution != null) SettingAction(tr(R.string.container_config_title),
+            tr(R.string.container_config_summary), onClick = editConfiguration)
+        DesktopEnvironmentRow(settings) { dialogue = LinuxDialog.Environment }
     }
     SettingsPanel(tr(R.string.text_graphics_driver)) {
         SettingAction(tr(R.string.text_mesa_driver_file), driverLabel
-            ?: settings.panvkIcd.ifEmpty { tr(R.string.text_existing_guest_driver) }, onClick = drivers)
+            ?: settings.panvkIcd.ifEmpty { tr(R.string.text_existing_guest_driver) }, onClick = openDrivers)
         val ahbAvailable = !runtime.rootless && settings.mesaPackage.isEmpty() &&
             settings.panvkIcd.isNotEmpty() && settings.display != DisplayPath.Headless
         if (ahbAvailable) ToggleRow(tr(R.string.text_direct_ahb_output), tr(R.string.text_enable_for_compatible_panvk_wsi_swapchains), settings.desktopAhb) {
@@ -618,21 +584,6 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
         }
     }
     when (dialogue) {
-        LinuxDialog.Niri -> {
-            val home = distribution?.external?.home
-            val fields = buildList {
-                if (home == null) add(EditField(tr(R.string.text_guest_home_directory), settings.guestHome))
-                add(EditField(tr(R.string.text_niri_executable), settings.niriProgram))
-                val hint = tr(if (home == null) R.string.text_leave_blank_to_use_the_built_in_configuration
-                    else R.string.desktop_reuse_niri_config)
-                add(EditField("Niri KDL", settings.niriConfig, hint))
-            }
-            EditDialog(tr(R.string.text_niri_executable_and_configuration), fields, { dialogue = null }) { values ->
-                val (program, config) = values.takeLast(2)
-                settings.copy(guestHome = if (home == null) values.first().trim() else settings.guestHome,
-                    niriProgram = program.trim(), niriConfig = config.trim()).validate().also(save)
-            }
-        }
         LinuxDialog.Environment -> EditDialog(tr(R.string.desktop_environment_overrides), listOf(EditField(tr(R.string.text_environment_variables),
             settings.guestEnvironment.entries.joinToString("\n") { "${it.key}=${it.value}" },
             tr(R.string.text_one_name_value_per_line), multiline = true)), { dialogue = null }) { (text) ->

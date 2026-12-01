@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
+import local.workspace.model.RuntimeMode
 import local.workspace.store.RootfsSource
 import local.workspace.terminal.TerminalPane
 import local.workspace.terminal.TerminalProgress
@@ -40,6 +41,7 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
     var source by rememberSaveable { mutableStateOf(RootfsSource.Fedora) }
     var selectedVersion by remember(source) { mutableStateOf<String?>(null) }
     var presetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var runtime by rememberSaveable { mutableStateOf(state.defaults.runtime.takeUnless { it == RuntimeMode.Auto } ?: RuntimeMode.PRoot) }
     val catalog = controller.guestPresets
     val presets = catalog.getOrDefault(emptyList())
     val preset = if (presetMode) presets.firstOrNull { it.id == presetId } ?: presets.firstOrNull() else null
@@ -57,7 +59,9 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (presetMode) {
                     CatalogSelect(tr(R.string.workspace_guest_preset), preset, presets, { it.name }) { presetId = it.id }
-                    preset?.let { Text("PRoot · ${it.packages.joinToString(", ")}", style = MaterialTheme.typography.bodySmall) }
+                    preset?.configuration?.recipe?.packages?.takeIf { it.isNotEmpty() }?.let { packages ->
+                        Text(packages.joinToString(", "), style = MaterialTheme.typography.bodySmall)
+                    }
                     catalog.exceptionOrNull()?.localizedMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -75,10 +79,11 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
                     }
                     Text(tr(R.string.text_arm64_minimal_root_filesystem), style = MaterialTheme.typography.bodySmall)
                 }
+                RuntimePicker(runtime) { runtime = it }
             }
         },
         confirmButton = {
-            Button(onClick = { if (selected != null && controller.downloadRootfs(selected, preset)) close() },
+            Button(onClick = { if (selected != null && controller.downloadRootfs(selected, preset, runtime)) close() },
                 enabled = selected != null && !state.importing && !state.running && listing.install == null) {
                 Text(tr(R.string.text_download_and_install))
             }

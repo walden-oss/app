@@ -327,6 +327,11 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                                 when (page) {
                                     Page.Home -> Home(state, controller, { navigate(Page.Containers) }, { action ->
                                         desktop = controller.prepareDesktop(action = action)
+                                    }, onConfigure = {
+                                        navigate(Page.Containers)
+                                        configuredContainer = state.selected?.id
+                                        section = SettingSection.Linux
+                                        settingDetail = SettingDetail.Configuration
                                     }) { destination ->
                                         navigate(Page.Settings)
                                         section = destination
@@ -387,8 +392,8 @@ private fun ExtraKeys(input: DesktopInputPort, edge: ToolbarEdge, opacity: Float
 }
 
 @Composable
-private fun Home(state: WorkspaceState, controller: WorkspaceController, onContainers: () -> Unit, onDesktop: (GuestAction?) -> Unit,
-    onSettings: (SettingSection) -> Unit) {
+private fun Home(state: WorkspaceState, controller: WorkspaceController, onContainers: () -> Unit, onDesktop: (GuestAction) -> Unit,
+    onConfigure: () -> Unit, onSettings: (SettingSection) -> Unit) {
     val selected = state.selected
     val report = state.readiness?.takeIf { it.distributionId == selected?.id }
     var details by rememberSaveable(selected?.id) { mutableStateOf(false) }
@@ -414,25 +419,21 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
                         modifier = Modifier.padding(start = 8.dp).size(18.dp))
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val preset = state.selected.preset
-                    if (preset == null) {
-                        Button(onClick = { onDesktop(null) }, enabled = !state.importing && report?.failed("legacy-desktop") != true) {
-                            Text(tr(R.string.text_start_niri_desktop))
-                        }
-                    } else for (action in preset.launchActions) {
+                    val configuration = state.selected.configuration.launch
+                    for ((label, action, primary, admin) in launchButtons(configuration)) {
                         val launch = {
-                            if (action.kind == GuestActionKind.Wayland) onDesktop(action)
-                            else controller.start(action = action)
+                            when {
+                                action == null -> controller.start(admin = admin)
+                                action.kind == GuestActionKind.Wayland -> onDesktop(action)
+                                else -> controller.start(action = action)
+                            }
                         }
-                        val enabled = !state.importing && report?.failed("action:" + action.id) != true
-                        if (action == preset.primaryAction) Button(onClick = launch, enabled = enabled) { Text(action.label) }
-                        else FilledTonalButton(onClick = launch, enabled = enabled) { Text(action.label) }
+                        val enabled = !state.importing && (action == null || report?.failed("action:" + action.id) != true)
+                        if (primary) Button(onClick = launch, enabled = enabled) { Text(label) }
+                        else FilledTonalButton(onClick = launch, enabled = enabled) { Text(label) }
                     }
-                    if (preset?.showUserShell != false) FilledTonalButton(onClick = { controller.start() }, enabled = !state.importing) {
-                        Text(tr(R.string.text_open_terminal))
-                    }
-                    if (preset?.showAdminShell != false) FilledTonalButton(onClick = { controller.start(admin = true) }, enabled = !state.importing) {
-                        Text(tr(R.string.workspace_admin_terminal))
+                    if (configuration.actions.isEmpty()) TextButton(onClick = onConfigure, enabled = !state.importing) {
+                        Text(tr(R.string.container_config_title))
                     }
                 }
             }

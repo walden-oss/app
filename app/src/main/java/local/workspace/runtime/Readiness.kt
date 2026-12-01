@@ -22,8 +22,7 @@ internal data class ReadinessReport(
 }
 
 internal class GuestReadiness(private val cache: File) {
-    fun inspect(engine: GuestEngine, request: SessionRequest, actions: List<GuestAction>,
-                legacyDesktop: Pair<String, String>?): ReadinessReport {
+    fun inspect(engine: GuestEngine, request: SessionRequest, actions: List<GuestAction>): ReadinessReport {
         val mode = engine.mode
         val id = request.distribution.id
         val checks = linkedMapOf(
@@ -43,10 +42,7 @@ internal class GuestReadiness(private val cache: File) {
             }?.second
             listOf(key, action.command.argv.first(), action.command.workingDirectory,
                 (action.requiredFiles + listOfNotNull(config)).distinct().joinToString("\n"))
-        } + legacyDesktop?.let { (program, config) ->
-            checks["legacy-desktop"] = "Niri" to false
-            listOf("legacy-desktop", program, "/", config)
-        }.orEmpty()
+        }
         val log = File.createTempFile("readiness-", ".log", cache)
         val process = try {
             engine.start(request.copy(command = listOf("/bin/sh", "-c", probe, "workspace-probe") + paths))

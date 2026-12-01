@@ -12,6 +12,8 @@ import local.workspace.model.ExternalRootfs
 import local.workspace.model.GuestRelease
 import local.workspace.model.GuestArchitecture
 import local.workspace.model.Settings
+import local.workspace.model.RuntimeMode
+import local.workspace.preset.GuestConfiguration
 import local.workspace.preset.GuestPreset
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
@@ -34,7 +36,8 @@ import java.util.zip.GZIPInputStream
 
 internal data class SessionLogEntry(val time: Long, val distribution: String, val text: String)
 
-internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
+internal class WorkspaceStore(files: File, private val nativeDirectory: File,
+    private val eraseManagedRootfs: (String) -> Unit = {}) {
     private val appearanceFile = AtomicFile(File(files, "appearance.json"))
     private val probeFile = AtomicFile(File(files, "probe-settings.json"))
     private val settingsFile = AtomicFile(File(files, "workspace.json"))
@@ -140,7 +143,10 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
     fun settings(distribution: Distribution? = null): Settings {
         val record = settingsRecord()
         val override = distribution?.let { overrides(record).optJSONObject(it.id) }
-        return Settings.decode(if (override == null) record else merge(record, override))
+        if (override == null) return Settings.decode(record)
+        val effective = merge(record, override)
+        effective.put("runtime", record.optString("runtime", RuntimeMode.Auto.name))
+        return Settings.decode(effective)
     }
 
     fun hasOverrides(distribution: Distribution): Boolean =
@@ -217,6 +223,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
         a.length() == b.length() && a.keys().asSequence().all { b.has(it) && sameValue(a.get(it), b.get(it)) }
     else a == b
 
+    @Synchronized
     fun distributions(): List<Distribution> = distros.listFiles().orEmpty()
         .filter { validId(it.name) && File(it, "metadata.json").isFile }
         .map {
@@ -230,10 +237,26 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
             val root = File(distros, "$storageId/rootfs")
             val release = if (external != null) external.release else GuestRelease.read(root)
             val legacyLinks = external == null && Files.isDirectory(File(root, ".l2s").toPath(), NOFOLLOW_LINKS)
-            Distribution(it.name, info.getString("name"), external, release,
-                info.optJSONObject("preset")?.let(GuestPreset::decode),
-                info.optJSONObject("image")?.let(RootfsImage::decode), storageId, legacyLinks,
-                if (external == null) GuestArchitecture.detect(root) else null)
+            val name = info.getString("name")
+            val configured = info.optJSONObject("configuration")
+            val savedRuntime = info.optString("runtime").ifEmpty {
+                if (configured == null) overrides(settingsRecord()).optJSONObject(it.name)?.optString("runtime").orEmpty() else ""
+            }
+            val distribution = Distribution(it.name, name, external, release,
+                image = info.optJSONObject("image")?.let(RootfsImage::decode), storageId = storageId, legacyLinks = legacyLinks,
+                architecture = if (external == null) GuestArchitecture.detect(root) else null,
+                runtimePin = savedRuntime.takeIf(String::isNotEmpty)?.let(RuntimeMode::valueOf),
+                hasManagedUser = info.optBoolean("managedUser", info.has("preset")))
+            val configuration = configured?.let { GuestConfiguration.decode(it, name) }
+                ?: info.optJSONObject("preset")?.let(GuestPreset::decode)?.configuration
+                ?: migrateLegacyDesktop(distribution, root, settings(distribution))
+            if (configured == null) {
+                info.put("configuration", configuration.encode()).put("managedUser", distribution.hasManagedUser)
+                    .put("runtime", distribution.runtimePin?.name)
+                info.remove("preset")
+                metadata(it.name).write(info.toString())
+            }
+            distribution.copy(configuration = configuration)
         }
         .sortedBy { it.name.lowercase() }
 
@@ -259,20 +282,42 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
         return File(distros, "${distribution.storageId}/rootfs").also { require(Files.isDirectory(it.toPath(), NOFOLLOW_LINKS)) }
     }
 
+    private fun metadata(id: String): AtomicFile {
+        require(validId(id))
+        return AtomicFile(File(distros, "$id/metadata.json"))
+    }
+
+    @Synchronized
+    fun saveConfiguration(distribution: Distribution, configuration: GuestConfiguration) {
+        val file = metadata(distribution.id)
+        val data = JSONObject(checkNotNull(file.readOrNull()))
+        val validated = GuestConfiguration.decode(configuration.encode(), data.getString("name"))
+        file.write(data.put("configuration", validated.encode()).toString())
+    }
+
+    @Synchronized
+    fun pinRuntime(distribution: Distribution, runtime: RuntimeMode?) {
+        require(!distribution.chrootOnly && !distribution.prootOnly)
+        val file = metadata(distribution.id)
+        val data = JSONObject(checkNotNull(file.readOrNull()))
+        file.write(data.put("runtime", runtime?.name).toString())
+    }
+
     @Synchronized
     fun attach(name: String, source: ExternalRootfs): Distribution {
         require(name.isNotBlank() && name.trim().length <= 80) { tr(R.string.text_distribution_name_must_be_1_to_80_characters) }
         val current = distributions().firstOrNull { row ->
             row.external?.let { it.path == source.path && it.user == source.user } == true
         }
-        val entry = Distribution(current?.id ?: UUID.randomUUID().toString(), name.trim(), source)
+        val entry = current?.copy(name = name.trim(), external = source, release = source.release)
+            ?: Distribution(UUID.randomUUID().toString(), name.trim(), source)
         val directory = File(distros, entry.id).apply { mkdirs() }
         val metadata = AtomicFile(File(directory, "metadata.json"))
         val output = metadata.startWrite()
         try {
             val data = JSONObject().put("name", entry.name).put("external", JSONObject()
                 .put("path", source.path).put("user", source.user).put("uid", source.uid).put("home", source.home)
-                .put("release", source.release?.encode()))
+                .put("release", source.release?.encode())).put("configuration", entry.configuration.encode())
             output.write(data.toString().toByteArray(Charsets.UTF_8))
             metadata.finishWrite(output)
         } catch (error: Exception) {
@@ -312,14 +357,14 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
                 val storageId = data.optString("storageId", id)
                 if (!data.has("external") && storageId != id && validId(storageId) &&
                     installed.none { it.id == storageId || it.storageId == storageId }) {
-                    removeTree(File(distros, storageId).toPath())
+                    removeManagedTree(File(distros, storageId).toPath())
                 }
             }
             val record = settingsRecord()
             val settings = overrides(record)
             if (installed.none { it.id == id } && settings.remove(id) != null)
                 writeSettings(Settings.decode(record).encode(), settings)
-            removeTree(entry.toPath())
+            removeManagedTree(entry.toPath())
         }
     }
 
@@ -342,9 +387,10 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
         require(entries.none { it.id == plan.generation || it.storageId == plan.generation })
         val generation = File(distros, plan.generation).toPath()
         // A failed or interrupted script can have side effects. Resume from a fresh unpack of the verified image.
-        removeTree(generation)
+        removeManagedTree(generation)
         Files.createDirectory(generation)
         var publishing = false
+        var failure: Throwable? = null
         try {
             val root = Files.createDirectory(generation.resolve("rootfs"))
             archive.inputStream().buffered().use { extract(it, root) }
@@ -362,23 +408,35 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
                 tr(R.string.workspace_reset_wrong_distribution)
             }
             if (nameservers.isNotEmpty()) configureDns(root, nameservers)
-            installGuestIdentity(root, plan.preset != null)
+            val managedUser = current?.hasManagedUser ?: (plan.configuration.recipe != null)
+            installGuestIdentity(root, managedUser)
             val distribution = Distribution(plan.logicalId, plan.name.trim(), release = release,
-                preset = plan.preset, image = plan.image, storageId = plan.generation,
-                architecture = GuestArchitecture.detect(root.toFile()))
-            if (plan.preset != null) provision(distribution, root.toFile())
+                configuration = plan.configuration, image = plan.image, storageId = plan.generation,
+                architecture = GuestArchitecture.detect(root.toFile()), runtimePin = plan.runtimePin, hasManagedUser = managedUser)
+            require(!distribution.prootOnly || plan.runtimePin in listOf(null, RuntimeMode.Auto, RuntimeMode.PRoot)) {
+                tr(R.string.container_runtime_incompatible)
+            }
+            if (plan.configuration.recipe != null) provision(distribution, root.toFile())
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             onPublish()
-            val metadata = JSONObject().put("name", distribution.name).put("preset", plan.preset?.encode())
+            val metadata = JSONObject().put("name", distribution.name).put("configuration", plan.configuration.encode())
                 .put("image", plan.image.encode()).put("storageId", distribution.storageId)
+                .put("runtime", plan.runtimePin?.name).put("managedUser", managedUser)
             val registration = AtomicFile(File(distros, "${distribution.id}/metadata.json"))
             publishing = true
             registration.write(metadata.toString())
             check(registration.readOrNull()?.let { JSONObject(it).optString("storageId") } == plan.generation)
             removeRetired(plan)
             return distribution
+        } catch (error: Throwable) {
+            failure = error
+            throw error
         } finally {
-            if (!publishing) removeTree(generation)
+            if (!publishing) {
+                runCatching { removeManagedTree(generation) }.onFailure { cleanup ->
+                    failure?.addSuppressed(cleanup) ?: throw cleanup
+                }
+            }
         }
     }
 
@@ -388,7 +446,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
 
     fun discardInstall(plan: RootfsInstall) {
         if (validId(plan.generation) && distributions().none { it.id == plan.generation || it.storageId == plan.generation })
-            removeTree(File(distros, plan.generation).toPath())
+            removeManagedTree(File(distros, plan.generation).toPath())
         images.partial(plan.image).delete()
         forgetRootfs(plan)
         installTranscript.reset()
@@ -402,10 +460,23 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
         val directory = File(distros, retired).toPath()
         // The original generation can share its directory with the logical settings key and metadata.
         if (retired == plan.targetId) {
-            runCatching { removeTree(directory.resolve("rootfs")) }
+            runCatching { removeManagedTree(directory, rootfsOnly = true) }
             runCatching { removeTree(directory.resolve("shm")) }
         } else {
-            runCatching { removeTree(directory) }
+            runCatching { removeManagedTree(directory) }
+        }
+    }
+
+    private fun removeManagedTree(directory: Path, rootfsOnly: Boolean = false) {
+        val tree = if (rootfsOnly) directory.resolve("rootfs") else directory
+        try {
+            removeTree(tree)
+        } catch (error: Exception) {
+            val mayRequireRoot = error is java.nio.file.FileSystemException ||
+                (error is android.system.ErrnoException && error.errno in setOf(android.system.OsConstants.EACCES, android.system.OsConstants.EPERM))
+            if (!mayRequireRoot || !Files.isDirectory(directory.resolve("rootfs"), NOFOLLOW_LINKS)) throw error
+            eraseManagedRootfs(directory.fileName.toString())
+            removeTree(tree)
         }
     }
 
@@ -430,11 +501,12 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File) {
         }
     }
 
-    fun ensurePresetUser(distribution: Distribution) {
-        if (!distribution.hasPresetUser) return
+    fun ensureManagedUser(distribution: Distribution) {
+        if (!distribution.hasManagedUser || distribution.external != null) return
         val root = rootfs(distribution).toPath()
         val temporary = root.resolve("tmp")
-        if (Files.isDirectory(temporary, NOFOLLOW_LINKS)) Os.chmod(temporary.toString(), 0x3ff)
+        if (Files.isDirectory(temporary, NOFOLLOW_LINKS) && Os.lstat(temporary.toString()).st_mode and 0xfff != 0x3ff)
+            Os.chmod(temporary.toString(), 0x3ff)
         installGuestIdentity(root, ordinaryUser = true)
     }
 

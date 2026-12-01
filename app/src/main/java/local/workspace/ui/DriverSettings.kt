@@ -55,7 +55,7 @@ private fun distributionName(id: String) = when (id) {
 internal fun <T> CatalogSelect(label: String, selected: T?, choices: List<T>, title: (T) -> String, select: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium)
+        if (label.isNotEmpty()) Text(label, style = MaterialTheme.typography.labelMedium)
         Box {
             FilledTonalButton(onClick = { open = true }, enabled = choices.isNotEmpty()) {
                 Text(selected?.let(title) ?: "—")

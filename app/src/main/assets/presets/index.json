@@ -5,83 +5,92 @@
       "schema": 1,
       "id": "fedora-niri",
       "name": "Fedora 45 · Niri",
-      "rootfs": {
-        "source": "fedora",
-        "architecture": "aarch64",
-        "version": "45",
-        "url": "https://registry.fedoraproject.org/v2/fedora/blobs/sha256:7e7f11a25f1d029c0e346796b864bdf5f9a5dbe0657a5ac88d558c1105a92be3",
-        "sha256": "7e7f11a25f1d029c0e346796b864bdf5f9a5dbe0657a5ac88d558c1105a92be3",
-        "size": 70378935,
-        "redirectHosts": [
-          "cdn.registry.fedoraproject.org"
-        ]
-      },
-      "packages": [
-        "niri",
-        "foot",
-        "fuzzel",
-        "dbus-daemon",
-        "python3",
-        "mesa-dri-drivers",
-        "dejavu-sans-fonts",
-        "xkeyboard-config",
-        "dejavu-sans-mono-fonts"
-      ],
-      "verify": [
-        {
-          "argv": [
-            "/usr/bin/niri",
-            "--version"
+      "configuration": {
+        "schema": 1,
+        "launch": {
+          "primaryId": "niri",
+          "actions": [
+            {
+              "id": "niri",
+              "label": "Niri",
+              "kind": "wayland",
+              "argv": [
+                "/usr/bin/niri",
+                "--config",
+                "/root/.config/niri/config.kdl"
+              ],
+              "environment": {
+                "XDG_CURRENT_DESKTOP": "niri"
+              },
+              "requiresFiles": [
+                "/root/.config/niri/config.kdl"
+              ]
+            }
           ]
         },
-        {
-          "argv": [
-            "/usr/bin/niri",
-            "validate",
-            "--config",
-            "/root/.config/niri/config.kdl"
+        "install": {
+          "rootfs": {
+            "source": "fedora",
+            "architecture": "aarch64",
+            "version": "45",
+            "url": "https://registry.fedoraproject.org/v2/fedora/blobs/sha256:7e7f11a25f1d029c0e346796b864bdf5f9a5dbe0657a5ac88d558c1105a92be3",
+            "sha256": "7e7f11a25f1d029c0e346796b864bdf5f9a5dbe0657a5ac88d558c1105a92be3",
+            "size": 70378935,
+            "redirectHosts": [
+              "cdn.registry.fedoraproject.org"
+            ]
+          },
+          "packageInstall": {
+            "argv": [
+              "/usr/bin/dnf",
+              "-y",
+              "--setopt=install_weak_deps=false",
+              "install"
+            ]
+          },
+          "packages": [
+            "niri",
+            "foot",
+            "fuzzel",
+            "dbus-daemon",
+            "python3",
+            "mesa-dri-drivers",
+            "dejavu-sans-fonts",
+            "xkeyboard-config",
+            "dejavu-sans-mono-fonts"
+          ],
+          "files": [
+            {
+              "path": "/root/.config/niri/config.kdl",
+              "asset": "presets/files/niri.kdl"
+            }
+          ],
+          "verify": [
+            {
+              "argv": [
+                "/usr/bin/niri",
+                "--version"
+              ]
+            },
+            {
+              "argv": [
+                "/usr/bin/niri",
+                "validate",
+                "--config",
+                "/root/.config/niri/config.kdl"
+              ]
+            }
+          ],
+          "cleanup": [
+            {
+              "argv": [
+                "/usr/bin/dnf",
+                "clean",
+                "all"
+              ]
+            }
           ]
         }
-      ],
-      "cleanup": [
-        {
-          "argv": [
-            "/usr/bin/dnf",
-            "clean",
-            "all"
-          ]
-        }
-      ],
-      "files": [
-        {
-          "path": "/root/.config/niri/config.kdl",
-          "asset": "presets/files/niri.kdl"
-        }
-      ],
-      "actions": [],
-      "packageInstall": {
-        "argv": [
-          "/usr/bin/dnf",
-          "-y",
-          "--setopt=install_weak_deps=false",
-          "install"
-        ]
-      },
-      "primaryAction": {
-        "id": "niri",
-        "label": "Niri",
-        "kind": "wayland",
-        "argv": [
-          "/usr/bin/niri",
-          "--config",
-          "/root/.config/niri/config.kdl"
-        ],
-        "environment": {
-          "XDG_CURRENT_DESKTOP": "niri"
-        },
-        "requiresFiles": [
-          "/root/.config/niri/config.kdl"
-        ]
       }
     }
   ]

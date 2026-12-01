@@ -8,6 +8,7 @@ import local.workspace.bridge.ShizukuAccess
 import local.workspace.bridge.SystemBusBridge
 import local.workspace.bridge.UsbAccess
 import local.workspace.preset.GuestPreset
+import local.workspace.preset.GuestConfiguration
 import local.workspace.preset.GuestAction
 import local.workspace.preset.GuestActionKind
 import local.workspace.preset.PresetInstaller
@@ -122,18 +123,18 @@ internal data class DriverCatalog(
 
 internal class WorkspaceController(private val context: Context) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val store = WorkspaceStore(context.filesDir, File(context.applicationInfo.nativeLibraryDir))
+    private val chroot = ChrootEngine(context)
+    private val store = WorkspaceStore(context.filesDir, File(context.applicationInfo.nativeLibraryDir), chroot::eraseManagedRootfs)
     private val depot = MesaDepot(context.filesDir)
     private val fonts = FontDepot(context.filesDir)
     private val onlinePalettes = OnlinePaletteDepot()
     private val rootfsDepot = RootfsDepot()
-    private val chroot = ChrootEngine(context)
     private val prootBinaries = PRootBinaries(context)
     private val qemu = QemuBinaries(context)
     private val proot = RootlessEngine(context, binaries = prootBinaries, qemu = qemu)
     private val experimental = RootlessEngine(context, RuntimeMode.Experimental)
     private val engines = listOf(chroot, proot, experimental).associateBy { it.mode }
-    private val installer = PresetInstaller(context, proot)
+    private val installer = PresetInstaller(context)
     private val guestReadiness = GuestReadiness(context.cacheDir)
     private var readinessJob: Job? = null
     val guestPresets by lazy {
@@ -219,9 +220,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    fun downloadRootfs(release: RootfsRelease, preset: GuestPreset? = null): Boolean {
+    fun downloadRootfs(release: RootfsRelease, preset: GuestPreset?, runtime: RuntimeMode): Boolean {
         if (!canStartRootfsWork() || state.value.rootfs.install != null) return false
-        installRootfs(RootfsInstall(preset?.name ?: release.name, RootfsImage.from(release), preset))
+        installRootfs(RootfsInstall(preset?.name ?: release.name, RootfsImage.from(release),
+            preset?.configuration ?: GuestConfiguration(), runtime))
         return true
     }
 
@@ -233,7 +235,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         val previous = state.value.rootfs.installTerminal
         val output = if (resume && previous != null) previous else newInstallTerminal()
         if (output !== previous) previous?.close()
-        val total = 4 + (plan.preset?.provisionSteps ?: 0)
+        val total = 4 + (plan.configuration.recipe?.steps ?: 0)
         var nextStage = 0
         fun stage(label: String) {
             val step = InstallStep(++nextStage, total, label)
@@ -257,6 +259,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 val installed = runInterruptible(Dispatchers.IO) {
                     val alreadyInstalled = store.publishedRootfs(plan)
                     if (alreadyInstalled != null) return@runInterruptible alreadyInstalled
+                    if (plan.runtimePin == RuntimeMode.Chroot && (plan.configuration.recipe?.steps ?: 0) > 0)
+                        chroot.requireSuperuser()
                     stage(tr(R.string.workspace_install_download))
                     var lastPercent = -1
                     val archive = rootfsDepot.acquire(store.images, plan.image, { count, size ->
@@ -269,9 +273,15 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     stage(tr(R.string.workspace_install_unpack))
                     store.install(plan, archive, downloadNameservers(),
                         provision = { distribution, rootfs ->
-                            installer.install(distribution, rootfs, output, ::record) { step ->
+                            val mode = when (val pin = distribution.runtime(RuntimeMode.PRoot)) {
+                                RuntimeMode.Auto -> RuntimeMode.PRoot
+                                else -> pin
+                            }
+                            installer.install(engines.getValue(mode), distribution, rootfs, output, ::record) { step ->
                                 stage(tr(R.string.workspace_guest_preset_provisioning, step))
                             }
+                            if (mode == RuntimeMode.Chroot && checkNotNull(plan.configuration.recipe).steps > 0)
+                                rootConfirmed = true
                         },
                         onPublish = { stage(tr(R.string.workspace_install_publish)) })
                 }
@@ -601,6 +611,24 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             .onFailure { message(it.localizedMessage) }
     }
 
+    fun saveGuestConfiguration(distribution: Distribution, value: GuestConfiguration): Boolean =
+        updateContainerMetadata(distribution) { store.saveConfiguration(distribution, value) }
+
+    fun pinRuntime(distribution: Distribution, mode: RuntimeMode?) {
+        updateContainerMetadata(distribution) { store.pinRuntime(distribution, mode) }
+    }
+
+    private fun updateContainerMetadata(distribution: Distribution, update: () -> Unit): Boolean {
+        if (!canStartRootfsWork() || state.value.rootfs.install?.targetId == distribution.id) return false
+        return runCatching {
+            update()
+            val entries = store.distributions()
+            val selected = store.selected(entries)
+            state.update { it.copy(distributions = entries, selected = selected, settings = store.settings(selected),
+                settingsRevision = it.settingsRevision + 1, readiness = null) }
+        }.onFailure { message(it.localizedMessage ?: tr(R.string.container_config_invalid)) }.isSuccess
+    }
+
     fun resetContainerSettings(distribution: Distribution) {
         runCatching { store.reset(distribution) }.onSuccess { reloadSettings() }.onFailure { message(it.localizedMessage) }
     }
@@ -614,7 +642,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun importRootfs(uri: Uri, name: String) {
         if (!canStartRootfsWork() || state.value.rootfs.install != null) return
-        captureRootfs(uri) { image -> RootfsInstall(name, image, null) }
+        captureRootfs(uri) { image -> RootfsInstall(name, image) }
     }
 
     fun deleteContainer(distribution: Distribution) {
@@ -646,10 +674,11 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun resetContainer(distribution: Distribution, archive: Uri? = null) {
         if (!canStartRootfsWork() || state.value.rootfs.install != null || distribution.external != null) return
-        fun resetPlan(image: RootfsImage) = RootfsInstall(distribution.name, image, distribution.preset,
-            targetId = distribution.id, retiredStorageId = distribution.storageId,
-            expectedDistro = distribution.release?.id ?: image.remote?.distroId)
-        val original = distribution.image ?: distribution.preset?.rootfs?.let(RootfsImage::from)
+        val current = state.value.distributions.firstOrNull { it.id == distribution.id } ?: return
+        fun resetPlan(image: RootfsImage) = RootfsInstall(current.name, image, current.configuration, current.runtimePin,
+            targetId = current.id, retiredStorageId = current.storageId,
+            expectedDistro = image.remote?.distroId ?: current.release?.id)
+        val original = current.configuration.recipe?.rootfs?.let(RootfsImage::from) ?: current.image
         when {
             original != null -> installRootfs(resetPlan(original))
             archive != null -> captureRootfs(archive, ::resetPlan)
@@ -757,12 +786,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         readinessJob = scope.launch {
             val result = try {
                 runInterruptible(Dispatchers.IO) {
-                    store.ensurePresetUser(distribution)
+                    store.ensureManagedUser(distribution)
                     val request = SessionRequest(distribution, store.rootfs(distribution),
-                        ordinaryUser = distribution.hasPresetUser, redirectPrivilegedPorts = current.settings.redirectPrivilegedPorts)
-                    val legacy = if (distribution.preset == null)
-                        current.settings.niriProgram to current.settings.niriConfig else null
-                    guestReadiness.inspect(engines.getValue(mode), request, distribution.preset?.launchActions.orEmpty(), legacy)
+                        ordinaryUser = distribution.hasManagedUser, redirectPrivilegedPorts = current.settings.redirectPrivilegedPorts)
+                    guestReadiness.inspect(engines.getValue(mode), request, distribution.configuration.launch.orderedActions)
                 }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
@@ -785,7 +812,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         if (session?.isActive == true || state.value.importing) return null
         val settings = state.value.settings
         return runCatching {
-            require(action == null || (action.kind == GuestActionKind.Wayland && action in distribution.preset?.launchActions.orEmpty()))
+            require(presetIndex != null || (action?.kind == GuestActionKind.Wayland && action in distribution.configuration.launch.actions))
             val preset = presetIndex?.let { ProbePreset(settings.retainedProbeProfiles[it]) }
             val driver = settings.mesaPackage.takeIf { preset == null && it.isNotEmpty() }?.let {
                 val installed = requireNotNull(depot.find(it)) { tr(R.string.text_cached_mesa_driver_is_unavailable_download_it_again_or_choose_a_g) }
@@ -806,9 +833,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         val distribution = state.value.selected ?: return
         if (session?.isActive == true || state.value.importing) return
         if (desktop == null && action == null &&
-            ((admin && distribution.preset?.showAdminShell == false) ||
-                (!admin && distribution.preset?.showUserShell == false))) return
-        if (action != null && (action.kind != GuestActionKind.Terminal || action !in distribution.preset?.launchActions.orEmpty())) return
+            ((admin && !distribution.configuration.launch.showAdminShell) ||
+                (!admin && !distribution.configuration.launch.showUserShell))) return
+        if (action != null && (action.kind != GuestActionKind.Terminal || action !in distribution.configuration.launch.actions)) return
         val terminalCommand = action?.command.takeIf { !admin && desktop == null }
         val command = if (terminalCommand == null) listOf("/bin/sh", "-i") else {
             listOf("/usr/bin/env") + terminalCommand.environment.map { (key, value) -> "$key=$value" } + terminalCommand.argv
@@ -831,7 +858,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             var exitCode: Int? = null
             var systemBus: SystemBusBridge? = null
             try {
-                store.ensurePresetUser(distribution)
+                store.ensureManagedUser(distribution)
                 val startsRootless = requested.rootless ||
                     (requested == RuntimeMode.Auto && !rootConfirmed)
                 if (devices.status && (!admin || startsRootless)) {
@@ -841,11 +868,11 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         .onFailure { append(tr(R.string.text_device_bridge_failed_to_start_1, it.localizedMessage.orEmpty())) }
                         .getOrNull()
                 }
-                val ordinary = distribution.hasPresetUser && desktop == null && !admin
+                val ordinary = distribution.hasManagedUser && desktop == null && !admin
                 val workingDirectory = terminalCommand?.workingDirectory ?: when {
                     ordinary -> "/home/workspace-${android.os.Process.myUid()}"
                     admin -> "/root"
-                    else -> "/"
+                    else -> distribution.external?.home ?: "/"
                 }
                 val request = SessionRequest(distribution, store.rootfs(distribution), command, desktop = desktop,
                     admin = admin, systemBus = systemBus, workingDirectory = workingDirectory, ordinaryUser = ordinary,

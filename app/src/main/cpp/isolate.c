@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -203,6 +204,7 @@ struct options {
     bool ahb;
     bool devices;
     bool admin;
+    bool input_pipe;
     char **command;
 };
 
@@ -443,10 +445,6 @@ static void desktop_mount(int root, const struct options *options)
     close(users);
     bind_file(source, runtime, options->ahb ? "piperella-wayland-0" : "wayland-0", options->app_uid, unix_socket);
     if (options->ahb) bind_file(source, runtime, "ahb", options->app_uid, unix_socket);
-    if (fstatat(source, "niri.kdl", &st, AT_SYMLINK_NOFOLLOW) == 0)
-        bind_file(source, runtime, "niri.kdl", options->app_uid, read_only_file);
-    else if (errno != ENOENT)
-        fail("inspect generated Niri configuration");
     if (fchown(runtime, options->uid, options->gid)) fail("set guest runtime owner");
     close(runtime);
     close(source);
@@ -631,7 +629,8 @@ static int supervise(int container, const struct options *options)
             write(gate[1], "1", 1) == 1) {
             close(gate[1]);
             gate[1] = -1;
-            struct pollfd waiters[] = {{exited, POLLIN, 0}, {signaled, POLLIN, 0}, {STDIN_FILENO, 0, 0},
+            struct pollfd waiters[] = {{exited, POLLIN, 0}, {signaled, POLLIN, 0},
+                {options->input_pipe ? -1 : STDIN_FILENO, 0, 0},
                 {relay[0], POLLIN, 0}, {-1, POLLIN, 0}, {proc_gate[0], POLLIN, 0}, {-1, POLLIN, 0}};
             char endpoint[208];
             if (options->desktop_path) snprintf(endpoint, sizeof(endpoint), "%s/shm", options->desktop_path);
@@ -681,15 +680,45 @@ done:
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
+/* Remove only the managed rootfs tree. Never follow links or enter other filesystems. */
+static void erase_managed_tree(int parent, const char *name, dev_t filesystem)
+{
+    int directory = directory_at(parent, name);
+    struct stat status;
+    if (fstat(directory, &status)) fail("stat retired directory");
+    require(status.st_dev == filesystem, "Retired directory crossed a filesystem");
+    DIR *entries = fdopendir(directory);
+    if (!entries) fail("read retired directory");
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(entries);
+        if (!entry) {
+            if (errno) fail("list retired directory");
+            break;
+        }
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        if (fstatat(directory, entry->d_name, &status, AT_SYMLINK_NOFOLLOW)) {
+            if (errno == ENOENT) continue;
+            fail("stat retired entry");
+        }
+        if (S_ISDIR(status.st_mode)) erase_managed_tree(directory, entry->d_name, filesystem);
+        else if (unlinkat(directory, entry->d_name, 0) && errno != ENOENT) fail("unlink retired file");
+    }
+    if (closedir(entries)) fail("close retired directory");
+    if (unlinkat(parent, name, AT_REMOVEDIR) && errno != ENOENT) fail("unlink retired directory");
+}
+
 int main(int argc, char **argv)
 {
     require(argc >= 5 && geteuid() == 0, "Use superuser to launch an isolated workspace");
     const char *package = argv[1];
     require(!strcmp(package, WORKSPACE_PACKAGE_ID), "Unexpected application package");
     const char *id = argv[2];
-    size_t len = strlen(id);
+    const bool removal = argc == 5 && !strcmp(argv[4], "--erase-managed-rootfs");
+    const char *logical_id = removal && !strncmp(id, ".removed-", 9) ? id + 9 : id;
+    size_t len = strlen(logical_id);
     require(len > 0 && len <= 48 &&
-            strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789-") == len, "Invalid workspace ID");
+            strspn(logical_id, "abcdefghijklmnopqrstuvwxyz0123456789-") == len, "Invalid workspace ID");
     char *end;
     long uid = strtol(argv[3], &end, 10);
     require(!*end && uid >= 10000 && uid <= 99999, "Invalid session credentials");
@@ -754,6 +783,19 @@ int main(int argc, char **argv)
     struct stat st;
     if (fstat(app, &st)) fail("stat app data");
     require(st.st_uid == (uid_t)uid, "APP UID does not own its storage");
+    if (removal) {
+        int files = directory_at(app, "files");
+        int distros = directory_at(files, "distros");
+        int distro = directory_at(distros, id);
+        int root = directory_at(distro, "rootfs");
+        struct stat directory, tree;
+        if (fstat(distro, &directory) || fstat(root, &tree)) fail("stat managed rootfs");
+        require(directory.st_uid == (uid_t)uid && (tree.st_uid == (uid_t)uid || tree.st_uid == 0),
+                "Retired rootfs must belong to the application");
+        close(root);
+        erase_managed_tree(distro, "rootfs", directory.st_dev);
+        return 0;
+    }
     if (options.external) {
         int root = open_external_root(options.rootfs);
         read_identity(root, &options);
@@ -775,6 +817,11 @@ int main(int argc, char **argv)
         strcpy(options.shell, "/bin/sh");
         ++first;
     }
+    if (first < argc && !strcmp(argv[first], "--input-pipe")) {
+        require(options.admin && !options.external, "Piped provisioning requires a managed rootfs");
+        options.input_pipe = true;
+        ++first;
+    }
     require(!inspect && first < argc && argv[first][0] == '/', "Missing guest command");
     options.command = argv + first;
     if (options.external) {
@@ -792,5 +839,15 @@ int main(int argc, char **argv)
     char path[160];
     snprintf(path, sizeof(path), "/data/data/%s/files/distros/%s/rootfs", package, id);
     options.rootfs = path;
-    return supervise(distro, &options);
+    const int result = supervise(distro, &options);
+    if (options.admin) {
+        int root = directory_at(distro, "rootfs");
+        struct stat status;
+        if (fstat(root, &status)) fail("stat managed rootfs owner");
+        if (status.st_uid == 0 && fchown(root, (uid_t)uid, (gid_t)uid))
+            fail("restore managed rootfs owner");
+        close(root);
+    }
+    close(distro);
+    return result;
 }

@@ -14,19 +14,19 @@ Android treats root, accessibility and Shizuku grants for Walden separately.
 | Import a local archive | Accepts root filesystems in tar, tar.gz, tar.xz or tar.bz2 format. |
 | Link an existing rootfs | Registers an existing directory below `/data/local/` and a non-root account already in its `/etc/passwd`. Requires Chroot. |
 
-A minimal image starts from the built-in terminal. During import, Walden supplies DNS for images with an empty or session-dependent resolver file. Install the Linux packages
-you need inside that container. For Niri on Alpine, include `niri`, `dbus`,
-`wayland-libs-server`, `mesa-egl` and `mesa-dri-gallium`. The bundled Niri
-fallback also looks for a terminal such as `foot` and uses `fuzzel` as a launcher.
+Download and template dialogs save the chosen runtime with the container.
+A minimal image starts from the built-in terminal. Add a desktop entry in
+**Linux session → Container configuration** once its programs are installed.
+Walden supplies DNS during import for images with an empty or
+session-dependent resolver file.
 
 ## Run a session
 
-- **Auto** uses PRoot until Walden has confirmed Chroot authorization. With
+- **Hybrid** uses PRoot until Walden has confirmed Chroot authorization. With
   that authorization, it can fall back to PRoot after a failed startup for
   a managed container that supports both modes.
 - **PRoot** uses Termux PRoot under Walden's Android application UID.
-  Its administrator shell uses an emulated Linux UID 0. Walden provisions
-  presets using this runtime.
+  Its administrator shell uses an emulated Linux UID 0.
 - **Experimental** uses Walden's ELF loader and syscall translator. You can
   switch to it in the container's Linux session settings.
 - **Chroot** uses Android root to set up the namespace. The regular session
@@ -56,10 +56,9 @@ The time until the first Wayland frame is tracked separately in the session log.
 ## Reset and removal
 
 **Container settings → Linux session → Reset container** reconstructs a
-managed container from its original archive. Walden also reapplies the
-original preset if there is one. It builds a new root filesystem in a
-separate directory and switches after a successful installation. Older local
-imports may ask you to select the original archive again.
+managed container using its current installation recipe or original archive.
+It builds a separate root filesystem and switches after the installation
+succeeds. Older local imports may ask you to select the original archive again.
 
 **Delete container** removes the managed root filesystem and its settings
 after confirmation. You can open the action by swiping the row or from the
@@ -67,5 +66,5 @@ same Linux session settings. For an externally linked rootfs, the action is
 **Unlink rootfs**. That removes the entry and its overrides. The external
 root filesystem remains at its original path.
 
-[Writing a preset](presets.md) explains what happens after a paused or failed
+[Container configuration](presets.md) explains what happens after a paused or failed
 installation.

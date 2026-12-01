@@ -36,10 +36,16 @@ internal data class SessionRequest(
 internal interface GuestEngine {
     val mode: RuntimeMode
     fun start(request: SessionRequest): ProcessBuilder
+    fun provision(request: SessionRequest, tty: Boolean): ProcessBuilder
 }
 
 internal class ChrootEngine(private val context: Context) : GuestEngine {
     override val mode = RuntimeMode.Chroot
+
+    fun requireSuperuser(): String = listOf("/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su")
+        .firstOrNull { File(it).canExecute() }
+        ?: error(tr(R.string.container_chroot_requires_root))
+
     private fun command(id: String, arguments: List<String>): String {
         val runner = File(context.applicationInfo.nativeLibraryDir, "libworkspace_isolate.so")
         return "exec " + (listOf(runner.path, context.packageName, id, Process.myUid().toString()) + arguments)
@@ -53,7 +59,7 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
         require(Regex("[A-Za-z_][A-Za-z0-9_.-]{0,63}").matches(name)) { tr(R.string.text_enter_the_guest_username_from_etc_passwd) }
         val file = File.createTempFile("rootfs-", ".log", context.cacheDir)
         try {
-            val process = ProcessBuilder("/system/bin/su", "-c", command("inspect", listOf("--inspect", "--rootfs", root, name)))
+            val process = ProcessBuilder(requireSuperuser(), "-c", command("inspect", listOf("--inspect", "--rootfs", root, name)))
                 .redirectErrorStream(true).redirectOutput(file).start()
             process.outputStream.close()
             if (!process.waitFor(25, TimeUnit.SECONDS)) {
@@ -77,7 +83,27 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
         }
     }
 
-    override fun start(request: SessionRequest): ProcessBuilder {
+    override fun start(request: SessionRequest) = launch(request, tty = true)
+
+    override fun provision(request: SessionRequest, tty: Boolean) = launch(request.copy(admin = true), tty)
+
+    fun eraseManagedRootfs(id: String) {
+        val process = ProcessBuilder(requireSuperuser(), "-c", command(id, listOf("--erase-managed-rootfs")))
+            .redirectErrorStream(true).start()
+        try {
+            process.outputStream.close()
+            check(process.waitFor(45, TimeUnit.SECONDS)) { tr(R.string.container_delete_failed) }
+            check(process.exitValue() == 0) {
+                process.inputStream.readNBytes(1024).decodeToString().trim()
+                    .ifEmpty { tr(R.string.container_delete_failed) }
+            }
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+            process.inputStream.close()
+        }
+    }
+
+    private fun launch(request: SessionRequest, tty: Boolean): ProcessBuilder {
         val arguments = buildList {
             request.distribution.external?.let { addAll(listOf("--rootfs", it.path, it.user)) }
             request.desktop?.let {
@@ -91,11 +117,18 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
             }
             request.systemBus?.let { add("--system-state=${it.directory.name}") }
             if (request.admin) add("--admin")
-            addAll(request.systemBus?.wrap(request.command) ?: request.command)
+            if (!tty) add("--input-pipe")
+            val guest = request.systemBus?.wrap(request.command) ?: request.command
+            addAll(listOf("/bin/sh", "-c", selectDirectory, "walden-cwd", request.workingDirectory))
+            addAll(guest)
         }
         val pty = File(context.applicationInfo.nativeLibraryDir, "libworkspace_pty.so")
-        return ProcessBuilder(pty.path, "--framed", "/system/bin/su", "-c", command(request.distribution.storageId, arguments))
-            .redirectErrorStream(true)
+        val su = listOf(requireSuperuser(), "-c", command(request.distribution.storageId, arguments))
+        return ProcessBuilder(if (tty) listOf(pty.path, "--framed") + su else su).redirectErrorStream(true)
+    }
+
+    private companion object {
+        const val selectDirectory = "cd \"${'$'}1\" || exit 1; shift; exec \"${'$'}@\""
     }
 }
 
@@ -108,7 +141,7 @@ internal class RootlessEngine(
     init { require(mode.rootless) }
     override fun start(request: SessionRequest): ProcessBuilder = build(request, interactive = true)
 
-    fun provision(request: SessionRequest, tty: Boolean = false): ProcessBuilder = build(request, interactive = tty)
+    override fun provision(request: SessionRequest, tty: Boolean): ProcessBuilder = build(request, interactive = tty)
 
     private fun build(request: SessionRequest, interactive: Boolean): ProcessBuilder {
         require(!request.distribution.chrootOnly) { tr(R.string.text_this_root_filesystem_supports_chroot_only) }

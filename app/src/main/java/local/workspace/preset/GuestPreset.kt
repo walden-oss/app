@@ -7,9 +7,12 @@ import java.net.URI
 
 internal data class GuestCommand(
     val argv: List<String>,
-    val environment: Map<String, String>,
-    val workingDirectory: String,
+    val environment: Map<String, String> = emptyMap(),
+    val workingDirectory: String = "/",
 ) {
+    fun encode() = JSONObject().put("argv", JSONArray(argv)).put("environment", JSONObject(environment))
+        .put("workingDirectory", workingDirectory)
+
     companion object {
         fun decode(json: JSONObject): GuestCommand {
             val argv = json.getJSONArray("argv").strings(64)
@@ -28,14 +31,16 @@ internal data class GuestCommand(
     }
 }
 
-internal data class GuestFile(val path: String, val text: String?, val asset: String?, val replace: Boolean) {
+internal data class GuestFile(val path: String, val text: String?, val asset: String?, val replace: Boolean = false) {
+    fun encode() = JSONObject().put("path", path).put("text", text).put("asset", asset).put("replace", replace)
+
     companion object {
         fun decode(json: JSONObject): GuestFile {
             val path = json.getString("path")
             val text = if (json.has("text")) json.getString("text") else null
             val asset = if (json.has("asset")) json.getString("asset") else null
             require(guestPath(path) && path != "/" && !path.endsWith('/') && (text == null) != (asset == null))
-            require((text?.length ?: 0) <= 256 * 1024)
+            require((text?.toByteArray()?.size ?: 0) <= 256 * 1024)
             require(asset == null || (asset.startsWith("presets/files/") &&
                 asset.split('/').all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")) }))
             return GuestFile(path, text, asset, json.optBoolean("replace"))
@@ -43,20 +48,20 @@ internal data class GuestFile(val path: String, val text: String?, val asset: St
     }
 }
 
-internal enum class GuestActionKind { Terminal, Wayland }
+internal enum class GuestActionKind(val id: String) { Terminal("terminal"), Wayland("wayland") }
 
 internal data class GuestAction(val id: String, val label: String, val kind: GuestActionKind,
-    val command: GuestCommand, val sessionBus: Boolean, val requiredFiles: List<String>) {
+    val command: GuestCommand, val sessionBus: Boolean = true, val requiredFiles: List<String> = emptyList()) {
+    fun encode() = command.encode().put("id", id).put("label", label).put("kind", kind.id)
+        .put("dbusSession", sessionBus).put("requiresFiles", JSONArray(requiredFiles))
+
     companion object {
         fun decode(json: JSONObject): GuestAction {
             val id = json.getString("id")
             val label = json.getString("label")
-            require(presetId.matches(id) && label.length in 1..80 && label.none(Char::isISOControl))
-            val kind = when (json.getString("kind")) {
-                "terminal" -> GuestActionKind.Terminal
-                "wayland" -> GuestActionKind.Wayland
-                else -> error("Unknown preset action kind")
-            }
+            require(presetId.matches(id) && label.length in 1..80 && label.isNotBlank() && label.none(Char::isISOControl))
+            val kind = GuestActionKind.entries.firstOrNull { it.id == json.getString("kind") }
+                ?: error("Unknown guest action type")
             val required = json.optJSONArray("requiresFiles")?.strings(32).orEmpty()
             require(required.all(::guestPath))
             return GuestAction(id, label, kind, GuestCommand.decode(json), json.optBoolean("dbusSession", true), required)
@@ -64,28 +69,79 @@ internal data class GuestAction(val id: String, val label: String, val kind: Gue
     }
 }
 
-internal class GuestPreset private constructor(
-    val id: String,
-    val name: String,
-    val rootfs: RootfsRelease,
-    val packages: List<String>,
-    val packageCommand: GuestCommand?,
-    val prepare: List<GuestCommand>,
-    val files: List<GuestFile>,
-    val setup: List<GuestCommand>,
-    val verify: List<GuestCommand>,
-    val cleanup: List<GuestCommand>,
-    val primaryAction: GuestAction?,
-    val actions: List<GuestAction>,
-    val showUserShell: Boolean,
-    val showAdminShell: Boolean,
-    private val json: JSONObject,
+internal data class GuestLaunch(
+    val actions: List<GuestAction> = emptyList(),
+    val primaryId: String? = null,
+    val showUserShell: Boolean = true,
+    val showAdminShell: Boolean = true,
 ) {
-    val launchActions get() = listOfNotNull(primaryAction) + actions
-    val provisionSteps get() = prepare.size + files.size + setup.size + verify.size + cleanup.size +
-        if (packageCommand == null) 0 else 1
+    val orderedActions get() = actions.sortedBy { it.id != primaryId }
 
-    fun encode(): JSONObject = json
+    fun encode() = JSONObject().put("actions", JSONArray(actions.map(GuestAction::encode)))
+        .put("primaryId", primaryId).put("showUserShell", showUserShell).put("showAdminShell", showAdminShell)
+
+    companion object {
+        fun decode(json: JSONObject, legacy: Boolean = false): GuestLaunch {
+            val actions = json.optJSONArray("actions").objects(65, GuestAction::decode)
+            val primary = if (legacy) json.optJSONObject("primaryAction")?.let(GuestAction::decode) else null
+            val list = listOfNotNull(primary) + actions
+            val primaryId = if (legacy) primary?.id ?: actions.firstOrNull()?.id?.takeUnless { json.has("primaryAction") }
+                else json.optString("primaryId").ifEmpty { null }
+            val ids = list.map(GuestAction::id)
+            require(ids.distinct().size == list.size && (primaryId == null || primaryId in ids)) { "Invalid action IDs" }
+            return GuestLaunch(list, primaryId, json.optBoolean("showUserShell", true), json.optBoolean("showAdminShell", true))
+        }
+    }
+}
+
+internal data class GuestRecipe(
+    val rootfs: RootfsRelease? = null,
+    val packages: List<String> = emptyList(),
+    val packageInstall: GuestCommand? = null,
+    val prepare: List<GuestCommand> = emptyList(),
+    val files: List<GuestFile> = emptyList(),
+    val setup: List<GuestCommand> = emptyList(),
+    val verify: List<GuestCommand> = emptyList(),
+    val cleanup: List<GuestCommand> = emptyList(),
+) {
+    val packageCommand get() = packageInstall?.let { it.copy(argv = it.argv + packages) }
+    val steps get() = prepare.size + files.size + setup.size + verify.size + cleanup.size + if (packageInstall == null) 0 else 1
+
+    fun encode() = JSONObject().put("rootfs", rootfs?.let(::encodeRecipeRootfs)).put("packages", JSONArray(packages))
+        .put("packageInstall", packageInstall?.encode()).put("files", JSONArray(files.map(GuestFile::encode)))
+        .put("prepare", prepare.encoded()).put("setup", setup.encoded()).put("verify", verify.encoded())
+        .put("cleanup", cleanup.encoded())
+
+    companion object {
+        fun decode(json: JSONObject, name: String): GuestRecipe {
+            val rootfs = json.optJSONObject("rootfs")?.let { decodeRecipeRootfs(it, name) }
+            val packages = json.optJSONArray("packages")?.strings(256).orEmpty()
+            require(packages.all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9+._-]{0,127}")) }) { "Invalid package name" }
+            val command = json.optJSONObject("packageInstall")?.let(GuestCommand::decode)
+            require(packages.isEmpty() || command != null) { "A package install command is required" }
+            return GuestRecipe(rootfs, packages, command,
+                json.commands("prepare"), json.optJSONArray("files").objects(32, GuestFile::decode),
+                json.commands("setup"), json.commands("verify"), json.commands("cleanup"))
+        }
+
+        private fun JSONObject.commands(key: String) = optJSONArray(key).objects(32, GuestCommand::decode)
+    }
+}
+
+internal data class GuestConfiguration(val launch: GuestLaunch = GuestLaunch(), val recipe: GuestRecipe? = null) {
+    fun encode() = JSONObject().put("schema", 1).put("launch", launch.encode()).put("install", recipe?.encode())
+
+    companion object {
+        fun decode(json: JSONObject, name: String): GuestConfiguration {
+            require(json.getInt("schema") == 1)
+            return GuestConfiguration(GuestLaunch.decode(json.getJSONObject("launch")),
+                json.optJSONObject("install")?.let { GuestRecipe.decode(it, name) })
+        }
+    }
+}
+
+internal data class GuestPreset(val id: String, val name: String, val configuration: GuestConfiguration) {
+    val rootfs get() = checkNotNull(configuration.recipe?.rootfs)
 
     companion object {
         fun index(text: String): List<GuestPreset> {
@@ -93,7 +149,7 @@ internal class GuestPreset private constructor(
             require(index.getInt("schema") == 1) { "Unsupported preset index schema" }
             val entries = index.getJSONArray("presets")
             require(entries.length() in 1..64)
-            return List(entries.length()) { decode(entries.getJSONObject(it)) }.also { presets ->
+            return entries.objects(64, ::decode).also { presets ->
                 require(presets.map(GuestPreset::id).distinct().size == presets.size) { "Duplicate preset ID" }
             }
         }
@@ -102,51 +158,44 @@ internal class GuestPreset private constructor(
             require(json.getInt("schema") == 1) { "Unsupported guest preset schema" }
             val id = json.getString("id")
             val name = json.getString("name")
-            require(presetId.matches(id) && name.length in 1..80 &&
-                name.none(Char::isISOControl))
-            val image = json.getJSONObject("rootfs")
-            val distro = image.getString("source")
-            require(distro.matches(Regex("[a-z0-9][a-z0-9.-]{0,31}")))
-            require(image.getString("architecture") == "aarch64")
-            val version = image.getString("version")
-            val digest = image.getString("sha256")
-            val size = image.getLong("size")
-            require(version.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) &&
-                digest.matches(Regex("[a-f0-9]{64}")) && size in 1..(512L * 1024 * 1024)) { "Invalid preset rootfs metadata" }
-            val url = URI(image.getString("url"))
-            require(url.scheme == "https" && url.host != null && url.userInfo == null &&
-                url.port in setOf(-1, 443) && url.fragment == null)
-            val redirects = image.optJSONArray("redirectHosts")?.strings(8).orEmpty()
-            require(redirects.all { it.matches(Regex("[a-zA-Z0-9.-]{1,253}")) })
-            val release = RootfsRelease(distro, name, version, url.toString(), digest, size,
-                (redirects + checkNotNull(url.host)).toSet())
-            val packages = json.optJSONArray("packages")?.strings(256).orEmpty()
-            require(packages.all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9+._-]{0,127}")) }) { "Invalid package name" }
-            val packageCommand = json.optJSONObject("packageInstall")?.let(GuestCommand::decode)
-            require(packages.isEmpty() || packageCommand != null) { "A package install command is required" }
-            val buttons = json.optJSONArray("actions")
-            require((buttons?.length() ?: 0) <= 64)
-            val listed = buttons?.let { List(it.length()) { index -> GuestAction.decode(it.getJSONObject(index)) } }.orEmpty()
-            val primary = if (json.has("primaryAction")) json.optJSONObject("primaryAction")?.let(GuestAction::decode)
-                else listed.firstOrNull()
-            val actions = if (json.has("primaryAction")) listed else listed.drop(1)
-            val ids = (listOfNotNull(primary) + actions).map(GuestAction::id)
-            require(ids.distinct().size == ids.size) { "Duplicate action ID" }
-            return GuestPreset(id, name, release, packages,
-                packageCommand?.copy(argv = packageCommand.argv + packages), json.commands("prepare"),
-                json.optJSONArray("files")?.let { array ->
-                    require(array.length() <= 32)
-                    List(array.length()) { GuestFile.decode(array.getJSONObject(it)) }
-                }.orEmpty(), json.commands("setup"), json.commands("verify"), json.commands("cleanup"),
-                primary, actions, json.optBoolean("showUserShell", true), json.optBoolean("showAdminShell", true), json)
+            require(presetId.matches(id) && name.length in 1..80 && name.none(Char::isISOControl))
+            val config = json.optJSONObject("configuration")?.let { GuestConfiguration.decode(it, name) }
+                ?: GuestConfiguration(GuestLaunch.decode(json, legacy = true), GuestRecipe.decode(json, name))
+            require(config.recipe?.rootfs != null)
+            return GuestPreset(id, name, config)
         }
-
-        private fun JSONObject.commands(key: String): List<GuestCommand> = optJSONArray(key)?.let { array ->
-            require(array.length() <= 32)
-            List(array.length()) { GuestCommand.decode(array.getJSONObject(it)) }
-        }.orEmpty()
     }
 }
+
+internal fun encodeRecipeRootfs(release: RootfsRelease) =
+    JSONObject().put("source", release.distroId).put("version", release.version).put("architecture", "aarch64")
+        .put("url", release.url).put("sha256", release.digest).put("size", release.size)
+        .put("redirectHosts", JSONArray(release.hosts.filter { it != URI(release.url).host }))
+
+internal fun decodeRecipeRootfs(image: JSONObject, name: String): RootfsRelease {
+    val distro = image.getString("source")
+    require(distro.matches(Regex("[a-z0-9][a-z0-9.-]{0,31}")))
+    require(image.getString("architecture") == "aarch64")
+    val version = image.getString("version")
+    val digest = image.getString("sha256")
+    val size = image.getLong("size")
+    require(version.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,31}")) &&
+        digest.matches(Regex("[a-f0-9]{64}")) && size in 1..(512L * 1024 * 1024)) { "Invalid preset rootfs metadata" }
+    val url = URI(image.getString("url"))
+    require(url.scheme == "https" && url.host != null && url.userInfo == null &&
+        url.port in setOf(-1, 443) && url.fragment == null)
+    val redirects = image.optJSONArray("redirectHosts")?.strings(8).orEmpty()
+    require(redirects.all { it.matches(Regex("[a-zA-Z0-9.-]{1,253}")) })
+    return RootfsRelease(distro, name, version, url.toString(), digest, size, (redirects + checkNotNull(url.host)).toSet())
+}
+
+private fun List<GuestCommand>.encoded() = JSONArray(map(GuestCommand::encode))
+
+private fun <T> JSONArray?.objects(limit: Int, decode: (JSONObject) -> T): List<T> =
+    if (this == null) emptyList() else {
+        require(length() <= limit)
+        List(length()) { decode(getJSONObject(it)) }
+    }
 
 private fun JSONArray.strings(maximum: Int): List<String> {
     require(length() <= maximum)

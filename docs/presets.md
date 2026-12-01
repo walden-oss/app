@@ -1,49 +1,56 @@
-# Writing a desktop preset
+# Container configuration
 
-The bundled [index](../app/src/main/assets/presets/index.json) declares
-Fedora 45 with Niri. The index and each preset use schema version 1. Walden
-reads the index from the APK. A preset installs inside a staged rootfs
-using PRoot compatibility for hard links.
+Open a container’s settings, select **Linux session**, then open
+**Container configuration**. The Launch tab previews the workspace buttons.
+Add a terminal or Wayland action, set a primary action, and drag actions to
+reorder them. The two shell buttons can be enabled independently. A saved
+action is used the next time it starts.
 
-| Field | Purpose |
+Managed containers can also have an installation recipe. It runs during
+creation or reset. You can edit the recipe and launch actions separately.
+An existing or linked rootfs can register a Wayland action that points to
+its own compositor executable and configuration.
+
+## Templates and fields
+
+The bundled [index](../app/src/main/assets/presets/index.json) contains a
+Fedora 45 template with Niri. Walden reads the template index from the APK.
+The index and each template use schema version 1. A template can declare a
+`configuration` object with `schema: 1`, a `launch` object and an
+`install` recipe. Walden also accepts the original flat template fields.
+
+| Recipe field | Purpose |
 | --- | --- |
-| `rootfs` | Image source, version, architecture (`aarch64`), HTTPS URL, byte count and SHA-256. Add permitted redirect hosts in `redirectHosts`. |
-| `prepare` | Commands that run before package installation. |
-| `packageInstall`, `packages` | Walden appends the package names to the installation command in the listed order. |
-| `files` | Writes inline `text` or an APK `asset` below `presets/files/` to an absolute path in the rootfs. Replacing an existing file requires `replace: true`. |
-| `setup`, `verify`, `cleanup` | Runs initialization, checks and cleanup in that order. A failed command stops the installation. |
-| `primaryAction`, `actions` | Registers one main button and additional buttons on the workspace. |
-| `showUserShell`, `showAdminShell` | Control the two shell buttons. Both default to `true`. |
+| `rootfs` | Image source, version, architecture (`aarch64`), HTTPS URL, byte count and SHA-256. Use `redirectHosts` for permitted redirects. An existing container can use its original archive. |
+| `prepare` | Commands before package installation. |
+| `packageInstall`, `packages` | Package command and package names to append to its arguments. |
+| `files` | Absolute guest `path` and either inline `text` or a bundled `asset` under `presets/files/`. Set `replace: true` to replace an existing file. |
+| `setup`, `verify`, `cleanup` | Initialization, checks and cleanup commands, in that order. A failed command stops installation. |
 
-Commands use an `argv` array. The executable and optional `workingDirectory`
-are absolute Linux paths. The default directory is `/`. Add variables in the
-optional `environment` object. A shell script can be placed with `files` and
-called through `/bin/sh` in `setup`.
+Commands use an `argv` array with an absolute executable path.
+`workingDirectory` defaults to `/`. Optional variables go in
+`environment`. To run a script, place it with `files` and call it with
+`/bin/sh` in `setup`.
 
-## Launch actions
+The `launch` object holds ordered `actions`, an optional `primaryId`,
+`showUserShell` and `showAdminShell`. Each action has an `id`, `label`,
+`kind` (`terminal` or `wayland`) and command fields. A Wayland action can
+request a session bus with `dbusSession`, which defaults to `true`.
+`requiresFiles` lists paths for the readiness check.
 
-A launch action has an `id`, a visible `label`, a `kind` and command fields.
-A `terminal` action runs in the built-in terminal. A `wayland` action connects
-to Walden's compositor and can request its own session bus with
-`dbusSession`. It defaults to `true`. Declare necessary files in
-`requiresFiles` so the readiness dialog can check for them.
+A desktop shell such as Noctalia can be installed by the recipe and
+started from a compositor’s configuration. Walden controls the display
+socket, injected drivers and device bridges from the app’s settings.
 
-The installed container's desktop settings display its declared Wayland
-actions. Niri executable, KDL and Noctalia fallback settings apply to
-containers without presets. For a preset that starts Noctalia, install
-it through the preset and use a compositor startup rule in a `files` asset.
-Desktop environment overrides still apply to preset Wayland actions. Walden
-sets the Wayland socket and runtime directory itself and controls driver
-variables for injected drivers and software fallback.
+## Runtime and recovery
 
-## Pausing and recovery
+The runtime selected at creation is saved with the container. A fixed
+Chroot, PRoot or experimental selection is also used for provisioning.
+Hybrid provisions with PRoot and can start a session through Chroot when
+root has been authorized.
 
-The installer shows the current step above a read-only terminal. Programs
-can send ANSI color and OSC 9;4 progress to the terminal. Failure output
-stays visible and can be reopened after app restart. A supported mirror can
-resume a partial transfer. The archive is always checked before extraction.
-
-Continuing uses any verified archive already on disk and unpacks a clean
-staging directory before running the preset again. This keeps interrupted
-package transactions out of the replacement rootfs. A completed installation
-is registered atomically.
+The installer shows the phase above a read-only terminal. Programs can
+use ANSI colors and OSC 9;4 progress. Continuing reuses a verified
+download when available, then unpacks a fresh staging directory before
+it runs the recipe again. Walden registers the replacement only after
+the complete recipe succeeds.

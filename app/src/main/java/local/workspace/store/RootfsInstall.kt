@@ -1,5 +1,7 @@
 package local.workspace.store
 
+import local.workspace.model.RuntimeMode
+import local.workspace.preset.GuestConfiguration
 import local.workspace.preset.GuestPreset
 import org.json.JSONObject
 import java.io.File
@@ -28,7 +30,8 @@ internal data class RootfsImage(val digest: String, val size: Long?, val remote:
 internal data class RootfsInstall(
     val name: String,
     val image: RootfsImage,
-    val preset: GuestPreset?,
+    val configuration: GuestConfiguration = GuestConfiguration(),
+    val runtimePin: RuntimeMode? = null,
     val targetId: String? = null,
     val retiredStorageId: String? = null,
     val expectedDistro: String? = image.remote?.distroId,
@@ -37,14 +40,18 @@ internal data class RootfsInstall(
     val logicalId get() = targetId ?: generation
 
     fun encode() = JSONObject().put("schema", 1).put("generation", generation).put("name", name)
-        .put("image", image.encode()).put("preset", preset?.encode()).put("targetId", targetId)
+        .put("image", image.encode()).put("configuration", configuration.encode()).put("runtime", runtimePin?.name)
+        .put("targetId", targetId)
         .put("retiredStorageId", retiredStorageId).put("expectedDistro", expectedDistro)
 
     companion object {
         fun decode(json: JSONObject): RootfsInstall {
             require(json.getInt("schema") == 1)
-            return RootfsInstall(json.getString("name"), RootfsImage.decode(json.getJSONObject("image")),
-                json.optJSONObject("preset")?.let(GuestPreset::decode), json.optString("targetId").ifEmpty { null },
+            val name = json.getString("name")
+            val configuration = json.optJSONObject("configuration")?.let { GuestConfiguration.decode(it, name) }
+                ?: json.optJSONObject("preset")?.let(GuestPreset::decode)?.configuration ?: GuestConfiguration()
+            return RootfsInstall(name, RootfsImage.decode(json.getJSONObject("image")), configuration,
+                json.optString("runtime").takeIf(String::isNotEmpty)?.let(RuntimeMode::valueOf), json.optString("targetId").ifEmpty { null },
                 json.optString("retiredStorageId").ifEmpty { null }, json.optString("expectedDistro").ifEmpty { null },
                 json.getString("generation"))
         }

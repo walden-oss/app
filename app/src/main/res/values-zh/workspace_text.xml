@@ -6,7 +6,6 @@
     <string name="text_direct_ahb_output">AHB 直显</string>
     <string name="text_ansi_104_key_layout">ANSI 104 键</string>
     <string name="text_arm64_minimal_root_filesystem">ARM64 · 最小根文件系统</string>
-    <string name="text_android_cpu_statistics_await_shizuku_authorization">Android CPU 统计等待 Shizuku 授权</string>
     <string name="text_android_vulkan_ahb_direct_output">Android Vulkan AHB 直显</string>
     <string name="text_android_display_mode_id">Android 显示模式 ID</string>
     <string name="text_invalid_android_display_mode_or_test_duration">Android 显示模式或测试时长无效</string>
@@ -37,7 +36,6 @@
     <string name="text_panvk_icd_file">PanVK ICD 文件</string>
     <string name="text_probe_configurations">Probe 配置</string>
     <string name="text_root_authorization_is_required_to_read_this_root_filesystem">Root 未授权，无法读取这份 rootfs</string>
-    <string name="text_shizuku_cpu_statistics_are_available">Shizuku CPU 统计已接入</string>
     <string name="text_shizuku_disconnected">已断开</string>
     <string name="text_shizuku_is_running_authorization_available">可授权</string>
     <string name="text_shizuku_is_stopped">服务未运行</string>
@@ -131,7 +129,6 @@
     <string name="text_earpiece">听筒</string>
     <string name="text_start_niri_desktop">启动 Niri 桌面</string>
     <string name="text_start_noctalia">启动 Noctalia</string>
-    <string name="text_starting_1_2">启动 %1$s · %2$s</string>
     <string name="text_launch_failed">启动失败</string>
     <string name="text_show_at_startup">启动时显示</string>
     <string name="text_open_terminal">启动终端</string>

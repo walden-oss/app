@@ -133,8 +133,14 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
     var desktop by remember { mutableStateOf<DesktopSession?>(null) }
     var terminalFullscreen by rememberSaveable { mutableStateOf<FullscreenTerminal?>(null) }
     val homeScroll = rememberScrollState()
-    val history = rememberTerminalHistory(state.logs.takeIf { page == Page.Home && state.terminal == null && it.isNotEmpty() })
-    val homeTerminal = state.terminal ?: history
+    val containerId = state.selected?.id
+    val sessionTerminal = state.terminal?.takeIf { containerId != null && state.lastLaunch?.distributionId == containerId }
+    val history = rememberTerminalHistory(
+        if (page == Page.Home && sessionTerminal == null && containerId != null)
+            state.logHistory.firstOrNull { it.distributionId == containerId }?.text?.takeIf(String::isNotEmpty)
+        else null,
+    )
+    val homeTerminal = sessionTerminal ?: history
     var homeTerminalFocused by remember(homeTerminal) { mutableStateOf(false) }
     val interfaceSize = MaterialTheme.typography.bodyMedium.fontSize.value.roundToInt()
     val persistZoom = { size: Int -> controller.rememberTerminalZoom(size, interfaceSize) }
@@ -490,12 +496,12 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
     val selected = state.selected
     val report = state.readiness?.takeIf { it.distributionId == selected?.id }
     var details by rememberSaveable(selected?.id) { mutableStateOf(false) }
-    if (details && selected != null && !state.running && !state.importing) {
-        ReadinessDialog(selected.name, report, state.desktopResult?.takeIf { it.first == selected.id }?.second,
-            refresh = controller::refreshReadiness, close = { details = false })
+    if (details && selected != null && !state.importing) {
+        ReadinessDialog(state, refresh = controller::refreshReadiness, connectShizuku = controller::shizuku,
+            close = { details = false })
     }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        LaunchedEffect(state.selected?.id, state.settingsRevision, state.running, state.importing) {
+        LaunchedEffect(state.selected?.id, state.settingsRevision, state.running, state.importing, state.shizukuAuthorized) {
             if (!state.running && !state.importing) controller.refreshReadiness()
         }
         WorkspaceHero(state.selected?.name ?: tr(R.string.text_run_linux),
@@ -503,7 +509,13 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
             if (state.selected == null) {
                 Button(onClick = onContainers) { Text(tr(R.string.text_open_containers)) }
             } else if (state.running) {
-                FilledTonalButton(onClick = controller::stop) { Text(tr(R.string.text_stop_session)) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledTonalButton(onClick = controller::stop) { Text(tr(R.string.text_stop_session)) }
+                    if (state.terminal != null) FilledTonalButton(onClick = { details = true }) {
+                        Text(tr(R.string.workspace_check_details))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.padding(start = 6.dp).size(18.dp))
+                    }
+                }
             } else {
                 FilledTonalButton(onClick = { details = true }, enabled = !state.importing) {
                     ReadinessGlyph(report, Modifier.size(18.dp))

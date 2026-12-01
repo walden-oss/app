@@ -3,6 +3,7 @@ package local.workspace.preset
 import android.content.Context
 import local.workspace.model.Distribution
 import local.workspace.runtime.GuestEngine
+import local.workspace.runtime.GuestOutput
 import local.workspace.runtime.SessionHandle
 import local.workspace.runtime.SessionRequest
 import local.workspace.terminal.TerminalBuffer
@@ -49,7 +50,7 @@ internal class PresetInstaller(private val context: Context) {
         if (terminalPty != null) terminal.sendSize()
         val reader = thread(isDaemon = true, name = "workspace-preset-output") {
             runCatching {
-                process.inputStream.use { stream ->
+                GuestOutput(process.inputStream).use { stream ->
                     val bytes = ByteArray(8192)
                     while (true) {
                         val count = stream.read(bytes)

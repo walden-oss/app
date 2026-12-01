@@ -34,7 +34,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
-internal data class SessionLogEntry(val time: Long, val distribution: String, val text: String)
+internal data class SessionLogEntry(val time: Long, val distribution: String, val text: String, val distributionId: String? = null)
 
 internal class WorkspaceStore(files: File, private val nativeDirectory: File,
     private val eraseManagedRootfs: (String) -> Unit = {}) {
@@ -75,7 +75,8 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
         }.orEmpty()
         return List(minOf(history.length(), logCount)) { index ->
             val entry = history.getJSONObject(index)
-            SessionLogEntry(entry.getLong("time"), entry.getString("distribution"), entry.getString("text"))
+            SessionLogEntry(entry.getLong("time"), entry.getString("distribution"), entry.getString("text"),
+                entry.optString("distributionId").takeIf(String::isNotBlank))
         }
     }
 
@@ -84,7 +85,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
         val latest = entry.copy(text = entry.text.takeLast(logLimit))
         val history = (listOf(latest) + logs()).take(logCount)
         val json = JSONArray(history.map { JSONObject().put("time", it.time)
-            .put("distribution", it.distribution).put("text", it.text) })
+            .put("distribution", it.distribution).put("text", it.text).put("distributionId", it.distributionId) })
         logHistory.write(json.toString())
         sessionLog.write(latest.text)
         return history

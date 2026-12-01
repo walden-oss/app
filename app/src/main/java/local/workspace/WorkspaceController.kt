@@ -31,6 +31,10 @@ import local.workspace.model.Settings
 import local.workspace.runtime.ChrootEngine
 import local.workspace.runtime.DesktopSession
 import local.workspace.runtime.GuestReadiness
+import local.workspace.runtime.GuestNotice
+import local.workspace.runtime.GuestOutput
+import local.workspace.runtime.LaunchReadiness
+import local.workspace.runtime.ReadinessCheck
 import local.workspace.runtime.ReadinessReport
 import local.workspace.runtime.PRootBinaries
 import local.workspace.runtime.PRootBinaryState
@@ -40,6 +44,8 @@ import local.workspace.runtime.QemuState
 import local.workspace.runtime.RootlessEngine
 import local.workspace.runtime.SessionHandle
 import local.workspace.runtime.SessionRequest
+import local.workspace.runtime.isBusStatus
+import local.workspace.runtime.systemBusCheck
 import local.workspace.store.WorkspaceStore
 import local.workspace.store.SessionLogEntry
 import local.workspace.store.InstallCheckpoint
@@ -91,7 +97,8 @@ internal data class WorkspaceState(
     val fontProgress: String? = null,
     val probeSettings: Settings = Settings(),
     val readiness: ReadinessReport? = null,
-    val desktopResult: Pair<String, String>? = null,
+    val lastLaunch: LaunchReadiness? = null,
+    val desktopResult: Pair<String, Boolean>? = null,
     val prootBinaries: PRootBinaryState = PRootBinaryState(),
     val qemu: QemuState = QemuState(),
 )
@@ -318,6 +325,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         val output = state.value.rootfs.installTerminal
         state.update { it.copy(distributions = distributions, selected = selected, settings = store.settings(selected),
             readiness = null, desktopResult = it.desktopResult?.takeUnless { result -> result.first == installed.id },
+            lastLaunch = it.lastLaunch?.takeUnless { launch -> launch.distributionId == installed.id },
             rootfs = it.rootfs.copy(install = null, installVisible = false, installStep = null, installTerminal = null)) }
         output?.close()
         message(when {
@@ -778,6 +786,36 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
+    private fun launcherCheck(distribution: Distribution, mode: RuntimeMode): ReadinessCheck {
+        val architecture = distribution.architecture?.takeIf { it.emulator != null }
+        val binary = prootBinaries.state().takeIf { mode == RuntimeMode.PRoot }
+        val source = binary?.let { if (architecture == null) it.selected else PRootSource.Builtin }
+        val version = if (binary != null && source != null) binary.installed[source] else null
+        val description = buildList {
+            add(tr(R.string.workspace_check_launcher_detail, mode.label))
+            if (source != null) add(tr(source.title))
+            if (architecture != null) add(tr(R.string.workspace_check_launcher_emulation, architecture.nameOnLinux))
+        }.joinToString("\n")
+        return ReadinessCheck("launcher", tr(R.string.workspace_check_launcher), true, description,
+            badge = version?.let { "$it@${mode.label}" } ?: mode.label)
+    }
+
+    private fun cpuCheck(mode: RuntimeMode, enabled: Boolean, sample: Map<String, String>): ReadinessCheck? {
+        if (!mode.rootless) return null
+        val passed = "stat" in sample
+        val detail = when {
+            !enabled -> R.string.workspace_check_cpu_disabled
+            passed -> R.string.workspace_check_cpu_ready
+            state.value.shizukuAuthorized -> R.string.workspace_check_cpu_unavailable
+            else -> R.string.workspace_check_cpu_shizuku
+        }
+        return ReadinessCheck("host-cpu", tr(R.string.workspace_check_cpu), if (enabled) passed else null, tr(detail),
+            evidence = sample.keys.takeIf { it.isNotEmpty() }?.joinToString("\n") { "/proc/$it" })
+    }
+
+    private fun createSystemBus(distribution: Distribution) =
+        SystemBusBridge(context, distribution.external?.uid ?: android.os.Process.myUid(), access::radioSnapshot)
+
     fun refreshReadiness(authorize: Boolean = false) {
         val current = state.value
         val distribution = current.selected ?: return
@@ -787,7 +825,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             if (rootConfirmed) RuntimeMode.Chroot else RuntimeMode.PRoot
         } else configured
         readinessJob?.cancel()
-        val pending = ReadinessReport(distribution.id, mode, checking = true)
+        val pending = ReadinessReport(distribution.id, mode, checks = listOf(launcherCheck(distribution, mode)), checking = true)
         if (mode == RuntimeMode.Chroot && !rootConfirmed && !authorize) {
             state.update { it.copy(readiness = pending.copy(checking = false, authorization = true)) }
             return
@@ -797,24 +835,37 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             val result = try {
                 runInterruptible(Dispatchers.IO) {
                     store.ensureManagedUser(distribution)
-                    val request = SessionRequest(distribution, store.rootfs(distribution),
+                    val settings = current.settings
+                    val devices = settings.devices
+                    val bridge = if (devices.status) runCatching { createSystemBus(distribution) } else null
+                    val sample = if (mode.rootless && devices.syncStats)
+                        runCatching(access::procSnapshot).getOrDefault(emptyMap()) else emptyMap()
+                    bridge?.getOrNull().use { systemBus ->
+                        val request = SessionRequest(distribution, store.rootfs(distribution), systemBus = systemBus,
                         ordinaryUser = distribution.hasManagedUser, redirectPrivilegedPorts = current.settings.redirectPrivilegedPorts)
-                    guestReadiness.inspect(engines.getValue(mode), request, distribution.configuration.launch.orderedActions)
+                        val result = guestReadiness.inspect(engines.getValue(mode), request, distribution.configuration.launch.orderedActions)
+                        val extras = listOfNotNull(
+                            if (systemBus == null) systemBusCheck(null, enabled = devices.status,
+                                failure = bridge?.exceptionOrNull()?.localizedMessage.orEmpty().ifBlank {
+                                    if (devices.status) tr(R.string.workspace_check_bus_bridge_failed) else null
+                                }) else null,
+                            cpuCheck(mode, devices.syncStats, sample),
+                        )
+                        result.copy(checks = pending.checks + result.checks + extras)
+                    }
                 }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
                 pending.copy(checking = false, detail = error.localizedMessage ?: tr(R.string.text_launch_failed))
             }
-            if (mode == RuntimeMode.Chroot) rootConfirmed = result.checks.any { it.key == "shell" && it.passed }
+            if (mode == RuntimeMode.Chroot) rootConfirmed = result.checks.any { it.key == "shell" && it.passed == true }
             state.update { if (it.selected?.id == distribution.id && it.readiness === pending) it.copy(readiness = result) else it }
         }
     }
 
     fun reportDesktop(ready: Boolean) {
-        val message = tr(if (ready) R.string.workspace_frame_ready else R.string.workspace_frame_missing)
-        state.update { it.copy(desktopResult = it.selected?.id?.let { id -> id to message }) }
-        append(message)
+        state.update { it.copy(desktopResult = it.selected?.id?.let { id -> id to ready }) }
     }
 
     fun prepareDesktop(presetIndex: Int? = null, action: GuestAction? = null): DesktopSession? {
@@ -859,10 +910,22 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             handle?.let { terminalInput.trySend(it to { session -> session.send(bytes) }) }
         } else null
         val startedAt = System.currentTimeMillis()
+        fun diagnostic(check: ReadinessCheck) = state.update { value ->
+            val launch = value.lastLaunch
+            if (launch?.startedAt != startedAt) value else {
+                val existing = launch.checks.indexOfFirst { it.key == check.key }
+                val checks = if (existing < 0) launch.checks + check
+                    else launch.checks.toMutableList().apply { this[existing] = check }
+                value.copy(lastLaunch = launch.copy(checks = checks))
+            }
+        }
+        fun launchIssue(key: String, label: String, error: String) =
+            diagnostic(ReadinessCheck(key, label, false, error))
         val previous = state.value.terminal
         readinessJob?.cancel()
         state.update { it.copy(running = true, logs = "", terminal = terminal,
-            desktopResult = if (desktop != null) null else it.desktopResult) }
+            desktopResult = if (desktop != null) null else it.desktopResult,
+            lastLaunch = LaunchReadiness(distribution.id, startedAt)) }
         previous?.close()
         session = scope.launch(Dispatchers.IO) {
             var exitCode: Int? = null
@@ -871,13 +934,11 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 store.ensureManagedUser(distribution)
                 val startsRootless = requested.rootless ||
                     (requested == RuntimeMode.Auto && !rootConfirmed)
-                if (devices.status && (!admin || startsRootless)) {
-                    systemBus = runCatching {
-                        SystemBusBridge(context, distribution.external?.uid ?: android.os.Process.myUid(), access::radioSnapshot)
-                    }
-                        .onFailure { append(tr(R.string.text_device_bridge_failed_to_start_1, it.localizedMessage.orEmpty())) }
-                        .getOrNull()
-                }
+                val wantsBus = devices.status && (!admin || startsRootless)
+                if (wantsBus) systemBus = runCatching { createSystemBus(distribution) }
+                    .onFailure { diagnostic(systemBusCheck(null,
+                        failure = it.localizedMessage ?: tr(R.string.workspace_check_bus_bridge_failed))) }.getOrNull()
+                else diagnostic(systemBusCheck(null, enabled = false))
                 val ordinary = distribution.hasManagedUser && desktop == null && !admin
                 val workingDirectory = terminalCommand?.workingDirectory ?: when {
                     ordinary -> "/home/workspace-${android.os.Process.myUid()}"
@@ -894,18 +955,13 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 for (mode in modes) {
                     if (!state.value.running) break
                     systemBus?.rootAvailable = false
-                    append(tr(R.string.text_starting_1_2, mode.label, distribution.name))
-                    if (mode == RuntimeMode.PRoot) {
-                        val binaries = prootBinaries.state()
-                        val architecture = distribution.architecture?.takeIf { it.emulator != null }
-                        val source = if (architecture == null) binaries.selected else PRootSource.Builtin
-                        append("PRoot ${binaries.installed[source].orEmpty()} · ${tr(source.title)}")
-                        if (architecture != null) append("QEMU · ${architecture.nameOnLinux}")
+                    diagnostic(launcherCheck(distribution, mode))
+                    desktop?.deviceFailure?.let {
+                        launchIssue("desktop-device", tr(R.string.workspace_check_desktop_devices), it)
                     }
-                    desktop?.deviceFailure?.let { append(tr(R.string.text_device_bridge_failed_to_start_1, it)) }
-                    desktop?.driver?.let { append("Mesa · ${it.label} · ${it.target}") }
                     val sample = if (mode.rootless && syncStats)
                         runCatching(access::procSnapshot).getOrDefault(emptyMap()) else emptyMap()
+                    var procError: String? = null
                     val proc = if (sample.isEmpty()) null else runCatching {
                         val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "ws-proc-").toFile()
                         try {
@@ -915,9 +971,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                             directory.deleteRecursively()
                             throw error
                         }
-                    }.onFailure { append(it.localizedMessage.orEmpty()) }.getOrNull()
-                    if (mode.rootless && syncStats && (proc == null || "stat" !in sample)) {
-                        append(tr(R.string.text_android_cpu_statistics_await_shizuku_authorization))
+                    }.onFailure { procError = it.localizedMessage ?: it.javaClass.simpleName }.getOrNull()
+                    cpuCheck(mode, syncStats, if (proc == null) emptyMap() else sample)?.let {
+                        diagnostic(if (procError == null) it else it.copy(
+                            detail = tr(R.string.workspace_check_cpu_stage_failed), evidence = procError))
                     }
                     var updater: Job? = null
                     val process = try {
@@ -925,13 +982,17 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                             (desktop.useAhb || desktop.gpuDevice?.let {
                                 !File(it).let { device -> device.canRead() && device.canWrite() }
                             } == true)
-                        if (needsSoftware) append(tr(R.string.text_proot_is_using_mesa_software_rendering))
+                        if (needsSoftware) {
+                            launchIssue("graphics", "Mesa", tr(R.string.text_proot_is_using_mesa_software_rendering))
+                        } else desktop?.driver?.let {
+                            diagnostic(ReadinessCheck("graphics", "Mesa", true, it.label, badge = it.target))
+                        }
                         val args = desktop?.command(mode, softwareFallback = needsSoftware) ?: command
                         engines.getValue(mode).start(request.copy(procSnapshot = proc, command = args)).start()
                     } catch (error: Exception) {
                         if (mode == RuntimeMode.Chroot) rootConfirmed = false
                         proc?.deleteRecursively()
-                        append(error.localizedMessage ?: tr(R.string.text_launch_failed))
+                        launchIssue("attempt-${mode.name}", mode.label, error.localizedMessage ?: tr(R.string.text_launch_failed))
                         continue
                     }
                     var initialized = mode.rootless
@@ -940,7 +1001,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         terminal?.sendSize()
                         val deadline = if (mode == RuntimeMode.Chroot) launch {
                             delay(if (requested == RuntimeMode.Auto) 12000 else 30000)
-                            append(tr(R.string.workspace_chroot_timeout))
+                            launchIssue("attempt-${mode.name}", mode.label, tr(R.string.workspace_chroot_timeout))
                             current.close()
                         } else null
                         try {
@@ -967,21 +1028,25 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                                     previous = previous + current
                                 }
                             }
-                            if (terminal == null) {
-                                process.inputStream.bufferedReader().useLines { lines ->
-                                    lines.forEach { line ->
-                                        if (line == "WORKSPACE_READY chroot") {
-                                            deadline?.cancel()
-                                            initialized = true
-                                            rootConfirmed = true
-                                            systemBus?.rootAvailable = true
-                                        }
-                                        append(line)
+                            val output = GuestOutput(process.inputStream) { event ->
+                                val notice = event.notice
+                                when {
+                                    mode == RuntimeMode.Chroot && notice == GuestNotice.CHROOT_READY -> {
+                                        deadline?.cancel()
+                                        initialized = true
+                                        rootConfirmed = true
+                                        systemBus?.rootAvailable = true
                                     }
+                                    mode == RuntimeMode.Chroot && notice == GuestNotice.CHROOT_PROC_FALLBACK ->
+                                        launchIssue("proc-fallback", tr(R.string.workspace_check_processes),
+                                            tr(R.string.workspace_check_proc_fallback))
+                                    systemBus != null && notice.isBusStatus -> diagnostic(systemBusCheck(event))
                                 }
+                            }
+                            if (terminal == null) {
+                                output.bufferedReader().useLines { lines -> lines.forEach(::append) }
                             } else {
-                                var tail = ""
-                                val bytes = object : java.io.FilterInputStream(process.inputStream) {
+                                val bytes = object : java.io.FilterInputStream(output) {
                                     override fun read(buffer: ByteArray, offset: Int, size: Int): Int {
                                         val count = super.read(buffer, offset, size)
                                         if (count > 0) {
@@ -997,16 +1062,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                                         val count = reader.read(chunk)
                                         if (count < 0) break
                                         val text = chunk.concatToString(0, count)
-                                        if (!initialized) {
-                                            val scan = tail + text
-                                            initialized = "WORKSPACE_READY chroot" in scan
-                                            if (initialized) {
-                                                deadline?.cancel()
-                                                rootConfirmed = true
-                                                systemBus?.rootAvailable = true
-                                            }
-                                            tail = scan.takeLast(24)
-                                        }
                                         state.update { it.copy(logs = (it.logs + text).takeLast(WorkspaceStore.logLimit)) }
                                     }
                                 }
@@ -1023,15 +1078,22 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     if (!process.isAlive || process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
                         val code = process.waitFor()
                         exitCode = code
-                        append(tr(R.string.text_1_exited_with_status_2, mode.label, code))
+                        val detail = tr(R.string.text_1_exited_with_status_2, mode.label, code)
+                        if (!initialized && state.value.running)
+                            launchIssue("attempt-${mode.name}", mode.label, detail)
+                        else diagnostic(ReadinessCheck("result", tr(R.string.workspace_check_session_result),
+                            if (state.value.running) code == 0 else null, detail))
                         if (initialized || code == 0 || !state.value.running) break
                     } else break
                 }
-            } catch (error: Exception) { append(error.localizedMessage ?: tr(R.string.text_launch_failed)) }
+            } catch (error: Exception) {
+                if (state.value.running) launchIssue("result", tr(R.string.workspace_check_session_result),
+                    error.localizedMessage ?: tr(R.string.text_launch_failed))
+            }
             finally {
                 systemBus?.close()
                 terminal?.finish()
-                archive(SessionLogEntry(startedAt, distribution.name, state.value.logs))
+                archive(SessionLogEntry(startedAt, distribution.name, state.value.logs, distribution.id))
                 if (state.getAndUpdate { it.copy(running = false) }.running && exitCode != 0)
                     message(exitCode?.let { tr(R.string.text_session_exited_with_status_1_see_log, it) }
                         ?: tr(R.string.text_unable_to_start_see_log))

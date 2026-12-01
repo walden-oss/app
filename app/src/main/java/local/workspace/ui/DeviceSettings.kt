@@ -42,6 +42,19 @@ import local.workspace.model.SpeakerMode
 import local.workspace.model.RuntimeMode
 
 @Composable
+internal fun ShizukuBanner(status: String, authorized: Boolean, connect: () -> Unit) {
+    WorkspaceHero("Shizuku", graphic = {
+        Image(painterResource(R.drawable.shizuku_launcher), contentDescription = null, Modifier.size(58.dp))
+    }) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            if (authorized) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(status, style = MaterialTheme.typography.labelLarge)
+        }
+        if (!authorized) Button(onClick = connect) { Text(tr(R.string.text_connect)) }
+    }
+}
+
+@Composable
 internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, authorized: Boolean,
     usb: UsbAccess, connectShizuku: () -> Unit, runtime: RuntimeMode, global: Boolean,
     save: (DevicePreferences) -> Unit) {
@@ -72,15 +85,7 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, aut
         denied = if (granted) "" else tr(R.string.text_camera_permission_denied)
     }
 
-    if (global) WorkspaceHero("Shizuku", graphic = {
-        Image(painterResource(R.drawable.shizuku_launcher), contentDescription = null, Modifier.size(58.dp))
-    }) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            if (authorized) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(shizuku, style = MaterialTheme.typography.labelLarge)
-        }
-        if (!authorized) Button(onClick = connectShizuku) { Text(tr(R.string.text_connect)) }
-    }
+    if (global) ShizukuBanner(shizuku, authorized, connectShizuku)
     SettingsPanel(tr(R.string.text_status_sync)) {
         ToggleRow(tr(R.string.system_device_status), tr(R.string.text_read_only_status), preferences.status) {
             save(preferences.copy(status = it))

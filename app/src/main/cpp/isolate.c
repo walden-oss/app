@@ -517,7 +517,7 @@ static void launch_guest(int container, const struct options *options, int gate,
     if (proc_ready >= 0) close(proc_ready);
     if (proc_device >= 0) close(proc_device);
     if (!scoped_proc) {
-        fputs("Workspace: scoped proc view unavailable; using read-only system statistics.\n", stderr);
+        fputs("\036WALDEN:CHROOT_PROC_FALLBACK\037", stderr);
         expose_system_metadata(root);
     }
     if (syscall(SYS_pivot_root, ".", ".") ||
@@ -552,7 +552,7 @@ static void launch_guest(int container, const struct options *options, int gate,
     setenv("LANG", "C.UTF-8", 1);
     setenv("container", "workspace-chroot", 1);
     setenv("LD_PRELOAD", "/tmp/libworkspace_guest_exe.so", 1);
-    fputs("WORKSPACE_READY chroot\n", stderr);
+    fputs("\036WALDEN:CHROOT_READY\037", stderr);
     execv(options->command[0], options->command);
     fail("execute guest command");
 }

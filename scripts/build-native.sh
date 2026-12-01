@@ -56,10 +56,16 @@ rm -f -- "$out/libandroid-support.so" "$out/libffi.so"
 bash "$repo/scripts/build-proot.sh" "$compiler" "$out" "$3" "$stage" "$abi"
 
 fetch_source() {
+    printf 'Fetching %s\n' "$1"
     curl -fsSL --retry 2 "$1" -o "$stage/$2"
     printf '%s  %s\n' "$3" "$stage/$2" | sha256sum -c -
 }
-fetch_source 'https://github.com/libffi/libffi/releases/download/v3.8.0/libffi-3.8.0.tar.gz' libffi.tar.gz \
+libffi_url='https://github.com/libffi/libffi/releases/download/v3.8.0/libffi-3.8.0.tar.gz'
+# GitHub release assets redirect to expiring signed URLs. Avoid cached redirects on Actions.
+if [[ -n ${GITHUB_RUN_ID:-} ]]; then
+    libffi_url+="?download=1&run=$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}"
+fi
+fetch_source "$libffi_url" libffi.tar.gz \
     7da3e2d9a171eb0a038f592ecad3ff2bb2550f3496d87b3b29ad0cf4430c0db4
 fetch_source 'https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.26.0/downloads/wayland-1.26.0.tar.xz' wayland.tar.xz \
     64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3

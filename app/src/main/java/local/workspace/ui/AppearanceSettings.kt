@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import local.workspace.R
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
@@ -49,7 +50,7 @@ import local.workspace.model.ThemeTone
 import local.workspace.tr
 
 @Composable
-internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceController) {
+internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceController, homeViewportHeight: Dp) {
     val appearance = state.appearance
     val context = LocalContext.current
     val dark = useDarkTheme(appearance.mode)
@@ -97,7 +98,7 @@ internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceCont
         }
     }
 
-    TerminalAppearanceSettings(state, controller) { terminalImport.launch(arrayOf("*/*")) }
+    TerminalAppearanceSettings(state, controller, homeViewportHeight) { terminalImport.launch(arrayOf("*/*")) }
 
     SettingsPanel(tr(R.string.appearance_fonts)) {
         CatalogSelect(tr(R.string.font_interface), appearance.interfaceFont,

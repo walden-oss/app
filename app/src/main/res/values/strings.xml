@@ -199,8 +199,20 @@
     <string name="container_chroot_requires_root">Chroot requires Android root access for Walden. Grant access in your root manager and try again.</string>
     <string name="terminal_enter_fullscreen">Expand terminal</string>
     <string name="terminal_home_height">Home terminal height</string>
-    <string name="terminal_visible_rows">%1$d lines</string>
+    <string name="terminal_height_estimate">%1$d%% · about %2$d lines</string>
     <string name="terminal_font_size_sp">%1$d sp</string>
     <string name="terminal_scheme_actions">Color scheme actions</string>
     <string name="runtime_follows_global">Following global setting</string>
+    <string name="terminal_font_order">Terminal font order</string>
+    <string name="terminal_font_add">Add font</string>
+    <string name="terminal_font_unavailable">Unavailable font</string>
+    <string name="terminal_font_move_earlier">Move earlier</string>
+    <string name="terminal_font_move_later">Move later</string>
+    <string name="terminal_font_remove">Remove from list</string>
+    <string name="terminal_remember_zoom">Remember zoom</string>
+    <string name="terminal_remember_zoom_detail">Save the pinch size from the workspace terminal.</string>
+    <string name="install_guest_log">Log</string>
+    <string name="install_log_expanded">Expanded</string>
+    <string name="install_log_collapsed">Collapsed</string>
+    <string name="workspace_install_failed">Installation failed.</string>
 </resources>

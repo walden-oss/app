@@ -10,6 +10,8 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.text.InputType
 import android.view.GestureDetector
+import android.view.InputDevice
+import android.view.ScaleGestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -31,6 +33,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -56,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.StrokeCap
@@ -69,6 +73,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -76,13 +82,16 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlinx.coroutines.delay
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import local.workspace.input.isDirectionalKey
 import local.workspace.R
 import local.workspace.tr
+import local.workspace.model.Appearance
 import local.workspace.model.TerminalPalette
 import local.workspace.ui.LocalTerminalTypeface
 import local.workspace.ui.LocalTerminalPalette
@@ -91,27 +100,39 @@ import local.workspace.ui.LocalTerminalFontSize
 private const val terminalPaddingDp = 13
 private fun lineHeight(paint: Paint) = ceil(paint.fontSpacing).coerceAtLeast(1f)
 
+internal fun estimateTerminalRows(height: Dp, typeface: Typeface, fontSize: TextUnit, density: Density): Int =
+    with(density) {
+        val paint = Paint().apply {
+            this.typeface = typeface
+            this.textSize = fontSize.toPx()
+        }
+        ((height.toPx() - 2 * terminalPaddingDp.dp.toPx()) / lineHeight(paint)).toInt().coerceIn(1, 128)
+    }
+
 @Composable
 internal fun TerminalPane(
     terminal: TerminalBuffer,
     height: Dp = 340.dp,
     showProgress: Boolean = true,
-    inlineRows: Int? = null,
     fullscreen: Boolean = false,
     toggleFullscreen: (() -> Unit)? = null,
+    persistZoom: ((Int) -> Unit)? = null,
+    roundCorners: Boolean = !fullscreen,
 ) {
     val revision by terminal.revision.collectAsState()
     val focusColor = MaterialTheme.colorScheme.primary.toArgb()
     val typeface = LocalTerminalTypeface.current
     val palette = LocalTerminalPalette.current
     val density = LocalDensity.current
-    val textSize = with(density) { LocalTerminalFontSize.current.toPx() }
-    val inlineHeight = remember(inlineRows, height, typeface, textSize, density) {
-        inlineRows?.let { count ->
-            val paint = Paint().apply { this.typeface = typeface; this.textSize = textSize }
-            with(density) { ceil(count * lineHeight(paint) + 2 * terminalPaddingDp.dp.toPx()).toDp() }
-        } ?: height
-    }
+    val baseSize = LocalTerminalFontSize.current.value.roundToInt()
+    var temporarySize by remember(terminal, baseSize) { mutableStateOf<Int?>(null) }
+    val zoomSave by rememberUpdatedState(persistZoom)
+    val zoomChanged by rememberUpdatedState<(Int, Boolean) -> Unit>({ size, finished ->
+        temporarySize = size.takeUnless { it == baseSize }
+        if (finished && terminal.interactive) zoomSave?.invoke(size)
+    })
+    val sizeSp = temporarySize ?: baseSize
+    val textSize = with(density) { sizeSp.sp.toPx() }
     var captureChange by remember(terminal) { mutableStateOf<Boolean?>(null) }
     var lastCapture by remember(terminal) { mutableStateOf(false) }
     LaunchedEffect(captureChange) {
@@ -123,16 +144,16 @@ internal fun TerminalPane(
     key(terminal) {
         Column(if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (showProgress) TerminalProgress(terminal)
-            val viewport = if (fullscreen) Modifier.weight(1f) else Modifier.height(inlineHeight)
+            if (showProgress) TerminalProgress(terminal, reserveSpace = fullscreen)
+            val viewport = if (fullscreen) Modifier.weight(1f) else Modifier.height(height)
             Box(viewport.fillMaxWidth()) {
                 AndroidView(factory = { context ->
-                    TerminalView(context, terminal) {
+                    TerminalView(context, terminal, zoom = { size, finished -> zoomChanged(size, finished) }) {
                         lastCapture = it
                         captureChange = it
                     }
                 }, modifier = Modifier.matchParentSize(),
-                    update = { it.update(revision, focusColor, typeface, palette, textSize, fullscreen) })
+                    update = { it.update(revision, focusColor, typeface, palette, textSize, sizeSp, fullscreen, roundCorners) })
                 if (!fullscreen && (toggleFullscreen != null || captureChange != null)) {
                     TerminalCornerAction(captureChange != null, lastCapture, toggleFullscreen,
                         Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -200,18 +221,23 @@ private fun TerminalKeyboardGlyph(ink: Color, modifier: Modifier) {
 }
 
 @Composable
-internal fun TerminalProgress(terminal: TerminalBuffer, indeterminateWhenIdle: Boolean = false) {
+internal fun TerminalProgress(
+    terminal: TerminalBuffer,
+    indeterminateWhenIdle: Boolean = false,
+    reserveSpace: Boolean = false,
+) {
     val progress by terminal.progress.collectAsState()
     val status = progress shr 8
-    if (status == 3 || (status == 0 && indeterminateWhenIdle)) LinearProgressIndicator(Modifier.fillMaxWidth())
+    val track = Modifier.fillMaxWidth().height(4.dp)
+    if (status == 3 || (status == 0 && indeterminateWhenIdle)) LinearProgressIndicator(track)
     else if (status != 0) {
         val color = when (status) {
             2 -> MaterialTheme.colorScheme.error
             4 -> MaterialTheme.colorScheme.tertiary
             else -> MaterialTheme.colorScheme.primary
         }
-        LinearProgressIndicator(progress = { (progress and 255) / 100f }, modifier = Modifier.fillMaxWidth(), color = color)
-    }
+        LinearProgressIndicator(progress = { (progress and 255) / 100f }, modifier = track, color = color)
+    } else if (reserveSpace) Spacer(track)
 }
 
 @Composable
@@ -229,10 +255,12 @@ internal fun TerminalHistory(log: String) {
 }
 
 internal class TerminalView(context: Context, private val terminal: TerminalBuffer,
+    private val zoom: (Int, Boolean) -> Unit,
     private val capture: (Boolean) -> Unit,
 ) : View(context) {
     private var columns = TerminalBuffer.initialColumns
     private var rows = TerminalBuffer.initialRows
+    private var cellWidth = 1f
     private fun grid() = IntArray(TerminalBuffer.header + rows * columns * TerminalBuffer.fields)
     private var cells = grid()
     private var capturing = false
@@ -253,18 +281,46 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     private val outline = Path()
     private val padding = terminalPaddingDp * resources.displayMetrics.density
     private var fullscreen = false
-    private val cornerRadius get() = if (fullscreen) 0f else padding * 1.3f
+    private var roundCorners = true
+    private val cornerRadius get() = if (roundCorners) padding * 1.3f else 0f
     private val ime = context.getSystemService(InputMethodManager::class.java)
+    private var sizeSp = 14
+    private var pinching = false
+    private var pinchInitialSize = sizeSp
+    private var pinchSize = sizeSp.toFloat()
+    private val scaling = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean = pinching
+
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            val factor = detector.scaleFactor
+            if (!factor.isFinite() || factor <= 0f) return false
+            val range = Appearance.TerminalTextSizes
+            val previous = pinchSize.roundToInt()
+            pinchSize = (pinchSize * factor).coerceIn(range.first.toFloat(), range.last.toFloat())
+            val next = pinchSize.roundToInt()
+            if (previous != next) zoom(next, false)
+            return true
+        }
+    }).apply {
+        isQuickScaleEnabled = false
+        isStylusScaleEnabled = false
+    }
+
+    private var focusedOnTouchDown = false
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(event: MotionEvent): Boolean {
+            focusedOnTouchDown = hasFocus()
             scroller.forceFinished(true)
             return true
         }
         override fun onSingleTapUp(event: MotionEvent): Boolean {
             if (terminal.interactive) {
-                requestFocus()
-                if (resources.configuration.keyboard == android.content.res.Configuration.KEYBOARD_NOKEYS)
-                    ime.showSoftInput(this@TerminalView, 0)
+                val sent = focusedOnTouchDown && hasFocus() && offset == 0 && sendClick(event)
+                if (!sent) {
+                    requestFocus()
+                    if (resources.configuration.keyboard == android.content.res.Configuration.KEYBOARD_NOKEYS)
+                        ime.showSoftInput(this@TerminalView, 0)
+                }
             }
             return performClick()
         }
@@ -282,7 +338,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             postInvalidateOnAnimation()
             return true
         }
-    })
+    }).apply { setOnDoubleTapListener(null) }
 
     init {
         isFocusable = true
@@ -291,7 +347,9 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         contentDescription = tr(R.string.workspace_terminal_accessibility_label)
     }
 
-    fun update(revision: Int, color: Int, typeface: Typeface, palette: TerminalPalette, textSize: Float, fullscreen: Boolean) {
+    fun update(revision: Int, color: Int, typeface: Typeface, palette: TerminalPalette, textSize: Float,
+               sizeSp: Int, fullscreen: Boolean, roundCorners: Boolean) {
+        this.sizeSp = sizeSp
         val viewportChanged = this.fullscreen != fullscreen
         if (viewportChanged) {
             this.fullscreen = fullscreen
@@ -299,6 +357,9 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                 isFocusable = false
                 clearFocus()
             }
+        }
+        if (this.roundCorners != roundCorners) {
+            this.roundCorners = roundCorners
             updateOutline(width, height)
             invalidate()
         }
@@ -333,6 +394,19 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         post { if (fullscreen && terminal.interactive && isAttachedToWindow) requestFocus() }
     }
 
+    private fun sendClick(event: MotionEvent): Boolean {
+        val x = event.x - padding
+        val y = event.y - padding
+        if (x < 0f || y < 0f) return false
+        val row = (y / rowHeight()).toInt()
+        val column = (x / cellWidth).toInt()
+        val meta = event.metaState
+        val modifiers = (if (meta and KeyEvent.META_SHIFT_ON != 0) 1 else 0) or
+            (if (meta and KeyEvent.META_ALT_ON != 0) 2 else 0) or
+            (if (meta and KeyEvent.META_CTRL_ON != 0) 4 else 0)
+        return terminal.click(row, column, modifiers)
+    }
+
     fun clearWhenOutside(event: MotionEvent) {
         if (fullscreen) return
         val bounds = Rect()
@@ -343,11 +417,38 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN && cells[2] > 0)
-            parent.requestDisallowInterceptTouchEvent(true)
-        gestures.onTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            pinching = false
+            if (cells[2] > 0) parent.requestDisallowInterceptTouchEvent(true)
+        }
+
+        if (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+            if (!pinching && action == MotionEvent.ACTION_POINTER_DOWN &&
+                (0 until event.pointerCount).count { event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER } >= 2) {
+                // The scale gesture owns all remaining events until the last finger lifts.
+                pinching = true
+                pinchInitialSize = sizeSp
+                pinchSize = sizeSp.toFloat()
+                scroller.forceFinished(true)
+                parent.requestDisallowInterceptTouchEvent(true)
+                val cancelled = MotionEvent.obtain(event)
+                cancelled.action = MotionEvent.ACTION_CANCEL
+                gestures.onTouchEvent(cancelled)
+                cancelled.recycle()
+            }
+            scaling.onTouchEvent(event)
+        }
+
+        if (!pinching) gestures.onTouchEvent(event)
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            if (pinching && pinchSize.roundToInt() != pinchInitialSize) {
+                if (action == MotionEvent.ACTION_CANCEL) zoom(pinchInitialSize, false)
+                else zoom(pinchSize.roundToInt(), true)
+            }
+            pinching = false
             parent.requestDisallowInterceptTouchEvent(false)
+        }
         return true
     }
 
@@ -470,7 +571,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         if (cells[0] >= 0 && offset == 0) {
             val rowHeight = rowHeight()
             val top = padding + cells[0] * rowHeight
-            val x = padding + cells[1] * text.measureText("M")
+            val x = padding + cells[1] * cellWidth
             val baseline = top + (rowHeight - text.ascent() - text.descent()) / 2
             val clip = Rect()
             val visible = getLocalVisibleRect(clip) && x >= clip.left && x < clip.right &&
@@ -512,7 +613,8 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         if (w <= 0 || h <= 0) return
         text.isFakeBoldText = false
         text.textSkewX = 0f
-        val measuredColumns = ((w - padding * 2) / text.measureText("M")).toInt().coerceIn(1, 512)
+        cellWidth = text.measureText("M").coerceAtLeast(1f)
+        val measuredColumns = ((w - padding * 2) / cellWidth).toInt().coerceIn(1, 512)
         val measuredRows = ((h - padding * 2) / rowHeight()).toInt().coerceIn(1, 128)
         if (measuredColumns != columns || measuredRows != rows) {
             columns = measuredColumns
@@ -528,11 +630,29 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         else -> value
     }
 
+    private fun isWideContinuation(index: Int, column: Int): Boolean =
+        column > 0 && cells[index] == -1 && cells[index - TerminalBuffer.fields + 9] > 1
+
+    private fun drawGlyph(canvas: Canvas, x: Float, baseline: Float, span: Float, wide: Boolean) {
+        if (!wide) {
+            canvas.drawText(glyph, 0, glyph.length, x, baseline, text)
+            return
+        }
+        val advance = text.measureText(glyph, 0, glyph.length)
+        if (advance > span) text.textScaleX = span / advance
+        canvas.drawText(glyph, 0, glyph.length, x + ((span - advance) / 2).coerceAtLeast(0f), baseline, text)
+        text.textScaleX = 1f
+    }
+
     private fun drawScreenBackground(canvas: Canvas, cellWidth: Float, rowHeight: Float) {
         for (row in 0 until rows) {
             val top = padding + row * rowHeight
             val bottom = top + rowHeight
-            fun bg(column: Int) = color(cells[TerminalBuffer.header + (row * columns + column) * TerminalBuffer.fields + 7])
+            fun bg(column: Int): Int {
+                val index = TerminalBuffer.header + (row * columns + column) * TerminalBuffer.fields
+                val owner = if (isWideContinuation(index, column)) index - TerminalBuffer.fields else index
+                return color(cells[owner + 7])
+            }
             fill.color = bg(0)
             canvas.drawRect(0f, top, padding, bottom, fill)
             val right = padding + columns * cellWidth
@@ -568,7 +688,6 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         val rowHeight = rowHeight()
         text.isFakeBoldText = false
         text.textSkewX = 0f
-        val cellWidth = text.measureText("M")
         val ascent = text.ascent()
         val baseline = padding + (rowHeight - text.descent() + ascent) / 2 - ascent
         val radius = cornerRadius
@@ -578,6 +697,11 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         val cursorPhase = android.os.SystemClock.uptimeMillis() % 1000
         val blink = capturing && cells[0] >= 0 && cells[6] != 0
         if (blink) postInvalidateDelayed(500 - cursorPhase % 500)
+        val cursorRow = cells[0]
+        val rawCursorColumn = cells[1]
+        val cursorColumn = if (cursorRow in 0 until rows && rawCursorColumn in 1 until columns &&
+            isWideContinuation(TerminalBuffer.header + (cursorRow * columns + rawCursorColumn) * TerminalBuffer.fields,
+                rawCursorColumn)) rawCursorColumn - 1 else rawCursorColumn
         canvas.save()
         if (cells[10] != 0) {
             canvas.clipPath(outline)
@@ -590,7 +714,9 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                 val x = padding + column * cellWidth
                 if (x + cellWidth * 2 < 0 || x > width) continue
                 val i = TerminalBuffer.header + (row * columns + column) * TerminalBuffer.fields
-                val cursor = capturing && row == cells[0] && column == cells[1] && (!blink || cursorPhase < 500)
+                // The leading cell paints the full span. A continuation can still carry the old background.
+                if (isWideContinuation(i, column)) continue
+                val cursor = capturing && row == cursorRow && column == cursorColumn && (!blink || cursorPhase < 500)
                 val cellBackground = color(cells[i + 7])
                 val block = cursor && cells[5] == 1
                 fill.color = if (block) cells[9] else cellBackground
@@ -610,7 +736,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                     text.isUnderlineText = flags and 2 != 0
                     text.textSkewX = if (flags and 4 != 0) -.2f else 0f
                     text.isStrikeThruText = flags and 8 != 0
-                    canvas.drawText(glyph, 0, glyph.length, x, baseline + row * rowHeight, text)
+                    drawGlyph(canvas, x, baseline + row * rowHeight, span, cells[i + 9] > 1)
                 }
                 if (cursor && !block) {
                     fill.color = cells[9]

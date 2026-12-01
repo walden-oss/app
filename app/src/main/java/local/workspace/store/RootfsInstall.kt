@@ -58,20 +58,28 @@ internal data class RootfsInstall(
     }
 }
 
-internal data class InstallStep(val number: Int, val total: Int, val label: String) {
+internal data class InstallStep(val number: Int, val total: Int, val label: String, val showsGuestLog: Boolean) {
     fun encode() = JSONObject().put("number", number).put("total", total).put("label", label)
+        .put("showsGuestLog", showsGuestLog)
 
     companion object {
-        fun decode(json: JSONObject) = InstallStep(json.getInt("number"), json.getInt("total"), json.getString("label"))
+        fun decode(json: JSONObject): InstallStep {
+            val number = json.getInt("number")
+            val total = json.getInt("total")
+            return InstallStep(number, total, json.getString("label"), json.optBoolean("showsGuestLog", total > 4 && number >= 4))
+        }
     }
 }
 
-internal data class InstallCheckpoint(val plan: RootfsInstall, val step: InstallStep? = null, val failed: Boolean = false) {
-    fun encode() = plan.encode().put("step", step?.encode()).put("failed", failed)
+internal data class InstallCheckpoint(
+    val plan: RootfsInstall, val step: InstallStep? = null, val failed: Boolean = false, val error: String? = null,
+) {
+    fun encode() = plan.encode().put("step", step?.encode()).put("failed", failed).put("error", error)
 
     companion object {
         fun decode(json: JSONObject) = InstallCheckpoint(RootfsInstall.decode(json),
-            json.optJSONObject("step")?.let(InstallStep::decode), json.optBoolean("failed"))
+            json.optJSONObject("step")?.let(InstallStep::decode), json.optBoolean("failed"),
+            json.optString("error").takeIf(String::isNotBlank))
     }
 }
 

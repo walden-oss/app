@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
@@ -44,6 +46,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,15 +63,18 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import local.workspace.R
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
+import local.workspace.font.WorkspaceFont
 import local.workspace.model.Appearance
 import local.workspace.model.TerminalColorMode
 import local.workspace.model.TerminalPalette
 import local.workspace.model.TerminalScheme
+import local.workspace.terminal.estimateTerminalRows
 import local.workspace.tr
 import org.json.JSONObject
 import java.util.Locale
@@ -76,7 +82,8 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 @Composable
-internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: WorkspaceController, pickFont: () -> Unit) {
+internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: WorkspaceController,
+                                       homeViewportHeight: Dp, pickFont: () -> Unit) {
     val appearance = state.appearance
     val active = LocalTerminalPalette.current
     val selected = appearance.selectedScheme()?.takeIf { appearance.terminalColors == TerminalColorMode.Custom }
@@ -95,7 +102,14 @@ internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: Works
     val textSizes = minOf(Appearance.TerminalTextSizes.first, interfaceSize)..maxOf(Appearance.TerminalTextSizes.last, interfaceSize)
     val storedSize = appearance.terminalFontSizeSp.takeIf { it > 0 } ?: interfaceSize
     var textSize by remember(storedSize) { mutableIntStateOf(storedSize) }
-    var homeRows by remember(appearance.homeTerminalRows) { mutableIntStateOf(appearance.homeTerminalRows) }
+    var homeHeight by remember(appearance.homeTerminalHeightPercent) {
+        mutableIntStateOf(appearance.homeTerminalHeightPercent)
+    }
+    val density = LocalDensity.current
+    val typeface = LocalTerminalTypeface.current
+    val estimatedRows = remember(homeViewportHeight, homeHeight, textSize, density, typeface) {
+        estimateTerminalRows(homeViewportHeight * (homeHeight / 100f), typeface, textSize.sp, density)
+    }
     val fonts = state.fonts.filter { it.monospace }
     val selection = selected?.id ?: if (appearance.terminalColors == TerminalColorMode.Classic) "classic" else "monet"
 
@@ -138,13 +152,14 @@ internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: Works
     }
 
     @Composable fun Fonts(modifier: Modifier) {
-        TerminalStyleCard(tr(R.string.font_terminal), modifier) {
-            TerminalStyleSelect(appearance.terminalFont, listOf("") + fonts.map { it.id },
-                { id -> fonts.firstOrNull { it.id == id }?.label ?: tr(R.string.font_system_default) },
-                Modifier.fillMaxWidth()) { controller.saveAppearance(appearance.copy(terminalFont = it)) }
+        TerminalStyleCard(tr(R.string.terminal_font_order), modifier) {
+            TerminalFontChain(appearance.terminalFonts, fonts) {
+                controller.saveAppearance(appearance.copy(terminalFonts = it))
+            }
+            val enabled = appearance.terminalFonts.size < Appearance.MaxTerminalFonts && state.fontProgress == null
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { fontPicker = true }) { Text(tr(R.string.font_download_nerd)) }
-                TextButton(onClick = pickFont, enabled = state.fontProgress == null) { Text(tr(R.string.font_import)) }
+                TextButton(onClick = { fontPicker = true }, enabled = enabled) { Text(tr(R.string.font_download_nerd)) }
+                TextButton(onClick = pickFont, enabled = enabled) { Text(tr(R.string.font_import)) }
             }
         }
     }
@@ -175,10 +190,15 @@ internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: Works
                     if (value != appearance.terminalFontSizeSp)
                         controller.saveAppearance(appearance.copy(terminalFontSizeSp = value))
                 }
-                TerminalStyleSlider(tr(R.string.terminal_home_height), homeRows, Appearance.TerminalRows,
-                    tr(R.string.terminal_visible_rows, homeRows), { homeRows = it }) {
-                    if (homeRows != appearance.homeTerminalRows)
-                        controller.saveAppearance(appearance.copy(homeTerminalRows = homeRows))
+                TerminalStyleSlider(tr(R.string.terminal_home_height), homeHeight, Appearance.TerminalHeightPercent,
+                    tr(R.string.terminal_height_estimate, homeHeight, estimatedRows), { homeHeight = it },
+                    step = Appearance.TerminalHeightStep) {
+                    if (homeHeight != appearance.homeTerminalHeightPercent)
+                        controller.saveAppearance(appearance.copy(homeTerminalHeightPercent = homeHeight))
+                }
+                ToggleRow(tr(R.string.terminal_remember_zoom), tr(R.string.terminal_remember_zoom_detail),
+                    appearance.rememberTerminalZoom) {
+                    controller.saveAppearance(appearance.copy(rememberTerminalZoom = it))
                 }
             }
         }
@@ -211,6 +231,50 @@ internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: Works
                     removing = null
                 }) { Text(tr(R.string.appearance_delete)) } },
                 dismissButton = { TextButton(onClick = { removing = null }) { Text(tr(R.string.text_cancel)) } })
+        }
+    }
+}
+
+@Composable
+private fun TerminalFontChain(chain: List<String>, installed: List<WorkspaceFont>, save: (List<String>) -> Unit) {
+    val fonts = installed.associateBy { it.id }
+    val available = installed.filter { it.id !in chain }
+    var picking by remember { mutableStateOf(false) }
+
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
+        itemVerticalAlignment = Alignment.CenterVertically) {
+        if (chain.isEmpty()) Text(tr(R.string.font_system_default),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        for ((index, id) in chain.withIndex()) key(id) {
+            var options by remember { mutableStateOf(false) }
+            Box {
+                val label = fonts[id]?.label ?: tr(R.string.terminal_font_unavailable)
+                InputChip(selected = options, onClick = { options = true }, label = {
+                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }, trailingIcon = { Icon(Icons.Default.MoreVert, null, Modifier.size(16.dp)) })
+                DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                    fun move(offset: Int) {
+                        options = false
+                        save(chain.toMutableList().apply { removeAt(index); add(index + offset, id) })
+                    }
+                    if (index > 0) DropdownMenuItem(text = { Text(tr(R.string.terminal_font_move_earlier)) },
+                        onClick = { move(-1) })
+                    if (index < chain.lastIndex) DropdownMenuItem(text = { Text(tr(R.string.terminal_font_move_later)) },
+                        onClick = { move(1) })
+                    DropdownMenuItem(text = { Text(tr(R.string.terminal_font_remove)) },
+                        onClick = { options = false; save(chain.filterNot { it == id }) })
+                }
+            }
+        }
+        if (available.isNotEmpty() && chain.size < Appearance.MaxTerminalFonts) Box {
+            AssistChip(onClick = { picking = true }, label = { Text(tr(R.string.terminal_font_add)) },
+                leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
+            DropdownMenu(expanded = picking, onDismissRequest = { picking = false }) {
+                for (font in available) DropdownMenuItem(text = { Text(font.label) }, onClick = {
+                    picking = false
+                    save(chain + font.id)
+                })
+            }
         }
     }
 }
@@ -251,11 +315,12 @@ private fun TerminalStyleSelect(
 
 @Composable
 private fun TerminalStyleSlider(
-    title: String, value: Int, range: IntRange, formatted: String, change: (Int) -> Unit, finish: () -> Unit,
+    title: String, value: Int, range: IntRange, formatted: String, change: (Int) -> Unit,
+    step: Int = 1, finish: () -> Unit,
 ) {
-    val intervals = range.last - range.first
-    val fraction = (value - range.first).toFloat() / intervals
-    val slider = remember(range) { SliderState(value = fraction, steps = intervals - 1) }
+    val intervals = (range.last - range.first) / step
+    val fraction = (value - range.first).toFloat() / (range.last - range.first)
+    val slider = remember(range, step) { SliderState(value = fraction, steps = intervals - 1) }
     SideEffect { if (slider.value != fraction) slider.value = fraction }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -265,7 +330,7 @@ private fun TerminalStyleSlider(
         }
         Slider(state = slider, onValueChange = {
             slider.value = it
-            change(range.first + (it * intervals).roundToInt())
+            change(range.first + (it * intervals).roundToInt() * step)
         }, modifier = Modifier.fillMaxWidth().semantics {
             contentDescription = title
             stateDescription = formatted
@@ -283,7 +348,7 @@ internal fun TerminalPreview(palette: TerminalPalette, typeface: Typeface, modif
         color = Color(palette.background), contentColor = Color(palette.foreground)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             AndroidView(factory = { android.widget.TextView(it) }, modifier = Modifier.fillMaxWidth(), update = {
-                it.text = "❯  ~/workspace   \uE0B0  \uF120  \uF126  \uF07C   Aa 0O 1Il  => != =="
+                it.text = "❯  ~/workspace   \uE0B0  \uF120  \uF126  \uF07C   Aa 0O 1Il  中文 日本語 한글"
                 it.typeface = typeface
                 it.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, sizePx)
                 it.setTextColor(palette.foreground)

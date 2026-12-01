@@ -8,9 +8,16 @@ import local.workspace.model.TerminalPalette
 import kotlin.math.min
 
 internal fun appTerminalPalette(scheme: ColorScheme, dark: Boolean): TerminalPalette {
-    val background = scheme.surface.toArgb()
     val primary = Hct.fromInt(scheme.primary.toArgb())
-    val neutral = Hct.fromInt(background)
+    val surface = Hct.fromInt(scheme.surface.toArgb())
+    val tint = Hct.fromInt(scheme.surfaceTint.toArgb())
+    val hueShift = (tint.hue - surface.hue + 540) % 360 - 180
+    val neutral = Hct.from(
+        (surface.hue + hueShift * .25 + 360) % 360,
+        (surface.chroma * .75 + tint.chroma * .18).coerceAtMost(18.0),
+        if (dark) (surface.tone + 10).coerceAtMost(24.0) else (surface.tone - 9).coerceAtLeast(82.0),
+    )
+    val background = neutral.toInt()
     val readableEnd = if (dark) 100 else 0
     val used = mutableSetOf<Int>()
 

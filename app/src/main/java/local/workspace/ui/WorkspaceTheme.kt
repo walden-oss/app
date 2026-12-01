@@ -3,6 +3,8 @@ package local.workspace.ui
 import androidx.compose.ui.unit.sp
 
 import android.graphics.Typeface
+import android.graphics.fonts.Font as AndroidFont
+import android.graphics.fonts.FontFamily as AndroidFontFamily
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -36,7 +38,10 @@ internal val LocalTerminalFontSize = staticCompositionLocalOf { 14.sp }
 @Composable
 internal fun WorkspaceTheme(appearance: Appearance, fonts: List<WorkspaceFont>, content: @Composable () -> Unit) {
     val interfaceFile = fonts.firstOrNull { it.id == appearance.interfaceFont }?.file
-    val terminalFile = fonts.firstOrNull { it.id == appearance.terminalFont && it.monospace }?.file
+    val terminalFiles = remember(appearance.terminalFonts, fonts) {
+        val installed = fonts.filter { it.monospace }.associateBy { it.id }
+        appearance.terminalFonts.mapNotNull { installed[it]?.file }
+    }
     val typography = remember(appearance.interfaceFont, interfaceFile) {
         val family = when (appearance.interfaceFont) {
             "serif" -> FontFamily.Serif
@@ -62,8 +67,15 @@ internal fun WorkspaceTheme(appearance: Appearance, fonts: List<WorkspaceFont>, 
             labelSmall = base.labelSmall.copy(fontFamily = family),
         )
     }
-    val terminal = remember(terminalFile) {
-        terminalFile?.let { runCatching { Typeface.createFromFile(it) }.getOrNull() } ?: Typeface.MONOSPACE
+    val terminal = remember(terminalFiles) {
+        val families = terminalFiles.mapNotNull { file ->
+            runCatching { AndroidFontFamily.Builder(AndroidFont.Builder(file).build()).build() }.getOrNull()
+        }
+        families.firstOrNull()?.let {
+            val builder = Typeface.CustomFallbackBuilder(it).setSystemFallback("monospace")
+            families.drop(1).forEach(builder::addCustomFallback)
+            builder.build()
+        } ?: Typeface.MONOSPACE
     }
     val dark = useDarkTheme(appearance.mode)
     val colors = workspaceColors(appearance.palette, appearance.tone, appearance.colorSpec, dark)

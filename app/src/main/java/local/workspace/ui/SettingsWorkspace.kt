@@ -69,6 +69,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
 import local.workspace.display.DesktopGeometry
@@ -106,6 +107,7 @@ internal fun SettingsWorkspace(
     section: SettingSection?,
     detail: SettingDetail?,
     twoPane: Boolean,
+    homeViewportHeight: Dp,
     onSection: (SettingSection) -> Unit,
     onDetail: (SettingDetail) -> Unit,
 ) {
@@ -156,7 +158,8 @@ internal fun SettingsWorkspace(
                             detail == SettingDetail.Keyboard -> KeyboardEditor(settings, save)
                             detail == SettingDetail.Mesa -> DriverSettings(state, controller, settings, distribution, save)
                             detail == SettingDetail.Configuration && distribution != null -> ContainerConfigurationEditor(distribution, state, controller)
-                            active != null -> SettingsDetail(state, controller, settings, runtime, distribution, active, save, onDetail)
+                            active != null -> SettingsDetail(state, controller, settings, runtime, distribution, active,
+                                homeViewportHeight, save, onDetail)
                             else -> SectionMenu(sections, null, onSection, Modifier.fillMaxWidth())
                         }
                         if (distribution != null && detail == null &&
@@ -236,7 +239,7 @@ private fun SectionMenu(sections: List<SettingSection>, selected: SettingSection
 @Composable
 private fun SettingsDetail(
     state: WorkspaceState, controller: WorkspaceController, settings: Settings, runtime: RuntimeMode,
-    distribution: Distribution?, section: SettingSection, save: (Settings) -> Unit,
+    distribution: Distribution?, section: SettingSection, homeViewportHeight: Dp, save: (Settings) -> Unit,
     onDetail: (SettingDetail) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -256,7 +259,7 @@ private fun SettingsDetail(
                 controller.usb, controller::shizuku, runtime, distribution == null) {
                 save(settings.copy(devices = it))
             }
-            SettingSection.Appearance -> AppearanceSettings(state, controller)
+            SettingSection.Appearance -> AppearanceSettings(state, controller, homeViewportHeight)
         }
     }
 }

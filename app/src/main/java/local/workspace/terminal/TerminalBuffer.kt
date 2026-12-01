@@ -98,6 +98,9 @@ internal class TerminalBuffer(
     }
 
     @Synchronized
+    fun backgroundOverride(): Int = if (handle == 0L) 0 else dynamicBackground(handle)
+
+    @Synchronized
     fun priorityKey(event: KeyEvent): Boolean = interactive && handle != 0L &&
         KittyKeyboard.hasPriority(event, keyboardFlags(handle))
 
@@ -137,6 +140,14 @@ internal class TerminalBuffer(
     }
 
     @Synchronized
+    fun click(row: Int, column: Int, modifiers: Int): Boolean {
+        if (!interactive || handle == 0L || row !in 0 until rows || column !in 0 until columns) return false
+        val bytes = encodeClick(handle, row, column, modifiers)
+        transmit(bytes)
+        return bytes.isNotEmpty()
+    }
+
+    @Synchronized
     fun deleteBeforeCursor(count: Int) {
         repeat(count) {
             key(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
@@ -172,8 +183,10 @@ internal class TerminalBuffer(
     private external fun feedBytes(handle: Long, bytes: ByteArray, size: Int): ByteArray
     private external fun applyPalette(handle: Long, colors: IntArray)
     private external fun progressValue(handle: Long): Int
+    private external fun dynamicBackground(handle: Long): Int
     private external fun keyboardFlags(handle: Long): Int
     private external fun encodeKey(handle: Long, key: Int, unicode: Int, modifiers: Int): ByteArray
+    private external fun encodeClick(handle: Long, row: Int, column: Int, modifiers: Int): ByteArray
     private external fun resizeScreen(handle: Long, rows: Int, columns: Int)
     private external fun render(handle: Long, offset: Int, destination: IntArray)
 

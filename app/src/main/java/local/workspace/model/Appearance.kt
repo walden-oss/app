@@ -2,6 +2,7 @@ package local.workspace.model
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 internal enum class ThemeMode { Auto, Light, Dark }
 internal enum class ThemePalette { Workspace, Wallpaper, Indigo, Teal, Ochre, Rose }
@@ -12,15 +13,20 @@ internal data class Appearance(
     val mode: ThemeMode = ThemeMode.Auto,
     val palette: ThemePalette = ThemePalette.Workspace,
     val tone: ThemeTone = ThemeTone.TonalSpot,
-    val terminalFont: String = "",
+    val terminalFonts: List<String> = emptyList(),
     val interfaceFont: String = "",
     val colorSpec: ThemeColorSpec = ThemeColorSpec.Material2025,
     val terminalColors: TerminalColorMode = TerminalColorMode.Classic,
     val terminalSchemes: List<TerminalScheme> = emptyList(),
     val activeTerminalScheme: String = "",
     val terminalFontSizeSp: Int = 0,
-    val homeTerminalRows: Int = DefaultTerminalRows,
+    val homeTerminalHeightPercent: Int = DefaultTerminalHeightPercent,
+    val rememberTerminalZoom: Boolean = false,
 ) {
+    fun withTerminalFont(id: String): Appearance =
+        if (id in terminalFonts || terminalFonts.size >= MaxTerminalFonts) this
+        else copy(terminalFonts = terminalFonts + id)
+
     fun selectedScheme() = terminalSchemes.firstOrNull { it.id == activeTerminalScheme }
 
     fun saveScheme(scheme: TerminalScheme) = copy(terminalColors = TerminalColorMode.Custom, activeTerminalScheme = scheme.id,
@@ -36,12 +42,17 @@ internal data class Appearance(
     fun encode() = JSONObject().put("mode", mode.name).put("palette", palette.name)
         .put("terminalColors", terminalColors.name).put("activeTerminalScheme", activeTerminalScheme)
         .put("terminalSchemes", JSONArray(terminalSchemes.map(TerminalScheme::encode)))
-        .put("colorSpec", colorSpec.name).put("tone", tone.name).put("terminalFont", terminalFont).put("interfaceFont", interfaceFont)
-        .put("terminalFontSizeSp", terminalFontSizeSp).put("homeTerminalRows", homeTerminalRows)
+        .put("colorSpec", colorSpec.name).put("tone", tone.name).put("terminalFonts", JSONArray(terminalFonts))
+        .put("interfaceFont", interfaceFont)
+        .put("terminalFontSizeSp", terminalFontSizeSp)
+        .put("homeTerminalHeightPercent", homeTerminalHeightPercent)
+        .put("rememberTerminalZoom", rememberTerminalZoom)
 
     companion object {
-        const val DefaultTerminalRows = 18
-        val TerminalRows = 6..40
+        const val DefaultTerminalHeightPercent = 45
+        const val MaxTerminalFonts = 16
+        const val TerminalHeightStep = 5
+        val TerminalHeightPercent = 10..100
         val TerminalTextSizes = 10..24
 
         fun decode(json: JSONObject): Appearance {
@@ -58,9 +69,15 @@ internal data class Appearance(
                         add(TerminalScheme(id, entry.optString("name"), TerminalPalette.decode(palette)))
                 }
             }
+            val chain = json.optJSONArray("terminalFonts")?.let { fonts ->
+                (0 until fonts.length()).asSequence().map(fonts::optString).filter(String::isNotBlank)
+                    .distinct().take(MaxTerminalFonts).toList()
+            } ?: listOfNotNull(json.optString("terminalFont").takeIf(String::isNotBlank))
             val id = json.optString("activeTerminalScheme", schemes.firstOrNull()?.id.orEmpty())
             val terminalMode = TerminalColorMode.entries.firstOrNull { it.name == json.optString("terminalColors") }
                 ?: TerminalColorMode.Classic
+            val previousRows = json.optInt("homeTerminalRows", 18).coerceIn(6, 40)
+            val previousHeight = (previousRows * 100f / (40 * TerminalHeightStep)).roundToInt() * TerminalHeightStep
             return Appearance(
                 mode = ThemeMode.entries.firstOrNull { it.name == json.optString("mode") } ?: ThemeMode.Auto,
                 palette = ThemePalette.entries.firstOrNull { it.name == json.optString("palette") } ?: ThemePalette.Workspace,
@@ -69,7 +86,7 @@ internal data class Appearance(
                     "Vivid" -> ThemeTone.Vibrant
                     else -> ThemeTone.entries.firstOrNull { it.name == tone } ?: ThemeTone.TonalSpot
                 },
-                terminalFont = json.optString("terminalFont"),
+                terminalFonts = chain,
                 interfaceFont = json.optString("interfaceFont"),
                 colorSpec = ThemeColorSpec.entries.firstOrNull { it.name == json.optString("colorSpec") }
                     ?: ThemeColorSpec.Material2025,
@@ -78,7 +95,8 @@ internal data class Appearance(
                 terminalSchemes = schemes,
                 activeTerminalScheme = id,
                 terminalFontSizeSp = json.optInt("terminalFontSizeSp").takeIf { it in TerminalTextSizes } ?: 0,
-                homeTerminalRows = json.optInt("homeTerminalRows", DefaultTerminalRows).coerceIn(TerminalRows),
+                homeTerminalHeightPercent = json.optInt("homeTerminalHeightPercent", previousHeight).coerceIn(TerminalHeightPercent),
+                rememberTerminalZoom = json.optBoolean("rememberTerminalZoom"),
             )
         }
     }

@@ -335,6 +335,12 @@ Java_local_workspace_terminal_TerminalBuffer_progressValue(JNIEnv *, jobject, jl
 }
 
 extern "C" JNIEXPORT jint JNICALL
+Java_local_workspace_terminal_TerminalBuffer_dynamicBackground(JNIEnv *, jobject, jlong value) {
+    const auto &terminal = *handle(value);
+    return terminal.dynamic_colors[1] ? static_cast<jint>(terminal.colors[1]) : 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_local_workspace_terminal_TerminalBuffer_keyboardFlags(JNIEnv *, jobject, jlong value) {
     return handle(value)->keyboard().flags;
 }
@@ -344,6 +350,16 @@ Java_local_workspace_terminal_TerminalBuffer_encodeKey(JNIEnv *env, jobject, jlo
     auto *state = handle(value);
     if (key) vterm_keyboard_key(state->term, static_cast<VTermKey>(key), static_cast<VTermModifier>(modifiers));
     else if (cp > 0) vterm_keyboard_unichar(state->term, cp, static_cast<VTermModifier>(modifiers));
+    return take_output(env, state);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_local_workspace_terminal_TerminalBuffer_encodeClick(JNIEnv *env, jobject, jlong value, jint row, jint column, jint modifiers) {
+    auto *state = handle(value);
+    const auto mod = static_cast<VTermModifier>(modifiers);
+    vterm_mouse_move(state->term, row, column, mod);
+    vterm_mouse_button(state->term, 1, true, mod);
+    vterm_mouse_button(state->term, 1, false, mod);
     return take_output(env, state);
 }
 

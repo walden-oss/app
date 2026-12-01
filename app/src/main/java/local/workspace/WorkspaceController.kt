@@ -103,6 +103,7 @@ internal data class RootfsState(
     val install: RootfsInstall? = null,
     val installVisible: Boolean = false,
     val installFailed: Boolean = false,
+    val installError: String? = null,
     val progress: Float? = null,
     val installStep: InstallStep? = null,
     val installTerminal: TerminalBuffer? = null,
@@ -237,8 +238,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         if (output !== previous) previous?.close()
         val total = 4 + (plan.configuration.recipe?.steps ?: 0)
         var nextStage = 0
-        fun stage(label: String) {
-            val step = InstallStep(++nextStage, total, label)
+        var reachedGuest = false
+        fun stage(label: String, guestCommand: Boolean = false) {
+            reachedGuest = reachedGuest || guestCommand
+            val step = InstallStep(++nextStage, total, label, reachedGuest)
             runCatching { store.rememberRootfs(InstallCheckpoint(plan, step)) }
             output.clearProgress()
             state.update { it.copy(rootfs = it.rootfs.copy(installStep = step, progress = null)) }
@@ -248,7 +251,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             runCatching { store.installTranscript.append(bytes, length) }
         }
         state.update { it.copy(importing = true, rootfs = it.rootfs.copy(install = plan, installVisible = true,
-            installFailed = false, progress = null, installStep = null, installTerminal = output)) }
+            installFailed = false, installError = null, progress = null, installStep = null, installTerminal = output)) }
         rootfsDownload = scope.launch {
             try {
                 runInterruptible(Dispatchers.IO) {
@@ -278,7 +281,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                                 else -> pin
                             }
                             installer.install(engines.getValue(mode), distribution, rootfs, output, ::record) { step ->
-                                stage(tr(R.string.workspace_guest_preset_provisioning, step))
+                                stage(tr(R.string.workspace_guest_preset_provisioning, step), guestCommand = true)
                             }
                             if (mode == RuntimeMode.Chroot && checkNotNull(plan.configuration.recipe).steps > 0)
                                 rootConfirmed = true
@@ -296,9 +299,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 val step = state.value.rootfs.installStep
                 withContext(Dispatchers.IO) {
                     record(bytes, bytes.size)
-                    runCatching { store.rememberRootfs(InstallCheckpoint(plan, step, failed = true)) }
+                    runCatching { store.rememberRootfs(InstallCheckpoint(plan, step, failed = true, error = detail.take(1000))) }
                 }
-                state.update { it.copy(rootfs = it.rootfs.copy(installFailed = true)) }
+                state.update { it.copy(rootfs = it.rootfs.copy(installFailed = true, installError = detail.take(1000))) }
             } finally {
                 output.clearProgress()
                 state.update { it.copy(importing = false, rootfs = it.rootfs.copy(progress = null)) }
@@ -353,7 +356,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 runInterruptible(Dispatchers.IO) { store.discardInstall(plan) }
                 state.value.rootfs.installTerminal?.close()
                 state.update { it.copy(rootfs = it.rootfs.copy(install = null, installVisible = false,
-                    installFailed = false, installStep = null, installTerminal = null)) }
+                    installFailed = false, installError = null, installStep = null, installTerminal = null)) }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -391,7 +394,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 logHistory = store.logs(), appearance = store.appearance(), fonts = fonts.installed(),
                 probeSettings = store.probeSettings(defaults), prootBinaries = prootBinaries.state(), qemu = qemu.state(),
                 rootfs = RootfsState(install = checkpoint?.plan, installStep = checkpoint?.step,
-                    installFailed = checkpoint?.failed == true))
+                    installFailed = checkpoint?.failed == true, installError = checkpoint?.error))
             if (selected?.release == null) detectRootfs()
             scope.launch(Dispatchers.IO) { runCatching { store.purgeRemoved() }.onFailure { message(it.localizedMessage) } }
         }.onFailure { message(it.localizedMessage) }
@@ -512,6 +515,13 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             .onFailure { message(it.localizedMessage) }
     }
 
+    fun rememberTerminalZoom(size: Int, interfaceSize: Int) {
+        val appearance = state.value.appearance
+        if (!appearance.rememberTerminalZoom) return
+        val value = size.takeUnless { it == interfaceSize } ?: 0
+        if (appearance.terminalFontSizeSp != value) saveAppearance(appearance.copy(terminalFontSizeSp = value))
+    }
+
     suspend fun onlineFonts(refresh: Boolean) = runInterruptible(Dispatchers.IO) { fonts.catalog(refresh) }
 
     suspend fun onlineTerminalSchemes(refresh: Boolean) =
@@ -544,7 +554,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 val installed = runInterruptible(Dispatchers.IO, install)
                 state.update { it.copy(fonts = fonts.installed()) }
                 val appearance = state.value.appearance
-                saveAppearance(if (terminal) appearance.copy(terminalFont = installed.id)
+                saveAppearance(if (terminal) appearance.withTerminalFont(installed.id)
                     else appearance.copy(interfaceFont = installed.id))
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error

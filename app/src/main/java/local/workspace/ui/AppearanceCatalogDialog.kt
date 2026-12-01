@@ -48,6 +48,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import local.workspace.R
+import local.workspace.model.Appearance
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
 import local.workspace.appearance.OnlinePalette
@@ -105,10 +106,11 @@ internal fun NerdFontDialog(state: WorkspaceState, controller: WorkspaceControll
     }
     AppearanceDialog(tr(R.string.font_download_nerd), close, actions = {
         Button(onClick = {
-            if (installed != null) controller.saveAppearance(state.appearance.copy(terminalFont = installed.id))
+            if (installed != null) controller.saveAppearance(state.appearance.withTerminalFont(installed.id))
             else font?.let(controller::downloadFont)
         }, enabled = font != null && state.fontProgress == null &&
-            (installed == null || state.appearance.terminalFont != installed.id)) {
+            state.appearance.terminalFonts.size < Appearance.MaxTerminalFonts &&
+            (installed == null || installed.id !in state.appearance.terminalFonts)) {
             Text(tr(if (installed == null) R.string.appearance_download else R.string.appearance_use_font))
         }
     }) {

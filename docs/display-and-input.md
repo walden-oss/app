@@ -63,7 +63,16 @@ The built-in terminal renders 256 colors, accepts compatible Kitty
 keyboard sequences and supports OSC 11 for its background and OSC 9;4 for
 progress. Its palette can track the app theme or use a stored scheme.
 At the top right of the workspace terminal, the fullscreen icon expands
-the current session. The fullscreen view captures keyboard input and uses
-Android Back to return to the workspace. **Appearance** includes terminal
-text size, the number of visible lines in the embedded workspace terminal,
-and the Nerd Font and terminal palette catalogs.
+the current session and captures keyboard input. Android Back or a shell exit
+returns to the workspace. The first tap on the embedded terminal captures
+keyboard input. Further taps reach terminal applications that have enabled
+mouse reporting. Tapping outside releases keyboard input.
+
+Pinch with two fingers to change text size in either the terminal or a log.
+**Remember zoom level** saves the final size for interactive terminals.
+Read-only logs keep their zoom only while open. In **Appearance**, order
+terminal fonts by priority, for example Fira Code followed by Noto Sans Mono
+CJK. The workbench terminal height is a share of the available page height.
+The slider estimates the visible lines using the current orientation and
+font size. Appearance also includes the Nerd Font and terminal palette
+catalogs.

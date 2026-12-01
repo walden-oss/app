@@ -119,7 +119,7 @@ internal class FontDepot(files: File) {
         }
         val font = File(stage, "regular.sfnt")
         val magic = font.inputStream().use { it.readNBytes(4).toList() }
-        require(magic in listOf(listOf<Byte>(0, 1, 0, 0), "OTTO".encodeToByteArray().toList())) { tr(R.string.font_invalid_file) }
+        require(magic in listOf(listOf<Byte>(0, 1, 0, 0), "OTTO".encodeToByteArray().toList(), "ttcf".encodeToByteArray().toList())) { tr(R.string.font_invalid_file) }
         val loaded = android.graphics.fonts.Font.Builder(font).build()
         val face = Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(loaded).build())
             .setSystemFallback("sans-serif").build()

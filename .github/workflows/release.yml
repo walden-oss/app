@@ -13,7 +13,7 @@ jobs:
     runs-on: ${{ github.event.repository.private && 'walden-hk' || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/android-toolchain
@@ -24,33 +24,54 @@ jobs:
           -Pkotlin.compiler.execution.strategy=in-process :app:assembleRelease
       - name: Check and name APKs
         run: python3 scripts/stage-apks.py release
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload inputs for the signing job
+        uses: actions/upload-artifact@v7
         with:
-          name: walden-release
+          name: walden-unsigned-signing-input
           path: dist/
+          compression-level: 0
+          retention-days: 1
           if-no-files-found: error
 
-  publish:
-    if: github.event_name == 'push'
+  sign:
     needs: android
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    environment: release
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: 'false'
+          packages: build-tools;36.0.0
+      - uses: actions/download-artifact@v8
+        with:
+          name: walden-unsigned-signing-input
+          path: unsigned-dist/
+      - name: Sign and verify APKs
+        env:
+          WALDEN_RELEASE_KEYSTORE_BASE64: ${{ secrets.WALDEN_RELEASE_KEYSTORE_BASE64 }}
+          WALDEN_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.WALDEN_RELEASE_KEYSTORE_PASSWORD }}
+        run: python3 scripts/sign-release-apks.py
+      - uses: ./.github/actions/upload-apks
+        with:
+          suffix: release
       - name: Generate release notes
-        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
+        if: github.event_name == 'push'
+        uses: orhun/git-cliff-action@v4
         with:
           args: --current --strip all --output release-notes.md
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: walden-release
-          path: dist/
       - name: Publish GitHub release
+        if: github.event_name == 'push'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

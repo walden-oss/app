@@ -6,3 +6,8 @@ build/
 local.properties
 *.apk
 /dist/
+/unsigned-dist/
+/.signing/
+*.jks
+*.keystore
+*.p12

@@ -1,0 +1,45 @@
+name: Upload Android APKs
+description: Upload each ABI and the checksum manifest as separate files.
+inputs:
+  suffix:
+    description: The filename suffix before .apk (debug or release).
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Upload ARM64 APK
+      uses: actions/upload-artifact@v7
+      with:
+        path: dist/*-arm64-v8a-${{ inputs.suffix }}.apk
+        archive: false
+        if-no-files-found: error
+    - name: Upload ARMv7 APK
+      uses: actions/upload-artifact@v7
+      with:
+        path: dist/*-armeabi-v7a-${{ inputs.suffix }}.apk
+        archive: false
+        if-no-files-found: error
+    - name: Upload x86 APK
+      uses: actions/upload-artifact@v7
+      with:
+        path: dist/*-x86-${{ inputs.suffix }}.apk
+        archive: false
+        if-no-files-found: error
+    - name: Upload x86-64 APK
+      uses: actions/upload-artifact@v7
+      with:
+        path: dist/*-x86_64-${{ inputs.suffix }}.apk
+        archive: false
+        if-no-files-found: error
+    - name: Upload universal APK
+      uses: actions/upload-artifact@v7
+      with:
+        path: dist/*-universal-${{ inputs.suffix }}.apk
+        archive: false
+        if-no-files-found: error
+    - name: Upload SHA-256 checksums
+      uses: actions/upload-artifact@v7
+      with:
+        path: dist/SHA256SUMS
+        archive: false
+        if-no-files-found: error

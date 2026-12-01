@@ -538,7 +538,6 @@ private fun AccessibilityKeyboardSetting() {
 }
 
 private enum class LinuxDialog { Environment }
-private data class RuntimeChoice(val mode: RuntimeMode?)
 
 @Composable
 private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution: Distribution?,
@@ -551,10 +550,8 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
             Text(if (distribution.architecture?.emulator != null) tr(R.string.qemu_builtin_required) else runtime.detail(),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (distribution != null) {
-            val choices = listOf(RuntimeChoice(null)) + RuntimeMode.entries.map(::RuntimeChoice)
-            CatalogSelect("", RuntimeChoice(distribution.runtimePin), choices,
-                { it.mode?.label ?: tr(R.string.runtime_inherit) }) { controller.pinRuntime(distribution, it.mode) }
-            RuntimeDescription(runtime)
+            RuntimePicker(distribution.runtimePin, inherited = runtime, label = "",
+                useGlobal = { controller.pinRuntime(distribution, null) }) { controller.pinRuntime(distribution, it) }
         } else {
             RuntimePicker(runtime, label = "") { save(settings.copy(runtime = it)) }
         }

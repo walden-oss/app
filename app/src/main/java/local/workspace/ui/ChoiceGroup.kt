@@ -15,7 +15,7 @@ import androidx.compose.ui.semantics.semantics
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun <T> ChoiceGroup(options: List<T>, selected: T, onSelect: (T) -> Unit, content: @Composable (T) -> Unit) {
+internal fun <T> ChoiceGroup(options: List<T>, selected: T?, onSelect: (T) -> Unit, content: @Composable (T) -> Unit) {
     Row(Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         options.forEachIndexed { index, option ->

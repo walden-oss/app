@@ -97,7 +97,6 @@
     <string name="workspace_frame_ready">First Wayland frame submitted</string>
     <string name="workspace_frame_missing">The guest has not submitted a Wayland frame</string>
     <string name="terminal_font_size">Terminal text size</string>
-    <string name="terminal_font_size_follow_interface">Match interface</string>
     <string name="workspace_reset_title">Reset container</string>
     <string name="workspace_reset_recipe_prompt">Reset %1$s using its current installation recipe. This replaces the files in the container.</string>
     <string name="workspace_reset_rootfs_prompt">All files in %1$s will be replaced by the original root filesystem.</string>
@@ -133,7 +132,7 @@
     <string name="desktop_preset_dbus">Starts a D-Bus session when available.</string>
     <string name="workspace_check_processes">Container process listing</string>
     <string name="workspace_check_disk">Root filesystem space</string>
-    <string name="workspace_runtime_experimental">Use the experimental rootless backend</string>
+    <string name="workspace_runtime_experimental">Experimental</string>
     <string name="workspace_runtime_experimental_description">Use the experimental rootless backend.</string>
     <string name="runtime_mixed">Hybrid</string>
     <string name="runtime_inherit">Use global setting</string>
@@ -198,4 +197,10 @@
     <string name="container_install_no_steps">No steps</string>
     <string name="container_runtime_incompatible">This root filesystem requires PRoot.</string>
     <string name="container_chroot_requires_root">Chroot requires Android root access for Walden. Grant access in your root manager and try again.</string>
+    <string name="terminal_enter_fullscreen">Expand terminal</string>
+    <string name="terminal_home_height">Home terminal height</string>
+    <string name="terminal_visible_rows">%1$d lines</string>
+    <string name="terminal_font_size_sp">%1$d sp</string>
+    <string name="terminal_scheme_actions">Color scheme actions</string>
+    <string name="runtime_follows_global">Following global setting</string>
 </resources>

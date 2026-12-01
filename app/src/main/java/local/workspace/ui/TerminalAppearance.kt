@@ -4,6 +4,9 @@ import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -17,9 +20,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,6 +40,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,12 +56,16 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import local.workspace.R
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
+import local.workspace.model.Appearance
 import local.workspace.model.TerminalColorMode
 import local.workspace.model.TerminalPalette
 import local.workspace.model.TerminalScheme
@@ -57,6 +73,7 @@ import local.workspace.tr
 import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
 
 @Composable
 internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: WorkspaceController, pickFont: () -> Unit) {
@@ -74,43 +91,94 @@ internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: Works
         "monet" -> tr(R.string.terminal_colors_monet)
         else -> appearance.terminalSchemes.first { it.id == id }.displayName
     }
-    SettingsPanel(tr(R.string.terminal_appearance)) {
-        TerminalPreview(active, LocalTerminalTypeface.current)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val selection = selected?.id ?: if (appearance.terminalColors == TerminalColorMode.Classic) "classic" else "monet"
-                CatalogSelect(tr(R.string.terminal_colors_mode), selection,
-                    listOf("classic", "monet") + appearance.terminalSchemes.map { it.id }, ::schemeLabel) { id ->
+    val interfaceSize = MaterialTheme.typography.bodyMedium.fontSize.value.roundToInt()
+    val textSizes = minOf(Appearance.TerminalTextSizes.first, interfaceSize)..maxOf(Appearance.TerminalTextSizes.last, interfaceSize)
+    val storedSize = appearance.terminalFontSizeSp.takeIf { it > 0 } ?: interfaceSize
+    var textSize by remember(storedSize) { mutableIntStateOf(storedSize) }
+    var homeRows by remember(appearance.homeTerminalRows) { mutableIntStateOf(appearance.homeTerminalRows) }
+    val fonts = state.fonts.filter { it.monospace }
+    val selection = selected?.id ?: if (appearance.terminalColors == TerminalColorMode.Classic) "classic" else "monet"
+
+    @Composable fun Colors(modifier: Modifier) {
+        TerminalStyleCard(tr(R.string.terminal_colors_mode), modifier) {
+            var manage by rememberSaveable { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                TerminalStyleSelect(selection, listOf("classic", "monet") + appearance.terminalSchemes.map { it.id },
+                    ::schemeLabel, Modifier.weight(1f)) { id ->
                     controller.saveAppearance(when (id) {
                         "classic" -> appearance.copy(terminalColors = TerminalColorMode.Classic)
                         "monet" -> appearance.copy(terminalColors = TerminalColorMode.Monet)
                         else -> appearance.copy(terminalColors = TerminalColorMode.Custom, activeTerminalScheme = id)
                     })
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { edit(TerminalScheme(UUID.randomUUID().toString(), "", active)) }) {
-                        Icon(Icons.Default.Add, tr(R.string.terminal_scheme_new))
+                Box {
+                    FilledTonalIconButton(onClick = { manage = true }) {
+                        Icon(Icons.Default.MoreVert, tr(R.string.terminal_scheme_actions))
                     }
-                    if (selected != null) {
-                        IconButton(onClick = { edit(selected) }) { Icon(Icons.Default.Edit, tr(R.string.terminal_scheme_edit)) }
-                        IconButton(onClick = { removing = selected.id }) { Icon(Icons.Default.Delete, tr(R.string.terminal_scheme_delete)) }
+                    DropdownMenu(expanded = manage, onDismissRequest = { manage = false }) {
+                        DropdownMenuItem(text = { Text(tr(R.string.terminal_scheme_new)) },
+                            leadingIcon = { Icon(Icons.Default.Add, null) }, onClick = {
+                                manage = false
+                                edit(TerminalScheme(UUID.randomUUID().toString(), "", active))
+                            })
+                        if (selected != null) {
+                            DropdownMenuItem(text = { Text(tr(R.string.terminal_scheme_edit)) },
+                                leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                onClick = { manage = false; edit(selected) })
+                            DropdownMenuItem(text = { Text(tr(R.string.terminal_scheme_delete)) },
+                                leadingIcon = { Icon(Icons.Default.Delete, null) },
+                                onClick = { manage = false; removing = selected.id })
+                        }
                     }
-                    TextButton(onClick = { online = true }) { Text(tr(R.string.appearance_online_schemes)) }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val fonts = state.fonts.filter { it.monospace }
-                CatalogSelect(tr(R.string.font_terminal), appearance.terminalFont, listOf("") + fonts.map { it.id },
-                    { id -> fonts.firstOrNull { it.id == id }?.label ?: tr(R.string.font_system_default) }) {
-                    controller.saveAppearance(appearance.copy(terminalFont = it))
+            TextButton(onClick = { online = true }) { Text(tr(R.string.appearance_online_schemes)) }
+        }
+    }
+
+    @Composable fun Fonts(modifier: Modifier) {
+        TerminalStyleCard(tr(R.string.font_terminal), modifier) {
+            TerminalStyleSelect(appearance.terminalFont, listOf("") + fonts.map { it.id },
+                { id -> fonts.firstOrNull { it.id == id }?.label ?: tr(R.string.font_system_default) },
+                Modifier.fillMaxWidth()) { controller.saveAppearance(appearance.copy(terminalFont = it)) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { fontPicker = true }) { Text(tr(R.string.font_download_nerd)) }
+                TextButton(onClick = pickFont, enabled = state.fontProgress == null) { Text(tr(R.string.font_import)) }
+            }
+        }
+    }
+
+    SettingsPanel(tr(R.string.terminal_appearance)) {
+        CompositionLocalProvider(LocalTerminalFontSize provides textSize.sp) {
+            TerminalPreview(active, LocalTerminalTypeface.current)
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= (540 * LocalDensity.current.fontScale).dp) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Colors(Modifier.weight(1f))
+                    Fonts(Modifier.weight(1f))
                 }
-                val sizes = (listOf(0, appearance.terminalFontSizeSp) + (10..24 step 2)).distinct().sorted()
-                CatalogSelect(tr(R.string.terminal_font_size), appearance.terminalFontSizeSp, sizes, {
-                    if (it == 0) tr(R.string.terminal_font_size_follow_interface) else "$it sp"
-                }) { controller.saveAppearance(appearance.copy(terminalFontSizeSp = it)) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton(onClick = { fontPicker = true }) { Text(tr(R.string.font_download_nerd)) }
-                    TextButton(onClick = pickFont, enabled = state.fontProgress == null) { Text(tr(R.string.font_import)) }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Colors(Modifier.fillMaxWidth())
+                    Fonts(Modifier.fillMaxWidth())
+                }
+            }
+        }
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TerminalStyleSlider(tr(R.string.terminal_font_size), textSize, textSizes,
+                    tr(R.string.terminal_font_size_sp, textSize), { textSize = it }) {
+                    val value = if (textSize == interfaceSize) 0 else textSize
+                    if (value != appearance.terminalFontSizeSp)
+                        controller.saveAppearance(appearance.copy(terminalFontSizeSp = value))
+                }
+                TerminalStyleSlider(tr(R.string.terminal_home_height), homeRows, Appearance.TerminalRows,
+                    tr(R.string.terminal_visible_rows, homeRows), { homeRows = it }) {
+                    if (homeRows != appearance.homeTerminalRows)
+                        controller.saveAppearance(appearance.copy(homeTerminalRows = homeRows))
                 }
             }
         }
@@ -144,6 +212,64 @@ internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: Works
                 }) { Text(tr(R.string.appearance_delete)) } },
                 dismissButton = { TextButton(onClick = { removing = null }) { Text(tr(R.string.text_cancel)) } })
         }
+    }
+}
+
+@Composable
+private fun TerminalStyleCard(title: String, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun TerminalStyleSelect(
+    selected: String, options: List<String>, label: (String) -> String, modifier: Modifier, select: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        FilledTonalButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 14.dp)) {
+            Text(label(selected), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Default.ArrowDropDown, null)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (option in options) DropdownMenuItem(
+                text = { Text(label(option)) },
+                trailingIcon = if (option == selected) ({ Icon(Icons.Default.Check, tr(R.string.text_active)) }) else null,
+                onClick = {
+                    open = false
+                    if (option != selected) select(option)
+                })
+        }
+    }
+}
+
+@Composable
+private fun TerminalStyleSlider(
+    title: String, value: Int, range: IntRange, formatted: String, change: (Int) -> Unit, finish: () -> Unit,
+) {
+    val intervals = range.last - range.first
+    val fraction = (value - range.first).toFloat() / intervals
+    val slider = remember(range) { SliderState(value = fraction, steps = intervals - 1) }
+    SideEffect { if (slider.value != fraction) slider.value = fraction }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Text(formatted, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
+        Slider(state = slider, onValueChange = {
+            slider.value = it
+            change(range.first + (it * intervals).roundToInt())
+        }, modifier = Modifier.fillMaxWidth().semantics {
+            contentDescription = title
+            stateDescription = formatted
+        }, onValueChangeFinished = finish)
     }
 }
 

@@ -96,7 +96,6 @@
     <string name="workspace_frame_ready">Wayland 首帧已提交</string>
     <string name="workspace_frame_missing">客户端尚未提交 Wayland 帧</string>
     <string name="terminal_font_size">终端字号</string>
-    <string name="terminal_font_size_follow_interface">跟随界面</string>
     <string name="workspace_reset_title">重置容器</string>
     <string name="workspace_reset_recipe_prompt">按当前安装配方重建 %1$s。此容器内的现有文件会被替换。</string>
     <string name="workspace_reset_rootfs_prompt">%1$s 内的全部文件将被原始根文件系统替换。</string>
@@ -132,7 +131,7 @@
     <string name="desktop_preset_dbus">可用时启动 D-Bus 用户会话。</string>
     <string name="workspace_check_processes">容器进程列表</string>
     <string name="workspace_check_disk">根文件系统容量</string>
-    <string name="workspace_runtime_experimental">使用实验性的免root后端</string>
+    <string name="workspace_runtime_experimental">实验启动器</string>
     <string name="workspace_runtime_experimental_description">使用实验性的免root后端</string>
     <string name="runtime_mixed">混合</string>
     <string name="runtime_inherit">跟随全局设置</string>
@@ -197,4 +196,10 @@
     <string name="container_install_no_steps">无步骤</string>
     <string name="container_runtime_incompatible">此 rootfs 需要使用 PRoot。</string>
     <string name="container_chroot_requires_root">Chroot 需要 Walden 获得 Android root 授权。请在 root 管理器中授权后重试。</string>
+    <string name="terminal_enter_fullscreen">全屏终端</string>
+    <string name="terminal_home_height">首页终端高度</string>
+    <string name="terminal_visible_rows">%1$d 行</string>
+    <string name="terminal_font_size_sp">%1$d sp</string>
+    <string name="terminal_scheme_actions">配色方案操作</string>
+    <string name="runtime_follows_global">跟随全局设置</string>
 </resources>

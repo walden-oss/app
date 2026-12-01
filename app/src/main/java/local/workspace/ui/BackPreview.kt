@@ -52,12 +52,17 @@ internal fun workspaceBackPreview(enabled: Boolean = true, onBack: () -> Unit): 
 
 @Composable
 internal fun DesktopBackHandler(activity: ComponentActivity?, onBack: () -> Unit) {
-    val currentBack by rememberUpdatedState(onBack)
     BackHandler(onBack = onBack)
+    // The Wayland desktop handles Back even when Android is showing its keyboard.
+    OverlayBackHandler(activity, onBack)
+}
+
+@Composable
+internal fun OverlayBackHandler(activity: ComponentActivity?, onBack: () -> Unit) {
+    val currentBack by rememberUpdatedState(onBack)
     DisposableEffect(activity) {
         val dispatcher = activity?.onBackInvokedDispatcher
         val callback = OnBackInvokedCallback { currentBack() }
-        // The Wayland desktop handles Back even while Android's keyboard covers part of it.
         dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
         onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
     }

@@ -62,5 +62,8 @@ shortcut-bar position and transparency.
 The built-in terminal renders 256 colors, accepts compatible Kitty
 keyboard sequences and supports OSC 11 for its background and OSC 9;4 for
 progress. Its palette can track the app theme or use a stored scheme.
-**Appearance** also includes Android dynamic color, light/dark modes,
-font size and online Nerd Font and terminal palette catalogs.
+At the top right of the workspace terminal, the fullscreen icon expands
+the current session. The fullscreen view captures keyboard input and uses
+Android Back to return to the workspace. **Appearance** includes terminal
+text size, the number of visible lines in the embedded workspace terminal,
+and the Nerd Font and terminal palette catalogs.

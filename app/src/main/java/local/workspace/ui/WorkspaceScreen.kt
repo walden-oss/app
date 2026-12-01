@@ -25,6 +25,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -70,6 +74,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -77,10 +82,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
 import local.workspace.display.GraphicsProbe
@@ -97,6 +106,7 @@ import local.workspace.preset.GuestActionKind
 import local.workspace.runtime.DesktopSession
 import local.workspace.terminal.TerminalHistory
 import local.workspace.terminal.TerminalPane
+import local.workspace.terminal.rememberTerminalHistory
 
 private enum class Page(private val caption: () -> String, val icon: ImageVector) {
     Home({ tr(R.string.text_workspace) }, Icons.Default.Home), Containers({ tr(R.string.text_containers) }, Icons.AutoMirrored.Filled.List),
@@ -115,6 +125,16 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
     var graphicsPreset by rememberSaveable { mutableStateOf<Int?>(null) }
     var graphicsStarted by rememberSaveable { mutableStateOf(0L) }
     var desktop by remember { mutableStateOf<DesktopSession?>(null) }
+    var terminalFullscreen by rememberSaveable { mutableStateOf(false) }
+    val homeScroll = rememberLazyListState()
+    val history = rememberTerminalHistory(state.logs.takeIf { page == Page.Home && state.terminal == null && it.isNotEmpty() })
+    val homeTerminal = state.terminal ?: history
+    val homeTerminalPane = remember(homeTerminal) {
+        movableContentOf<Boolean, Int, (() -> Unit)?> { fullscreen, rows, toggle ->
+            if (homeTerminal != null) TerminalPane(homeTerminal, inlineRows = rows,
+                fullscreen = fullscreen, toggleFullscreen = toggle)
+        }
+    }
     if (desktop != null) {
         val current = checkNotNull(desktop)
         val close = { controller.stop(); desktop = null }
@@ -238,6 +258,17 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         }
         return
     }
+    if (page == Page.Home && terminalFullscreen && homeTerminal != null) {
+        val closeFullscreen = { terminalFullscreen = false }
+        val decoration = terminalFullscreenWindow(closeFullscreen)
+        Surface(Modifier.fillMaxSize().then(decoration), color = MaterialTheme.colorScheme.surface) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                homeTerminalPane(true, state.appearance.homeTerminalRows, null)
+            }
+        }
+        return
+    }
+    LaunchedEffect(homeTerminal) { if (homeTerminal == null) terminalFullscreen = false }
     RootfsOperationDialog(state, controller)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val notices = remember { SnackbarHostState() }
@@ -318,7 +349,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                     } else key(page) {
                         LazyColumn(
                             Modifier.widthIn(max = if (page == Page.Home) 1130.dp else 960.dp).fillMaxWidth(),
-                            state = rememberLazyListState(),
+                            state = if (page == Page.Home) homeScroll else rememberLazyListState(),
                             contentPadding = PaddingValues(horizontal = if (expanded) 30.dp else 16.dp, vertical = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
@@ -332,6 +363,8 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                                         configuredContainer = state.selected?.id
                                         section = SettingSection.Linux
                                         settingDetail = SettingDetail.Configuration
+                                    }, terminal = {
+                                        homeTerminalPane(false, state.appearance.homeTerminalRows) { terminalFullscreen = true }
                                     }) { destination ->
                                         navigate(Page.Settings)
                                         section = destination
@@ -356,6 +389,31 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             }
         }
     }
+}
+
+@Composable
+private fun terminalFullscreenWindow(onBack: () -> Unit): Modifier {
+    val activity = LocalContext.current as? ComponentActivity
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val backPreview = workspaceBackPreview(onBack = onBack)
+    OverlayBackHandler(activity.takeIf { imeVisible }) {
+        activity?.window?.let { window ->
+            WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
+        }
+        onBack()
+    }
+    DisposableEffect(activity) {
+        val controller = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        val behavior = controller?.systemBarsBehavior
+        val bars = WindowInsetsCompat.Type.systemBars()
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(bars)
+        onDispose {
+            controller?.show(bars)
+            if (behavior != null) controller.systemBarsBehavior = behavior
+        }
+    }
+    return backPreview
 }
 
 @Composable
@@ -393,7 +451,7 @@ private fun ExtraKeys(input: DesktopInputPort, edge: ToolbarEdge, opacity: Float
 
 @Composable
 private fun Home(state: WorkspaceState, controller: WorkspaceController, onContainers: () -> Unit, onDesktop: (GuestAction) -> Unit,
-    onConfigure: () -> Unit, onSettings: (SettingSection) -> Unit) {
+    onConfigure: () -> Unit, terminal: @Composable () -> Unit, onSettings: (SettingSection) -> Unit) {
     val selected = state.selected
     val report = state.readiness?.takeIf { it.distributionId == selected?.id }
     var details by rememberSaveable(selected?.id) { mutableStateOf(false) }
@@ -452,8 +510,7 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
                 QuickSetting(SettingSection.Input, input, Modifier.fillMaxWidth(), onSettings)
             }
         }
-        if (state.terminal != null) TerminalPane(state.terminal)
-        else if (state.logs.isNotEmpty()) TerminalHistory(state.logs)
+        terminal()
     }
 }
 

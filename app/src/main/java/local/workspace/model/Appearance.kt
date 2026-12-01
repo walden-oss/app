@@ -19,6 +19,7 @@ internal data class Appearance(
     val terminalSchemes: List<TerminalScheme> = emptyList(),
     val activeTerminalScheme: String = "",
     val terminalFontSizeSp: Int = 0,
+    val homeTerminalRows: Int = DefaultTerminalRows,
 ) {
     fun selectedScheme() = terminalSchemes.firstOrNull { it.id == activeTerminalScheme }
 
@@ -36,9 +37,13 @@ internal data class Appearance(
         .put("terminalColors", terminalColors.name).put("activeTerminalScheme", activeTerminalScheme)
         .put("terminalSchemes", JSONArray(terminalSchemes.map(TerminalScheme::encode)))
         .put("colorSpec", colorSpec.name).put("tone", tone.name).put("terminalFont", terminalFont).put("interfaceFont", interfaceFont)
-        .put("terminalFontSizeSp", terminalFontSizeSp)
+        .put("terminalFontSizeSp", terminalFontSizeSp).put("homeTerminalRows", homeTerminalRows)
 
     companion object {
+        const val DefaultTerminalRows = 18
+        val TerminalRows = 6..40
+        val TerminalTextSizes = 10..24
+
         fun decode(json: JSONObject): Appearance {
             val previous = json.optJSONObject("customTerminalPalette")
             val entries = json.optJSONArray("terminalSchemes")
@@ -72,7 +77,8 @@ internal data class Appearance(
                     TerminalColorMode.Monet else terminalMode,
                 terminalSchemes = schemes,
                 activeTerminalScheme = id,
-                terminalFontSizeSp = json.optInt("terminalFontSizeSp").takeIf { it in 10..24 } ?: 0,
+                terminalFontSizeSp = json.optInt("terminalFontSizeSp").takeIf { it in TerminalTextSizes } ?: 0,
+                homeTerminalRows = json.optInt("homeTerminalRows", DefaultTerminalRows).coerceIn(TerminalRows),
             )
         }
     }

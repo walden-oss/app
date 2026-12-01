@@ -70,60 +70,45 @@ import local.workspace.terminal.TerminalPane
 import local.workspace.terminal.TerminalProgress
 
 @Composable
-internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceController, presetMode: Boolean = false, close: () -> Unit) {
+internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceController, close: () -> Unit) {
     var source by rememberSaveable { mutableStateOf(RootfsSource.Fedora) }
     var selectedVersion by remember(source) { mutableStateOf<String?>(null) }
-    var presetId by rememberSaveable { mutableStateOf<String?>(null) }
     var runtime by rememberSaveable { mutableStateOf(state.defaults.runtime.takeUnless { it == RuntimeMode.Auto } ?: RuntimeMode.PRoot) }
     var dropPrivileges by rememberSaveable { mutableStateOf(true) }
     var username by rememberSaveable { mutableStateOf(state.defaults.guestUsername.ifEmpty { defaultGuestUsername }) }
-    val validAccount = !dropPrivileges || validGuestUsername(username)
-    val catalog = controller.guestPresets
-    val presets = catalog.getOrDefault(emptyList())
-    val preset = if (presetMode) presets.firstOrNull { it.id == presetId } ?: presets.firstOrNull() else null
     val listing = state.rootfs
     val versions = listing.releases[source].orEmpty()
-    val selected = if (presetMode) preset?.rootfs else
-        versions.firstOrNull { it.version == selectedVersion } ?: versions.firstOrNull()
-    LaunchedEffect(source, presetMode) {
-        if (!presetMode) controller.rootfsCatalog(source)
-    }
+    val selected = versions.firstOrNull { it.version == selectedVersion } ?: versions.firstOrNull()
+    LaunchedEffect(source) { controller.rootfsCatalog(source) }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text(tr(if (presetMode) R.string.workspace_guest_preset else R.string.text_download_a_distribution)) },
+        title = { Text(tr(R.string.text_download_a_distribution)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (presetMode) {
-                    CatalogSelect(tr(R.string.workspace_guest_preset), preset, presets, { it.name }) { presetId = it.id }
-                    preset?.configuration?.recipe?.packages?.takeIf { it.isNotEmpty() }?.let { packages ->
-                        Text(packages.joinToString(", "), style = MaterialTheme.typography.bodySmall)
-                    }
-                    catalog.exceptionOrNull()?.localizedMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CatalogSelect(tr(R.string.text_distribution), source, RootfsSource.entries, { it.label }) { source = it }
-                        CatalogSelect(tr(R.string.text_version), selected, versions, { it.version }) { selectedVersion = it.version }
-                    }
-                    if (source in listing.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    listing.errors[source]?.let { error ->
-                        Row {
-                            Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
-                            IconButton(onClick = { controller.rootfsCatalog(source, refresh = true) }) {
-                                Icon(Icons.Default.Refresh, tr(R.string.text_retry))
-                            }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CatalogSelect(tr(R.string.text_distribution), source, RootfsSource.entries, { it.label }) { source = it }
+                    CatalogSelect(tr(R.string.text_version), selected, versions, { it.version }) { selectedVersion = it.version }
+                }
+                if (source in listing.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                listing.errors[source]?.let { error ->
+                    Row {
+                        Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                        IconButton(onClick = { controller.rootfsCatalog(source, refresh = true) }) {
+                            Icon(Icons.Default.Refresh, tr(R.string.text_retry))
                         }
                     }
-                    Text(tr(R.string.text_arm64_minimal_root_filesystem), style = MaterialTheme.typography.bodySmall)
                 }
+                Text(tr(R.string.text_arm64_minimal_root_filesystem), style = MaterialTheme.typography.bodySmall)
                 RuntimePicker(runtime) { runtime = it }
                 InstallAccountFields(dropPrivileges, { dropPrivileges = it }, username, { username = it })
             }
         },
         confirmButton = {
             Button(onClick = {
-                if (selected != null && controller.downloadRootfs(selected, preset, runtime, username.takeIf { dropPrivileges }.orEmpty()))
+                if (selected != null && controller.downloadRootfs(selected, null, runtime, username.takeIf { dropPrivileges }.orEmpty()))
                     close()
-            }, enabled = selected != null && validAccount && !state.importing && !state.running && listing.install == null) {
+            }, enabled = selected != null && (!dropPrivileges || validGuestUsername(username)) &&
+                !state.importing && !state.running && listing.install == null) {
                 Text(tr(R.string.text_download_and_install))
             }
         },
@@ -132,14 +117,10 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
 }
 
 @Composable
-private fun InstallAccountFields(enabled: Boolean, updateEnabled: (Boolean) -> Unit,
+internal fun InstallAccountFields(enabled: Boolean, updateEnabled: (Boolean) -> Unit,
     username: String, updateUsername: (String) -> Unit) {
     ToggleRow(tr(R.string.guest_install_account), tr(R.string.guest_install_account_detail), enabled, updateEnabled)
-    if (enabled) OutlinedTextField(username, updateUsername, Modifier.fillMaxWidth(), singleLine = true,
-        label = { Text(tr(R.string.text_linux_username)) }, isError = username.isNotEmpty() && !validGuestUsername(username),
-        supportingText = if (username.isNotEmpty() && !validGuestUsername(username)) {
-            { Text(tr(R.string.guest_username_invalid)) }
-        } else null)
+    if (enabled) GuestUsernameField(username, updateUsername)
 }
 
 @Composable

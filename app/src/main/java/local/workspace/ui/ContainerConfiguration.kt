@@ -61,9 +61,9 @@ import java.util.UUID
 
 internal data class LaunchButton(val label: String, val action: GuestAction?, val primary: Boolean, val admin: Boolean = false)
 
-internal fun launchButtons(launch: GuestLaunch) = buildList {
+internal fun launchButtons(launch: GuestLaunch, hasNonRootAccount: Boolean) = buildList {
     for (action in launch.orderedActions) add(LaunchButton(action.label, action, action.id == launch.primaryId))
-    if (launch.showUserShell) add(LaunchButton(tr(R.string.text_open_terminal), null, false))
+    if (hasNonRootAccount && launch.showUserShell) add(LaunchButton(tr(R.string.text_open_terminal), null, false))
     if (launch.showAdminShell) add(LaunchButton(tr(R.string.workspace_admin_terminal), null, false, admin = true))
 }
 
@@ -79,7 +79,7 @@ internal fun ContainerConfigurationEditor(distribution: Distribution, state: Wor
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (!distribution.chrootOnly) ChoiceGroup(ConfigurationTab.entries, tab, { tab = it }) { Text(tr(it.title)) }
         if (tab == ConfigurationTab.Launch || distribution.chrootOnly) {
-            LaunchConfiguration(configuration.launch, enabled) {
+            LaunchConfiguration(configuration.launch, distribution.hasNonRootAccount, enabled) {
                 controller.saveGuestConfiguration(distribution, configuration.copy(launch = it))
             }
         } else {
@@ -92,7 +92,7 @@ internal fun ContainerConfigurationEditor(distribution: Distribution, state: Wor
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun LaunchConfiguration(launch: GuestLaunch, enabled: Boolean, save: (GuestLaunch) -> Boolean) {
+private fun LaunchConfiguration(launch: GuestLaunch, hasNonRootAccount: Boolean, enabled: Boolean, save: (GuestLaunch) -> Boolean) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var dragOrder by remember(launch) { mutableStateOf<List<GuestAction>?>(null) }
     val ordered = (launch.copy(actions = dragOrder ?: launch.actions)).orderedActions
@@ -105,7 +105,7 @@ private fun LaunchConfiguration(launch: GuestLaunch, enabled: Boolean, save: (Gu
         return actions.toMutableList().apply { add(target, removeAt(index)) }
     }
     SettingsPanel(tr(R.string.container_config_preview)) {
-        val buttons = launchButtons(launch.copy(actions = dragOrder ?: launch.actions))
+        val buttons = launchButtons(launch.copy(actions = dragOrder ?: launch.actions), hasNonRootAccount)
         if (buttons.isEmpty()) Text(tr(R.string.container_config_no_buttons), style = MaterialTheme.typography.bodyMedium)
         else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (button in buttons) {
@@ -188,7 +188,7 @@ private fun LaunchConfiguration(launch: GuestLaunch, enabled: Boolean, save: (Gu
         }
     }
     SettingsPanel(tr(R.string.container_config_shells)) {
-        ToggleRow(tr(R.string.text_open_terminal), "", launch.showUserShell) {
+        if (hasNonRootAccount) ToggleRow(tr(R.string.text_open_terminal), "", launch.showUserShell) {
             if (enabled) save(launch.copy(showUserShell = it))
         }
         ToggleRow(tr(R.string.workspace_admin_terminal), "", launch.showAdminShell) {
@@ -207,7 +207,7 @@ private fun LaunchConfiguration(launch: GuestLaunch, enabled: Boolean, save: (Gu
     }
 }
 
-private fun GuestActionKind.label() = when (this) {
+internal fun GuestActionKind.label() = when (this) {
     GuestActionKind.Terminal -> tr(R.string.container_action_terminal)
     GuestActionKind.Wayland -> "Wayland"
 }

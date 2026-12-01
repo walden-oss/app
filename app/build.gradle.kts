@@ -29,8 +29,8 @@ android {
         applicationId = waldenPackage
         minSdk = 34
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.5.0-rc.1"
+        versionCode = 25
+        versionName = "0.5.0"
         ndk.abiFilters += "arm64-v8a"
     }
     buildFeatures {

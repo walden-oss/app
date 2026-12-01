@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,6 +82,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -504,6 +506,11 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
         LaunchedEffect(state.selected?.id, state.settingsRevision, state.running, state.importing, state.shizukuAuthorized) {
             if (!state.running && !state.importing) controller.refreshReadiness()
         }
+        val colors = MaterialTheme.colorScheme
+        val statusBackground = colors.onPrimaryContainer.copy(alpha = .10f).compositeOver(colors.primaryContainer)
+        val statusColors = ButtonDefaults.textButtonColors(containerColor = statusBackground,
+            contentColor = colors.onPrimaryContainer, disabledContainerColor = statusBackground,
+            disabledContentColor = colors.onPrimaryContainer.copy(alpha = .50f))
         WorkspaceHero(state.selected?.name ?: tr(R.string.text_run_linux),
             graphic = { SettingGlyph(SettingSection.Linux, Modifier.size(44.dp)) }) {
             if (state.selected == null) {
@@ -511,13 +518,13 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
             } else if (state.running) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FilledTonalButton(onClick = controller::stop) { Text(tr(R.string.text_stop_session)) }
-                    if (state.terminal != null) FilledTonalButton(onClick = { details = true }) {
+                    if (state.terminal != null) TextButton(onClick = { details = true }, colors = statusColors) {
                         Text(tr(R.string.workspace_check_details))
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.padding(start = 6.dp).size(18.dp))
                     }
                 }
             } else {
-                FilledTonalButton(onClick = { details = true }, enabled = !state.importing) {
+                TextButton(onClick = { details = true }, enabled = !state.importing, colors = statusColors) {
                     ReadinessGlyph(report, Modifier.size(18.dp))
                     Text(tr(readinessStatus(report)), Modifier.padding(start = 8.dp))
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, tr(R.string.workspace_check_details),
@@ -525,7 +532,7 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     val configuration = state.selected.configuration.launch
-                    for ((label, action, primary, admin) in launchButtons(configuration)) {
+                    for ((label, action, primary, admin) in launchButtons(configuration, state.selected.hasNonRootAccount)) {
                         val launch = {
                             when {
                                 action == null -> controller.start(admin = admin)
@@ -626,7 +633,7 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
         }
     }
     if (downloading) RootfsDownloadDialog(state, controller) { downloading = false }
-    if (downloadingPreset) RootfsDownloadDialog(state, controller, presetMode = true) { downloadingPreset = false }
+    if (downloadingPreset) PresetCatalogDialog(state, controller) { downloadingPreset = false }
     if (naming) RootfsImportDialog(name, state.defaults.guestUsername, close = { naming = false }) { value, username ->
         name = value
         importUsername = username
@@ -636,7 +643,8 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
     if (attaching) EditDialog(tr(R.string.text_link_existing_root_filesystem), listOf(
         EditField(tr(R.string.text_distribution_name), "Fedora"),
         EditField(tr(R.string.text_root_filesystem_path), "/data/local/fedora-chroot/rootfs", tr(R.string.text_linux_root_filesystem_under_data_local)),
-        EditField(tr(R.string.text_linux_username), "w57736e", tr(R.string.text_use_an_existing_non_root_account_chroot_only)),
+        EditField(tr(R.string.text_linux_username), "w57736e", tr(R.string.text_use_an_existing_non_root_account_chroot_only),
+            linkedAccount = true),
     ), { attaching = false }, confirmLabel = tr(R.string.text_connect)) { (label, path, user) ->
         controller.attachRootfs(label, path, user)
     }

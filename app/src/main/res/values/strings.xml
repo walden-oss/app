@@ -263,4 +263,23 @@
     <string name="guest_install_account">Start sessions as a non-root user</string>
     <string name="guest_install_account_detail">Create a Linux account and its home directory if needed.</string>
     <string name="guest_install_account_off">Non-root account creation was disabled for this container.</string>
+    <string name="preset_built_in">Built-in</string>
+    <string name="preset_repository">Repository</string>
+    <string name="preset_repository_preview">Sample presets</string>
+    <string name="preset_back_to_list">Back to presets</string>
+    <string name="preset_search">Search presets</string>
+    <string name="preset_no_matches">No matching presets</string>
+    <string name="preset_no_builtins">No built-in presets available</string>
+    <string name="preset_primary_action">Primary action</string>
+    <string name="preset_other_actions">More actions</string>
+    <string name="preset_install_summary">Installation summary</string>
+    <string name="preset_base_image">Base image download</string>
+    <string name="preset_provision_steps">Install steps</string>
+    <string name="preset_install_options">Installation options</string>
+    <string name="preset_preview_sway">A lightweight tiling desktop with keyboard-driven window management.</string>
+    <string name="preset_preview_labwc">A stacking Wayland desktop with floating windows.</string>
+    <string name="preset_preview_nvim">Open Neovim directly in the workspace terminal.</string>
+    <string name="preset_preview_plasma">Start the full Plasma desktop or open Konsole on its own.</string>
+    <string name="preset_preview_weston">A reference Wayland desktop for checking client compatibility.</string>
+    <string name="guest_username_reserved">Choose a username other than root.</string>
 </resources>

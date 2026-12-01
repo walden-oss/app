@@ -594,10 +594,8 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
         }
     }
     when (dialogue) {
-        LinuxDialog.Username -> EditDialog(tr(R.string.text_linux_username),
-            listOf(EditField(tr(R.string.text_linux_username), settings.guestUsername,
-                tr(R.string.guest_username_settings_hint))), close = { dialogue = null }) { (name) ->
-            settings.copy(guestUsername = name.trim()).validate().also(save)
+        LinuxDialog.Username -> GuestUsernameDialog(settings.guestUsername, close = { dialogue = null }) { name ->
+            save(settings.copy(guestUsername = name))
         }
         LinuxDialog.Environment -> EditDialog(tr(R.string.desktop_environment_overrides), listOf(EditField(tr(R.string.text_environment_variables),
             settings.guestEnvironment.entries.joinToString("\n") { "${it.key}=${it.value}" },
@@ -620,7 +618,7 @@ private fun DesktopEnvironmentRow(settings: Settings, onClick: () -> Unit) {
 }
 
 internal data class EditField(val label: String, val initial: String, val hint: String? = null,
-    val numeric: Boolean = false, val multiline: Boolean = false)
+    val numeric: Boolean = false, val multiline: Boolean = false, val linkedAccount: Boolean = false)
 
 @Composable
 internal fun EditDialog(title: String, fields: List<EditField>, close: () -> Unit,
@@ -633,7 +631,9 @@ internal fun EditDialog(title: String, fields: List<EditField>, close: () -> Uni
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for ((index, field) in fields.withIndex()) {
-                    OutlinedTextField(values[index], { values[index] = it; error = null }, Modifier.fillMaxWidth(),
+                    val edit: (String) -> Unit = { values[index] = it; error = null }
+                    if (field.linkedAccount) GuestUsernameField(values[index], edit, field.hint, existingAccount = true)
+                    else OutlinedTextField(values[index], edit, Modifier.fillMaxWidth(),
                         label = { Text(field.label) },
                         supportingText = field.hint?.let { hint -> { Text(hint) } },
                         keyboardOptions = if (field.numeric) KeyboardOptions(keyboardType = KeyboardType.Number)

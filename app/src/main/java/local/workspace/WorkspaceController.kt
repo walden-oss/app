@@ -913,7 +913,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         if (session?.isActive == true || state.value.importing) return
         if (desktop == null && action == null &&
             ((admin && !distribution.configuration.launch.showAdminShell) ||
-                (!admin && !distribution.configuration.launch.showUserShell))) return
+                (!admin && !distribution.canOpenUserShell))) return
         if (action != null && (action.kind != GuestActionKind.Terminal || action !in distribution.configuration.launch.actions)) return
         val terminalCommand = action?.command.takeIf { !admin && desktop == null }
         val command = if (terminalCommand == null) listOf("/bin/sh", "-i") else {

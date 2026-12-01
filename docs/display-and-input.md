@@ -22,11 +22,12 @@ imported and exported as JSON. Android `WorkspaceWayland` logs report SHM/AHB
 submission counts and timing. Use Android presentation timestamps when
 measuring displayed FPS.
 
-The **Performance overlay** under **Display** has global and per-container
-settings for its corner, opacity, graph and buffer details. It reports the
-frames Walden submits, the slowest 1% of submission intervals over five
-seconds, and Android's current display refresh rate. The desktop controls
-can turn the overlay on or off and move it for the current session.
+The **Performance overlay** under **Display and rendering** has global
+and per-container settings for its corner, opacity, background blur and
+visible metrics. Select **FPS only** for a compact submission counter.
+The 1% low uses the slowest submission intervals over the last five
+seconds. Desktop controls can adjust the overlay for the current session.
+Background blur uses Android's window compositor when the display supports it.
 
 ## Mesa builds
 
@@ -61,11 +62,11 @@ Back leaves the desktop.
 
 Pointer and trackpad modes support drag, two-finger horizontal and vertical
 scroll, two-finger right click, three-finger middle click and a three-finger
-down swipe for desktop controls. Drag the floating gear to move it. Tap
+down swipe for desktop controls. Drag the floating more-actions button to move it. Tap
 it to open the controls on that side of the display, including the on-screen
 keyboard, shortcut keys and the performance overlay. A mouse can use pointer
 capture. Settings include pointer speed and axes, scroll inversion,
-stylus-as-mouse and the gear's initial position and idle opacity.
+stylus-as-mouse and the button's initial position and idle opacity.
 
 The built-in terminal renders 256 colors, accepts compatible Kitty
 keyboard sequences and supports OSC 11 for its background and OSC 9;4 for
@@ -75,9 +76,12 @@ the current session and captures keyboard input. Android Back or a shell exit
 returns to the workspace. The first tap on the embedded terminal captures
 keyboard input. Further taps reach terminal applications that have enabled
 mouse reporting. Tapping outside releases keyboard input.
-Without a typing keyboard, interactive terminals keep a shortcut strip
-visible. The keyboard button opens or hides the Android IME. Ctrl and Alt
-apply to the next key, and swiping the strip reveals additional keys.
+The shortcut strip is available in the embedded and fullscreen terminal.
+By default it appears when no external typing keyboard is connected.
+In **Keyboard and touch → Terminal shortcuts**, set its visibility, reorder
+the keys, and set each key's label, tap and long-press actions. The keyboard
+button opens or hides the Android IME. Modifier-only shortcuts apply to the
+next key, and swiping the strip reveals additional keys.
 
 Pinch with two fingers to change text size in either the terminal or a log.
 **Remember zoom level** saves the final size for interactive terminals.

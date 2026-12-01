@@ -22,6 +22,7 @@ internal data class Appearance(
     val terminalFontSizeSp: Int = 0,
     val homeTerminalHeightPercent: Int = DefaultTerminalHeightPercent,
     val rememberTerminalZoom: Boolean = false,
+    val terminalShortcuts: TerminalShortcutPreferences = TerminalShortcutPreferences(),
 ) {
     fun withTerminalFont(id: String): Appearance =
         if (id in terminalFonts || terminalFonts.size >= MaxTerminalFonts) this
@@ -47,6 +48,7 @@ internal data class Appearance(
         .put("terminalFontSizeSp", terminalFontSizeSp)
         .put("homeTerminalHeightPercent", homeTerminalHeightPercent)
         .put("rememberTerminalZoom", rememberTerminalZoom)
+        .put("terminalShortcuts", terminalShortcuts.encode())
 
     companion object {
         const val DefaultTerminalHeightPercent = 45
@@ -97,6 +99,7 @@ internal data class Appearance(
                 terminalFontSizeSp = json.optInt("terminalFontSizeSp").takeIf { it in TerminalTextSizes } ?: 0,
                 homeTerminalHeightPercent = json.optInt("homeTerminalHeightPercent", previousHeight).coerceIn(TerminalHeightPercent),
                 rememberTerminalZoom = json.optBoolean("rememberTerminalZoom"),
+                terminalShortcuts = TerminalShortcutPreferences.decode(json.optJSONObject("terminalShortcuts")),
             )
         }
     }

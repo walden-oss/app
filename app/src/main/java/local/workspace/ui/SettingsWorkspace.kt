@@ -85,7 +85,7 @@ import local.workspace.model.TouchMode
 import local.workspace.model.DesktopOrientation
 import local.workspace.model.PointerAxes
 import local.workspace.model.ToolbarEdge
-import local.workspace.model.StatisticsPosition
+import local.workspace.model.StatisticsPreferences
 import local.workspace.input.DesktopKeyService
 
 @Serializable
@@ -104,6 +104,7 @@ internal enum class SettingSection(private val titleId: Int, private val summary
 @Serializable
 internal enum class SettingDetail(private val titleId: Int) {
     Keyboard(R.string.text_keyboard_mapping),
+    TerminalShortcuts(R.string.terminal_shortcuts_title),
     Mesa(R.string.text_mesa_driver_file),
     Configuration(R.string.container_config_title);
 
@@ -144,6 +145,9 @@ internal fun SettingsWorkspace(
                     item {
                         when {
                             detail == SettingDetail.Keyboard -> KeyboardEditor(settings, save)
+                            detail == SettingDetail.TerminalShortcuts -> TerminalShortcutEditor(state.appearance.terminalShortcuts) {
+                                controller.saveAppearance(state.appearance.copy(terminalShortcuts = it))
+                            }
                             detail == SettingDetail.Mesa -> DriverSettings(state, controller, settings, distribution, save)
                             detail == SettingDetail.Configuration && distribution != null -> ContainerConfigurationEditor(distribution, state, controller)
                             active != null -> SettingsDetail(state, controller, settings, runtime, distribution, active,
@@ -251,7 +255,9 @@ private fun SettingsDetail(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         when (section) {
             SettingSection.Display -> DisplaySettings(settings, save)
-            SettingSection.Input -> InputSettings(settings, save, distribution == null) { onDetail(SettingDetail.Keyboard) }
+            SettingSection.Input -> InputSettings(settings, save, distribution == null,
+                keyboard = { onDetail(SettingDetail.Keyboard) },
+                terminalShortcuts = { onDetail(SettingDetail.TerminalShortcuts) })
             SettingSection.Linux -> {
                 LinuxSettings(settings, runtime, distribution, controller,
                     state.drivers.installed.firstOrNull { it.id == settings.mesaPackage }?.label, save,
@@ -310,22 +316,11 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
     }
     if (settings.display != DisplayPath.Headless) {
         val stats = settings.desktop.statistics
-        fun update(options: local.workspace.model.StatisticsPreferences) =
+        fun update(options: StatisticsPreferences) =
             save(settings.copy(desktop = settings.desktop.copy(statistics = options)))
         SettingsPanel(tr(R.string.stats_overlay)) {
             ToggleRow(tr(R.string.stats_show_overlay), tr(R.string.stats_explanation), stats.enabled) { update(stats.copy(enabled = it)) }
-            if (stats.enabled) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CatalogSelect(tr(R.string.text_position), stats.position, StatisticsPosition.entries, { it.label }) {
-                        update(stats.copy(position = it))
-                    }
-                    CatalogSelect(tr(R.string.text_opacity), stats.opacity, listOf(35, 55, 70, 85, 100), { "$it%" }) {
-                        update(stats.copy(opacity = it))
-                    }
-                }
-                ToggleRow(tr(R.string.stats_history), "", stats.graph) { update(stats.copy(graph = it)) }
-                ToggleRow(tr(R.string.stats_details), "", stats.details) { update(stats.copy(details = it)) }
-            }
+            if (stats.enabled) StatisticsControls(stats, ::update, preview = true)
         }
     }
     SettingsPanel(tr(R.string.text_display_behavior)) {
@@ -464,7 +459,8 @@ private fun DisplayPreview(size: Pair<Int, Int>, refreshHz: Int, native: Boolean
 }
 
 @Composable
-private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: Boolean, keyboard: () -> Unit) {
+private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: Boolean,
+    keyboard: () -> Unit, terminalShortcuts: () -> Unit) {
     val count = settings.keyMap.size + settings.androidKeyMap.size
     val input = settings.desktop
     val saveInput: (local.workspace.model.DesktopPreferences) -> Unit = { save(settings.copy(desktop = it)) }
@@ -480,6 +476,9 @@ private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: 
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
         }
+    }
+    if (global) SettingsPanel(tr(R.string.terminal_shortcuts_section)) {
+        SettingAction(tr(R.string.terminal_shortcuts_title), tr(R.string.terminal_shortcuts_summary), onClick = terminalShortcuts)
     }
     SettingsPanel(tr(R.string.text_touch_mode)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

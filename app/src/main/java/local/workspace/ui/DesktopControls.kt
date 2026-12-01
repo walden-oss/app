@@ -26,7 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -59,7 +59,6 @@ import kotlinx.coroutines.delay
 import local.workspace.R
 import local.workspace.display.DesktopInputPort
 import local.workspace.model.DesktopPreferences
-import local.workspace.model.StatisticsPosition
 import local.workspace.model.StatisticsPreferences
 import local.workspace.model.ToolbarEdge
 import local.workspace.terminal.TerminalKeyboardGlyph
@@ -122,7 +121,7 @@ internal fun DesktopControlOverlay(
                 }.semantics { contentDescription = title },
             shape = RoundedCornerShape(17.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 4.dp) {
-            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Settings, null, Modifier.size(22.dp)) }
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.MoreVert, null, Modifier.size(22.dp)) }
         }
         val panelWidth = (maxWidth - 42.dp).coerceIn(150.dp, 302.dp)
         val panelHeight = maxHeight
@@ -153,8 +152,7 @@ internal fun DesktopControlOverlay(
                         ToggleRow(tr(R.string.stats_overlay), "", statistics.enabled) {
                             setStatistics(statistics.copy(enabled = it))
                         }
-                        if (statistics.enabled) CatalogSelect(tr(R.string.text_position), statistics.position,
-                            StatisticsPosition.entries, { it.label }) { setStatistics(statistics.copy(position = it)) }
+                        if (statistics.enabled) StatisticsControls(statistics, setStatistics, preview = false)
                     }
                     TextButton(onClick = close) { Text(tr(R.string.text_end_desktop), color = MaterialTheme.colorScheme.error) }
                 }

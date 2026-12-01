@@ -211,7 +211,7 @@ public:
     void forget(Surface& surface);
     void frame();
     void stats();
-    void set_telemetry(bool enabled);
+    void set_telemetry(bool enabled, bool track_low);
     void publish_telemetry();
     void input(Input input);
     void change_output(Input& output);
@@ -622,20 +622,21 @@ void Host::stats() {
     wl_event_source_timer_update(stats_source, stats_seconds * 1000);
 }
 
-void Host::set_telemetry(bool enabled) {
-    if (enabled == static_cast<bool>(telemetry) || !frame_stats) return;
-    if (enabled) {
+void Host::set_telemetry(bool enabled, bool track_low) {
+    if (!frame_stats) return;
+    if (enabled && !telemetry) {
         telemetry_source = wl_event_loop_add_timer(loop, [](void* data) {
             static_cast<Host*>(data)->publish_telemetry(); return 0;
         }, this);
         if (!telemetry_source) return;
         telemetry = std::make_unique<FrameTelemetry>(Clock::now());
         wl_event_source_timer_update(telemetry_source, 1000);
-    } else {
+    } else if (!enabled && telemetry) {
         wl_event_source_remove(telemetry_source);
         telemetry_source = nullptr;
         telemetry.reset();
     }
+    if (telemetry) telemetry->track_low(track_low);
 }
 
 void Host::publish_telemetry() {
@@ -647,7 +648,7 @@ void Host::publish_telemetry() {
 
 void Host::input(Input event) {
     if (event.type == Input::Stop) { wl_display_terminate(display); return; }
-    if (event.type == Input::Telemetry) { set_telemetry(event.action != 0); return; }
+    if (event.type == Input::Telemetry) { set_telemetry(event.action != 0, event.code != 0); return; }
     if (event.type == Input::Output) {
         change_output(event);
         if (event.detached) event.detached->set_value();
@@ -897,10 +898,11 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_display_DesktopSurface_collectFrameStats(JNIEnv* env, jobject self, jboolean enabled) {
+Java_local_workspace_display_DesktopSurface_collectFrameStats(JNIEnv* env, jobject self,
+    jboolean enabled, jboolean track_low) {
     std::lock_guard lock(active_mutex);
     if (active && env->IsSameObject(self, active_owner))
-        active->enqueue({Input::Telemetry, enabled ? 1 : 0, 0, 0, 0});
+        active->enqueue({Input::Telemetry, enabled ? 1 : 0, track_low ? 1 : 0, 0, 0});
 }
 
 extern "C" JNIEXPORT void JNICALL

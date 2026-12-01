@@ -58,7 +58,7 @@ private class DesktopSurface(private val onFirstFrame: () -> Unit,
     external fun updateOutput(surface: Surface?, width: Int, height: Int, viewWidth: Int, viewHeight: Int)
     external fun event(type: Int, action: Int, code: Int, x: Double, y: Double)
     external fun editText(utf8: ByteArray, preedit: Boolean): Boolean
-    external fun collectFrameStats(enabled: Boolean)
+    external fun collectFrameStats(enabled: Boolean, trackLow: Boolean)
 
     companion object {
         const val STOP = 0
@@ -107,7 +107,7 @@ internal class DesktopInputPort {
 
 @Composable
 internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onToolbarToggle: () -> Unit,
-    collectStats: Boolean, onStats: (FrameStatistics) -> Unit, onReady: () -> Unit,
+    collectStats: Boolean, trackLow: Boolean, onStats: (FrameStatistics) -> Unit, onReady: () -> Unit,
     onFirstFrame: () -> Unit, onEnd: (String) -> Unit) {
     val settings = session.settings
     val guestSize = desktopGeometry(settings).resolve(settings)
@@ -149,6 +149,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             private val ui = Handler(Looper.getMainLooper())
             private var running = false
             private var collectingStats = false
+            private var trackingLow = false
             private var surfaceAvailable = false
             private var requestedResolution = guestSize
             private var resolution = guestSize
@@ -219,13 +220,14 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 }
             }
 
-            fun setStatsEnabled(enabled: Boolean) {
-                if (collectingStats == enabled) return
+            fun setStatsEnabled(enabled: Boolean, low: Boolean) {
+                if (collectingStats == enabled && trackingLow == low) return
                 collectingStats = enabled
+                trackingLow = low
                 applyStatsSetting()
             }
 
-            private fun applyStatsSetting() = host.collectFrameStats(collectingStats)
+            private fun applyStatsSetting() = host.collectFrameStats(collectingStats, trackingLow)
 
             private fun scheduleOutput() {
                 ui.removeCallbacks(resizeOutput)
@@ -480,7 +482,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
         }
       }, modifier = surfaceSize, update = {
           it.setResolution(guestSize)
-          it.setStatsEnabled(collectStats)
+          it.setStatsEnabled(collectStats, collectStats && trackLow)
       })
     }
 }

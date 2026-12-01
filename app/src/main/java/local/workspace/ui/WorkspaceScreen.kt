@@ -118,6 +118,8 @@ import local.workspace.input.rememberExternalTypingKeyboard
 import local.workspace.model.DesktopBackAction
 import local.workspace.model.DisplayPath
 import local.workspace.model.Distribution
+import local.workspace.model.StatisticsMetric
+import local.workspace.model.TerminalShortcut
 import local.workspace.preset.GuestAction
 import local.workspace.preset.GuestActionKind
 import local.workspace.runtime.DesktopSession
@@ -128,6 +130,12 @@ import local.workspace.terminal.rememberTerminalHistory
 import local.workspace.terminal.terminalTouchKeysHeight
 
 private val pageVerticalPadding = 20.dp
+
+private data class HomeTerminalInput(
+    val touchKeys: List<TerminalShortcut>?,
+    val autoKeyboard: Boolean,
+    val persistZoom: (Int) -> Unit,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,19 +155,23 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             (currentRoute == WorkspaceTab.Home || currentRoute is FullscreenTerminal) },
     )
     val homeTerminal = sessionTerminal ?: history
-    val touchOnly = !rememberExternalTypingKeyboard()
-    val homeMinimumHeight = if (touchOnly && state.running && sessionTerminal?.interactive == true) {
+    val keyboardConnected = rememberExternalTypingKeyboard()
+    val shortcuts = state.appearance.terminalShortcuts
+    val touchKeys = shortcuts.keys.takeIf { shortcuts.mode.visible(keyboardConnected) }
+    val homeMinimumHeight = if (touchKeys != null && state.running && sessionTerminal?.interactive == true) {
         val fontSize = LocalTerminalFontSize.current
         terminalTouchKeysHeight + 30.dp + with(LocalDensity.current) { fontSize.toPx().toDp() * 1.35f }
     } else 0.dp
     var homeTerminalFocused by remember(homeTerminal) { mutableStateOf(false) }
     val interfaceSize = MaterialTheme.typography.bodyMedium.fontSize.value.roundToInt()
-    val persistZoom = { size: Int -> controller.rememberTerminalZoom(size, interfaceSize) }
+    val terminalInput = HomeTerminalInput(touchKeys, !keyboardConnected) { size ->
+        controller.rememberTerminalZoom(size, interfaceSize)
+    }
     val homeTerminalPane = remember(homeTerminal) {
-        movableContentOf<Boolean, Dp, (() -> Unit)?, Pair<(Int) -> Unit, Boolean>> { fullscreen, height, toggle, terminalOptions ->
+        movableContentOf<Boolean, Dp, (() -> Unit)?, HomeTerminalInput> { fullscreen, height, toggle, input ->
             if (homeTerminal != null) TerminalPane(homeTerminal, height = height,
-                fullscreen = fullscreen, toggleFullscreen = toggle, persistZoom = terminalOptions.first,
-                touchKeys = terminalOptions.second,
+                fullscreen = fullscreen, toggleFullscreen = toggle, persistZoom = input.persistZoom,
+                touchKeys = input.touchKeys, autoKeyboard = input.autoKeyboard,
                 onFocusChanged = { homeTerminalFocused = it && !fullscreen })
         }
     }
@@ -251,7 +263,8 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         val collectStats = stats.enabled && visibleOutput && !inPictureInPicture
         Box(Modifier.fillMaxSize()) {
             DesktopOutput(current, input, { expandControls(!controlsOpen) }, collectStats = collectStats,
-                onStats = { readings.value = FrameSample.append(readings.value, it, stats.graph) }, onReady = {
+                trackLow = StatisticsMetric.Low in stats,
+                onStats = { readings.value = FrameSample.append(readings.value, it, StatisticsMetric.Graph in stats) }, onReady = {
                 controller.startDesktop(current)
                 started = true
             }, onFirstFrame = {
@@ -274,8 +287,9 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 }
             }
             if (!inPictureInPicture) {
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) {
-                    if (collectStats) FrameStatisticsOverlay(stats, readings, Modifier.align(stats.position.alignment))
+                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(desktopOverlayMargin)) {
+                    if (collectStats) FrameStatisticsOverlay(stats, readings,
+                        Modifier.align(stats.position.alignment), allowBlur = !controlsOpen)
                     DesktopControlOverlay(input, options, controlsOpen, expandControls, visibleOutput, stats, { settings ->
                         if (stats.enabled != settings.enabled) readings.value = null
                         stats = settings
@@ -328,7 +342,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             is FullscreenTerminal -> {
                 val active = navigation.current == route && fullscreenAllowed
                 if (homeTerminal != null) FullscreenTerminalSurface(homeTerminal, active) {
-                    if (active) homeTerminalPane(true, 0.dp, null, persistZoom to touchOnly)
+                    if (active) homeTerminalPane(true, 0.dp, null, terminalInput)
                 }
             }
             else -> WorkspacePage(
@@ -356,7 +370,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                                 {
                                     homeTerminalPane(false, terminalHeight, {
                                         navigation.push(FullscreenTerminal(session = state.running && state.terminal === homeTerminal))
-                                    }, persistZoom to touchOnly)
+                                    }, terminalInput)
                                 }
                             }
                             preview != null -> { { TerminalPane(preview, terminalHeight) } }

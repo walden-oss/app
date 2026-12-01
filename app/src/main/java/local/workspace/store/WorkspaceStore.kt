@@ -15,6 +15,7 @@ import local.workspace.model.defaultGuestUsername
 import local.workspace.model.validGuestUsername
 import local.workspace.model.GuestArchitecture
 import local.workspace.model.Settings
+import local.workspace.model.StatisticsPreferences
 import local.workspace.model.RuntimeMode
 import local.workspace.preset.GuestConfiguration
 import local.workspace.preset.GuestPreset
@@ -129,6 +130,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
             return JSONObject(settingsFile.readFully().toString(Charsets.UTF_8)).apply {
                 fun migrateDesktop(settings: JSONObject?) {
                     val desktop = settings?.optJSONObject("desktop") ?: return
+                    StatisticsPreferences.migrateDetails(desktop)
                     if (desktop.has("backShowsKeyboard")) {
                         if (!desktop.has("backAction"))
                             desktop.put("backAction", if (desktop.optBoolean("backShowsKeyboard")) "Keyboard" else "Backspace")
@@ -148,10 +150,11 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
 
     fun settings(distribution: Distribution? = null): Settings {
         val record = settingsRecord()
+        val defaults = Settings.decode(record)
         val override = distribution?.let { overrides(record).optJSONObject(it.id) }
-        if (override == null) return Settings.decode(record)
-        val effective = merge(record, override)
-        effective.put("runtime", record.optString("runtime", RuntimeMode.Auto.name))
+        if (override == null) return defaults
+        val effective = merge(defaults.encode(), override)
+        effective.put("runtime", defaults.runtime.name)
         return Settings.decode(effective)
     }
 

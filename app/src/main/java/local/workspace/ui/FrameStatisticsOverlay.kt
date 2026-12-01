@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import local.workspace.R
 import local.workspace.display.FrameStatistics
 import local.workspace.model.StatisticsPosition
+import local.workspace.model.StatisticsMetric
 import local.workspace.model.StatisticsPreferences
 import local.workspace.tr
 
@@ -40,29 +42,60 @@ internal val StatisticsPosition.alignment: Alignment
     }
 
 @Composable
-internal fun FrameStatisticsOverlay(options: StatisticsPreferences, readings: State<FrameSample?>, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    val sample = readings.value
-    val reading = sample?.reading
-    Column(modifier.widthIn(max = 224.dp)
-        .background(colors.surfaceContainerHigh.copy(alpha = options.opacity / 100f), RoundedCornerShape(18.dp))
-        .padding(horizontal = 13.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            StatisticsValue(reading?.submittedFps, tr(R.string.stats_submitted_fps))
-            StatisticsValue(reading?.onePercentLow?.takeIf { it > 0 }, tr(R.string.stats_one_percent_low))
+internal fun FrameStatisticsOverlay(options: StatisticsPreferences, readings: State<FrameSample?>,
+    modifier: Modifier, allowBlur: Boolean) {
+    val drawBlur = options.blurDp > 0 && options.opacity < 100 && allowBlur && rememberWindowBlurAvailable()
+    if (drawBlur) {
+        StatisticsBlurWindow(options) {
+            FrameStatisticsCard(options, readings.value, background = false)
         }
-        if (options.graph) {
+    } else {
+        FrameStatisticsCard(options, readings.value, modifier)
+    }
+}
+
+@Composable
+internal fun FrameStatisticsCard(options: StatisticsPreferences, sample: FrameSample?,
+    modifier: Modifier = Modifier, background: Boolean = true) {
+    val colors = MaterialTheme.colorScheme
+    val reading = sample?.reading
+    val panel = if (background) Modifier.background(colors.surfaceContainerHigh.copy(alpha = options.opacity / 100f),
+        RoundedCornerShape(statisticsCorner)) else Modifier
+    Column(modifier.widthIn(max = 224.dp).then(panel)
+        .padding(horizontal = 13.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        when {
+            options.metrics == setOf(StatisticsMetric.Fps) -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatisticsNumber(reading?.submittedFps)
+                    StatisticsLabel(tr(R.string.stats_metric_fps))
+                }
+            }
+            StatisticsMetric.Fps in options || StatisticsMetric.Low in options ->
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (StatisticsMetric.Fps in options)
+                        StatisticsValue(reading?.submittedFps, tr(R.string.stats_submitted_fps))
+                    if (StatisticsMetric.Low in options)
+                        StatisticsValue(reading?.onePercentLow?.takeIf { it > 0 }, tr(R.string.stats_one_percent_low))
+                }
+        }
+        if (StatisticsMetric.Graph in options) {
             val label = tr(R.string.stats_history)
             FrameHistory(sample?.history.orEmpty(), reading?.refreshHz, colors.primary,
                 Modifier.fillMaxWidth().height(26.dp).semantics { contentDescription = label })
         }
-        if (options.details && reading != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatisticsLabel(tr(R.string.stats_dimensions, reading.width, reading.height))
-                reading.refreshHz?.let { StatisticsLabel(tr(R.string.stats_hz, it)) }
+        if (reading != null && options.metrics.any(StatisticsMetric::detail)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (StatisticsMetric.Resolution in options)
+                    StatisticsLabel(tr(R.string.stats_dimensions, reading.width, reading.height))
+                if (StatisticsMetric.Refresh in options)
+                    reading.refreshHz?.let { StatisticsLabel(tr(R.string.stats_hz, it)) }
+                if (StatisticsMetric.Submission in options)
+                    StatisticsLabel(tr(R.string.stats_submit_only, reading.submitMillis))
+                if (StatisticsMetric.Superseded in options)
+                    StatisticsLabel(tr(R.string.stats_superseded_only, reading.superseded))
             }
-            StatisticsLabel(tr(R.string.stats_transports, reading.shmFrames, reading.ahbFrames))
-            StatisticsLabel(tr(R.string.stats_submit_cost, reading.submitMillis, reading.superseded))
+            if (StatisticsMetric.Buffers in options)
+                StatisticsLabel(tr(R.string.stats_transports, reading.shmFrames, reading.ahbFrames))
         }
     }
 }
@@ -82,10 +115,15 @@ internal data class FrameSample(val reading: FrameStatistics, val history: List<
 @Composable
 private fun StatisticsValue(value: Float?, label: String) {
     Column {
-        Text(value?.let { tr(R.string.stats_decimal, it) } ?: "–", style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Monospace, maxLines = 1)
+        StatisticsNumber(value)
         StatisticsLabel(label)
     }
+}
+
+@Composable
+private fun StatisticsNumber(value: Float?) {
+    Text(value?.let { tr(R.string.stats_decimal, it) } ?: "–", style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Monospace, maxLines = 1)
 }
 
 @Composable

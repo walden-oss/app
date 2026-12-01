@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -26,7 +27,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.height
@@ -78,6 +81,7 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -134,12 +138,14 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
     val homeScroll = rememberLazyListState()
     val history = rememberTerminalHistory(state.logs.takeIf { page == Page.Home && state.terminal == null && it.isNotEmpty() })
     val homeTerminal = state.terminal ?: history
+    var homeTerminalCaptured by remember(homeTerminal) { mutableStateOf(false) }
     val interfaceSize = MaterialTheme.typography.bodyMedium.fontSize.value.roundToInt()
     val persistZoom = { size: Int -> controller.rememberTerminalZoom(size, interfaceSize) }
     val homeTerminalPane = remember(homeTerminal) {
         movableContentOf<Boolean, Dp, (() -> Unit)?, (Int) -> Unit> { fullscreen, height, toggle, saveZoom ->
             if (homeTerminal != null) TerminalPane(homeTerminal, height = height,
-                fullscreen = fullscreen, toggleFullscreen = toggle, persistZoom = saveZoom)
+                fullscreen = fullscreen, toggleFullscreen = toggle, persistZoom = saveZoom,
+                onCaptureChanged = { homeTerminalCaptured = it && !fullscreen })
         }
     }
     val fullscreenAllowed = when (terminalFullscreen) {
@@ -313,6 +319,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         fun navigate(destination: Page) {
             notices.currentSnackbarData?.dismiss()
             if (page != destination || destination == Page.Containers) {
+                homeTerminalCaptured = false
                 section = null
                 settingDetail = null
                 configuredContainer = null
@@ -348,7 +355,8 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 }
             },
         ) { inset ->
-            Row(Modifier.fillMaxSize().padding(inset)) {
+            val workspaceInsets = Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset)
+            Row(if (page == Page.Home) workspaceInsets.imePadding() else workspaceInsets) {
                 if (expanded) NavigationRail(Modifier.fillMaxHeight()) {
                     Page.entries.forEach { item ->
                         NavigationRailItem(page == item, { navigate(item) }, { Icon(item.icon, null) },
@@ -357,6 +365,17 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                     val homeViewportHeight = (maxHeight - pageVerticalPadding * 2).coerceAtLeast(0.dp)
+                    if (page == Page.Home && homeTerminalCaptured) {
+                        LaunchedEffect(homeTerminal, homeViewportHeight) {
+                            withFrameNanos { }
+                            val layout = homeScroll.layoutInfo
+                            val last = layout.visibleItemsInfo.lastOrNull()
+                            if (last != null && last.index == layout.totalItemsCount - 1) {
+                                val hidden = last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset
+                                if (hidden > 0) homeScroll.animateScrollBy(hidden.toFloat())
+                            }
+                        }
+                    }
                     if (settingsOpen) {
                         SettingsWorkspace(state, controller, distribution, section, settingDetail, settingsTwoPane, homeViewportHeight,
                             onSection = { section = it; settingDetail = null },

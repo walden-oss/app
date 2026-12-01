@@ -31,6 +31,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -118,15 +120,21 @@ internal fun TerminalPane(
     toggleFullscreen: (() -> Unit)? = null,
     persistZoom: ((Int) -> Unit)? = null,
     roundCorners: Boolean = !fullscreen,
+    onCaptureChanged: ((Boolean) -> Unit)? = null,
 ) {
     val revision by terminal.revision.collectAsState()
     val focusColor = MaterialTheme.colorScheme.primary.toArgb()
     val typeface = LocalTerminalTypeface.current
     val palette = LocalTerminalPalette.current
+    val fullscreenBackground = if (fullscreen) {
+        val override = remember(terminal, revision) { terminal.backgroundOverride() }
+        Color(if (override == 0) palette.background else override)
+    } else null
     val density = LocalDensity.current
     val baseSize = LocalTerminalFontSize.current.value.roundToInt()
     var temporarySize by remember(terminal, baseSize) { mutableStateOf<Int?>(null) }
     val zoomSave by rememberUpdatedState(persistZoom)
+    val captureListener by rememberUpdatedState(onCaptureChanged)
     val zoomChanged by rememberUpdatedState<(Int, Boolean) -> Unit>({ size, finished ->
         temporarySize = size.takeUnless { it == baseSize }
         if (finished && terminal.interactive) zoomSave?.invoke(size)
@@ -142,15 +150,18 @@ internal fun TerminalPane(
         }
     }
     key(terminal) {
-        Column(if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+        Column(if (fullscreenBackground != null) Modifier.fillMaxSize().background(fullscreenBackground)
+            else Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (showProgress) TerminalProgress(terminal, reserveSpace = fullscreen)
+            if (showProgress) TerminalProgress(terminal, reserveSpace = fullscreen,
+                trackColor = fullscreenBackground ?: ProgressIndicatorDefaults.linearTrackColor)
             val viewport = if (fullscreen) Modifier.weight(1f) else Modifier.height(height)
             Box(viewport.fillMaxWidth()) {
                 AndroidView(factory = { context ->
                     TerminalView(context, terminal, zoom = { size, finished -> zoomChanged(size, finished) }) {
                         lastCapture = it
                         captureChange = it
+                        captureListener?.invoke(it)
                     }
                 }, modifier = Modifier.matchParentSize(),
                     update = { it.update(revision, focusColor, typeface, palette, textSize, sizeSp, fullscreen, roundCorners) })
@@ -225,18 +236,20 @@ internal fun TerminalProgress(
     terminal: TerminalBuffer,
     indeterminateWhenIdle: Boolean = false,
     reserveSpace: Boolean = false,
+    trackColor: Color = ProgressIndicatorDefaults.linearTrackColor,
 ) {
     val progress by terminal.progress.collectAsState()
     val status = progress shr 8
     val track = Modifier.fillMaxWidth().height(4.dp)
-    if (status == 3 || (status == 0 && indeterminateWhenIdle)) LinearProgressIndicator(track)
+    if (status == 3 || (status == 0 && indeterminateWhenIdle)) LinearProgressIndicator(track, trackColor = trackColor)
     else if (status != 0) {
         val color = when (status) {
             2 -> MaterialTheme.colorScheme.error
             4 -> MaterialTheme.colorScheme.tertiary
             else -> MaterialTheme.colorScheme.primary
         }
-        LinearProgressIndicator(progress = { (progress and 255) / 100f }, modifier = track, color = color)
+        LinearProgressIndicator(progress = { (progress and 255) / 100f }, modifier = track, color = color,
+            trackColor = trackColor)
     } else if (reserveSpace) Spacer(track)
 }
 

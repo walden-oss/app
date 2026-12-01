@@ -1,6 +1,7 @@
 package local.workspace.store
 
 import local.workspace.model.RuntimeMode
+import local.workspace.model.validGuestUsername
 import local.workspace.preset.GuestConfiguration
 import local.workspace.preset.GuestPreset
 import org.json.JSONObject
@@ -36,13 +37,16 @@ internal data class RootfsInstall(
     val retiredStorageId: String? = null,
     val expectedDistro: String? = image.remote?.distroId,
     val generation: String = UUID.randomUUID().toString(),
+    val guestUsername: String? = null,
 ) {
+    init { require(guestUsername.isNullOrEmpty() || validGuestUsername(guestUsername)) }
+
     val logicalId get() = targetId ?: generation
 
     fun encode() = JSONObject().put("schema", 1).put("generation", generation).put("name", name)
         .put("image", image.encode()).put("configuration", configuration.encode()).put("runtime", runtimePin?.name)
         .put("targetId", targetId)
-        .put("retiredStorageId", retiredStorageId).put("expectedDistro", expectedDistro)
+        .put("retiredStorageId", retiredStorageId).put("expectedDistro", expectedDistro).put("guestUsername", guestUsername)
 
     companion object {
         fun decode(json: JSONObject): RootfsInstall {
@@ -53,7 +57,7 @@ internal data class RootfsInstall(
             return RootfsInstall(name, RootfsImage.decode(json.getJSONObject("image")), configuration,
                 json.optString("runtime").takeIf(String::isNotEmpty)?.let(RuntimeMode::valueOf), json.optString("targetId").ifEmpty { null },
                 json.optString("retiredStorageId").ifEmpty { null }, json.optString("expectedDistro").ifEmpty { null },
-                json.getString("generation"))
+                json.getString("generation"), json.optString("guestUsername").takeUnless { json.isNull("guestUsername") })
         }
     }
 }

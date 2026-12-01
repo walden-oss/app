@@ -32,6 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -61,6 +62,8 @@ import androidx.compose.ui.unit.Dp
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
 import local.workspace.model.RuntimeMode
+import local.workspace.model.defaultGuestUsername
+import local.workspace.model.validGuestUsername
 import local.workspace.store.RootfsSource
 import local.workspace.terminal.TerminalBuffer
 import local.workspace.terminal.TerminalPane
@@ -72,6 +75,9 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
     var selectedVersion by remember(source) { mutableStateOf<String?>(null) }
     var presetId by rememberSaveable { mutableStateOf<String?>(null) }
     var runtime by rememberSaveable { mutableStateOf(state.defaults.runtime.takeUnless { it == RuntimeMode.Auto } ?: RuntimeMode.PRoot) }
+    var dropPrivileges by rememberSaveable { mutableStateOf(true) }
+    var username by rememberSaveable { mutableStateOf(state.defaults.guestUsername.ifEmpty { defaultGuestUsername }) }
+    val validAccount = !dropPrivileges || validGuestUsername(username)
     val catalog = controller.guestPresets
     val presets = catalog.getOrDefault(emptyList())
     val preset = if (presetMode) presets.firstOrNull { it.id == presetId } ?: presets.firstOrNull() else null
@@ -86,7 +92,7 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
         onDismissRequest = close,
         title = { Text(tr(if (presetMode) R.string.workspace_guest_preset else R.string.text_download_a_distribution)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (presetMode) {
                     CatalogSelect(tr(R.string.workspace_guest_preset), preset, presets, { it.name }) { presetId = it.id }
                     preset?.configuration?.recipe?.packages?.takeIf { it.isNotEmpty() }?.let { packages ->
@@ -110,15 +116,55 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
                     Text(tr(R.string.text_arm64_minimal_root_filesystem), style = MaterialTheme.typography.bodySmall)
                 }
                 RuntimePicker(runtime) { runtime = it }
+                InstallAccountFields(dropPrivileges, { dropPrivileges = it }, username, { username = it })
             }
         },
         confirmButton = {
-            Button(onClick = { if (selected != null && controller.downloadRootfs(selected, preset, runtime)) close() },
-                enabled = selected != null && !state.importing && !state.running && listing.install == null) {
+            Button(onClick = {
+                if (selected != null && controller.downloadRootfs(selected, preset, runtime, username.takeIf { dropPrivileges }.orEmpty()))
+                    close()
+            }, enabled = selected != null && validAccount && !state.importing && !state.running && listing.install == null) {
                 Text(tr(R.string.text_download_and_install))
             }
         },
         dismissButton = { TextButton(onClick = close) { Text(tr(R.string.workspace_close)) } },
+    )
+}
+
+@Composable
+private fun InstallAccountFields(enabled: Boolean, updateEnabled: (Boolean) -> Unit,
+    username: String, updateUsername: (String) -> Unit) {
+    ToggleRow(tr(R.string.guest_install_account), tr(R.string.guest_install_account_detail), enabled, updateEnabled)
+    if (enabled) OutlinedTextField(username, updateUsername, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(tr(R.string.text_linux_username)) }, isError = username.isNotEmpty() && !validGuestUsername(username),
+        supportingText = if (username.isNotEmpty() && !validGuestUsername(username)) {
+            { Text(tr(R.string.guest_username_invalid)) }
+        } else null)
+}
+
+@Composable
+internal fun RootfsImportDialog(initialName: String, defaultUsername: String, close: () -> Unit, choose: (String, String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(initialName) }
+    var dropPrivileges by rememberSaveable { mutableStateOf(true) }
+    var username by rememberSaveable { mutableStateOf(defaultUsername.ifEmpty { defaultGuestUsername }) }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(tr(R.string.text_import_distribution)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(tr(R.string.text_distribution_name)) },
+                    supportingText = { Text(tr(R.string.text_choose_a_tar_or_tar_gz_file)) })
+                InstallAccountFields(dropPrivileges, { dropPrivileges = it }, username, { username = it })
+            }
+        },
+        confirmButton = {
+            Button(onClick = { choose(name.trim(), username.takeIf { dropPrivileges }.orEmpty()) },
+                enabled = name.trim().length in 1..80 && (!dropPrivileges || validGuestUsername(username))) {
+                Text(tr(R.string.text_choose_file))
+            }
+        },
+        dismissButton = { TextButton(onClick = close) { Text(tr(R.string.text_cancel)) } },
     )
 }
 

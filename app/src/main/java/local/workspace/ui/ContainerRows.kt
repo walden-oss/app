@@ -8,7 +8,9 @@ import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,13 +21,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,11 +41,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -68,8 +71,8 @@ internal fun ContainerRows(state: WorkspaceState, controller: WorkspaceControlle
                 val top = if (index == 0) 20.dp else 5.dp
                 val bottom = if (index == state.distributions.lastIndex) 20.dp else 5.dp
                 ContainerRow(
-                    distribution, selected = state.selected?.id == distribution.id, openId,
-                    shape = RoundedCornerShape(top, top, bottom, bottom),
+                    distribution, active = state.selected?.id == distribution.id, openId, top, bottom,
+                    runtime = distribution.runtime(state.defaults.runtime).label,
                     editable = !state.running && !state.importing, removable = canRemove(state, distribution),
                     onRevealed = { revealed ->
                         if (revealed) openId = distribution.id else if (openId == distribution.id) openId = null
@@ -90,14 +93,15 @@ internal fun ContainerRows(state: WorkspaceState, controller: WorkspaceControlle
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContainerRow(distribution: Distribution, selected: Boolean, openId: String?, shape: RoundedCornerShape,
-    editable: Boolean, removable: Boolean, onRevealed: (Boolean) -> Unit,
+private fun ContainerRow(distribution: Distribution, active: Boolean, openId: String?, top: Dp, bottom: Dp,
+    runtime: String, editable: Boolean, removable: Boolean, onRevealed: (Boolean) -> Unit,
     select: () -> Unit, configure: () -> Unit, remove: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val buttonWidth = 60.dp
     val gap = 2.dp
-    val travel = with(LocalDensity.current) { (buttonWidth * 2 + gap).toPx() }
+    val revealWidth = buttonWidth * 2 + gap * 2
+    val travel = with(LocalDensity.current) { revealWidth.toPx() }
     val anchors = remember(travel) {
         DraggableAnchors {
             Reveal.Closed at 0f
@@ -107,7 +111,6 @@ private fun ContainerRow(distribution: Distribution, selected: Boolean, openId: 
     val drag = remember { AnchoredDraggableState(Reveal.Closed, anchors) }
     val scope = rememberCoroutineScope()
     val revealed = drag.settledValue == Reveal.Open
-    val more = tr(R.string.container_actions)
     val settings = tr(R.string.container_settings)
     val delete = tr(deleteLabel(distribution))
     LaunchedEffect(anchors) { drag.updateAnchors(anchors) }
@@ -116,47 +119,67 @@ private fun ContainerRow(distribution: Distribution, selected: Boolean, openId: 
         if ((!editable || (openId != null && openId != distribution.id)) && drag.currentValue != Reveal.Closed)
             drag.animateTo(Reveal.Closed)
     }
-    Box(Modifier.fillMaxWidth().clip(shape).anchoredDraggable(drag, Orientation.Horizontal, enabled = editable)) {
-        Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.End)) {
+    val fraction = (-drag.requireOffset() / travel).coerceIn(0f, 1f)
+    val innerCorner = 5.dp
+    val mainShape = RoundedCornerShape(topStart = top, topEnd = top + (innerCorner - top) * fraction,
+        bottomStart = bottom, bottomEnd = bottom + (innerCorner - bottom) * fraction)
+    val trailingShape = RoundedCornerShape(topStart = innerCorner, topEnd = innerCorner + (top - innerCorner) * fraction,
+        bottomStart = innerCorner, bottomEnd = innerCorner + (bottom - innerCorner) * fraction)
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().clipToBounds().anchoredDraggable(drag, Orientation.Horizontal, enabled = editable),
+    ) {
+        Row(Modifier.matchParentSize().offset { IntOffset((travel + drag.requireOffset()).roundToInt(), 0) },
+            horizontalArrangement = Arrangement.spacedBy(gap, Alignment.End)) {
             Surface(onClick = configure, modifier = Modifier.width(buttonWidth).fillMaxHeight(),
                 enabled = editable && revealed, color = colors.secondaryContainer,
-                shape = RoundedCornerShape(5.dp)) {
+                shape = RoundedCornerShape(innerCorner)) {
                 Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Settings, settings) }
             }
             Surface(onClick = remove, modifier = Modifier.width(buttonWidth).fillMaxHeight(),
                 enabled = removable && revealed, color = colors.errorContainer,
-                shape = RoundedCornerShape(5.dp)) {
+                shape = trailingShape) {
                 Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Delete, delete, tint = colors.onErrorContainer) }
             }
         }
         Surface(onClick = {
             if (revealed) scope.launch { drag.animateTo(Reveal.Closed) } else select()
-        }, modifier = Modifier.fillMaxWidth().offset { IntOffset(drag.requireOffset().roundToInt(), 0) }.semantics {
+        }, modifier = Modifier.width((maxWidth - revealWidth * fraction).coerceAtLeast(0.dp)).semantics {
+            selected = active
             customActions = buildList {
                 if (editable) add(CustomAccessibilityAction(settings) { configure(); true })
                 if (removable) add(CustomAccessibilityAction(delete) { remove(); true })
             }
-        }, color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh, shape = shape) {
-            Row(Modifier.padding(start = 14.dp, end = 6.dp, top = 9.dp, bottom = 9.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        }, color = if (active) colors.primaryContainer else colors.surfaceContainerHigh, shape = mainShape) {
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingGlyph(SettingSection.Linux, Modifier.size(22.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(distribution.name, style = MaterialTheme.typography.titleMedium)
-                    distribution.release?.let {
-                        val detail = listOfNotNull(it.label.takeIf { name -> name != distribution.name }, it.target)
-                        if (detail.isNotEmpty()) Text(detail.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(distribution.name, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        distribution.release?.let { release ->
+                            if (!distribution.name.contains(release.id, ignoreCase = true)) ContainerBadge(release.id)
+                            if (release.displayVersion.isNotEmpty()) ContainerBadge(release.displayVersion)
+                        }
+                        distribution.architecture?.let { ContainerBadge(it.nameOnLinux) }
+                        ContainerBadge(runtime)
+                        distribution.external?.let { ContainerBadge(it.user) }
                     }
                     distribution.external?.let {
-                        Text(tr(R.string.text_chroot_only_1_2, it.user, it.path), style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant)
+                        Text(it.path, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (selected) Text(tr(R.string.text_active), style = MaterialTheme.typography.labelMedium)
-                IconButton(onClick = { scope.launch { drag.animateTo(if (revealed) Reveal.Closed else Reveal.Open) } },
-                    enabled = editable) { Icon(Icons.Default.MoreVert, more) }
             }
         }
+    }
+}
+
+@Composable
+private fun ContainerBadge(text: String) {
+    Surface(shape = RoundedCornerShape(5.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+        Text(text, Modifier.padding(horizontal = 7.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

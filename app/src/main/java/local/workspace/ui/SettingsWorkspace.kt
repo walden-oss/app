@@ -540,7 +540,7 @@ private fun AccessibilityKeyboardSetting() {
     }
 }
 
-private enum class LinuxDialog { Environment }
+private enum class LinuxDialog { Environment, Username }
 
 @Composable
 private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution: Distribution?,
@@ -561,6 +561,16 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
         if (runtime == RuntimeMode.Auto || runtime == RuntimeMode.PRoot) {
             ToggleRow(tr(R.string.proot_redirect_ports), tr(R.string.proot_redirect_ports_detail),
                 settings.redirectPrivilegedPorts) { save(settings.copy(redirectPrivilegedPorts = it)) }
+        }
+    }
+    SettingsPanel(tr(R.string.guest_user_session)) {
+        when {
+            distribution?.external != null -> Text(distribution.external.user, style = MaterialTheme.typography.titleMedium)
+            distribution?.guestUsername == "" -> Text(tr(R.string.guest_install_account_off),
+                style = MaterialTheme.typography.bodyMedium)
+            else -> SettingAction(tr(R.string.text_linux_username),
+                settings.guestUsername.ifEmpty { distribution?.guestUsername ?: tr(R.string.guest_use_container_account) },
+                onClick = { dialogue = LinuxDialog.Username })
         }
     }
     SettingsPanel(tr(R.string.linux_desktop_settings)) {
@@ -584,6 +594,11 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
         }
     }
     when (dialogue) {
+        LinuxDialog.Username -> EditDialog(tr(R.string.text_linux_username),
+            listOf(EditField(tr(R.string.text_linux_username), settings.guestUsername,
+                tr(R.string.guest_username_settings_hint))), close = { dialogue = null }) { (name) ->
+            settings.copy(guestUsername = name.trim()).validate().also(save)
+        }
         LinuxDialog.Environment -> EditDialog(tr(R.string.desktop_environment_overrides), listOf(EditField(tr(R.string.text_environment_variables),
             settings.guestEnvironment.entries.joinToString("\n") { "${it.key}=${it.value}" },
             tr(R.string.text_one_name_value_per_line), multiline = true)), { dialogue = null }) { (text) ->

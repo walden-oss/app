@@ -2,6 +2,7 @@ package local.workspace.runtime
 
 import local.workspace.R
 import local.workspace.model.RuntimeMode
+import local.workspace.model.GuestRelease
 import local.workspace.preset.GuestAction
 import local.workspace.tr
 import java.io.File
@@ -24,6 +25,7 @@ internal data class ReadinessReport(
     val detail: String? = null,
     val checking: Boolean = false,
     val authorization: Boolean = false,
+    val releaseVersion: String? = null,
 ) {
     val blocked get() = detail != null || checks.any { it.required && it.passed == false }
     val ready get() = checks.any { it.key == "shell" && it.passed == true } && !blocked &&
@@ -118,8 +120,12 @@ internal class GuestReadiness(private val cache: File) {
             val completed = checks.values.mapNotNull { check ->
                 results[check.key]?.let { (passed, evidence) -> check.copy(passed = passed, evidence = evidence) }
             }
+            val version = if (finished && process.exitValue() == 0) output.lineSequence().firstNotNullOfOrNull {
+                it.trimEnd('\r').takeIf { line -> line.startsWith("WS_RELEASE\t") }
+                    ?.substringAfter('\t')?.let(GuestRelease::exactVersion)
+            } else null
             return ReadinessReport(id, mode, completed +
-                listOfNotNull(request.systemBus?.let { systemBusCheck(bus) }), detail)
+                listOfNotNull(request.systemBus?.let { systemBusCheck(bus) }), detail, releaseVersion = version)
         } finally {
             runCatching { process.outputStream.close() }
             if (process.isAlive) process.destroyForcibly()
@@ -158,6 +164,13 @@ internal class GuestReadiness(private val cache: File) {
                 report "${'$'}1" action "${'$'}2" "${'$'}3" "${'$'}4"
                 shift 4
             done
+            if command -v lsb_release >/dev/null 2>&1; then
+                if command -v timeout >/dev/null 2>&1; then set -- timeout 2 lsb_release
+                else set -- lsb_release; fi
+                if release=${'$'}("${'$'}@" -rs 2>/dev/null); then
+                    printf 'WS_RELEASE\t%s\n' "${'$'}release"
+                fi
+            fi
         """.trimIndent()
     }
 }

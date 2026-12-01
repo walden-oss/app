@@ -599,12 +599,13 @@ private fun QuickSetting(section: SettingSection, detail: String, modifier: Modi
 private fun Containers(state: WorkspaceState, controller: WorkspaceController,
     configure: (Distribution) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
+    var importUsername by rememberSaveable { mutableStateOf("") }
     var naming by rememberSaveable { mutableStateOf(false) }
     var attaching by rememberSaveable { mutableStateOf(false) }
     var downloading by rememberSaveable { mutableStateOf(false) }
     var downloadingPreset by rememberSaveable { mutableStateOf(false) }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { controller.importRootfs(it, name) }
+        uri?.let { controller.importRootfs(it, name, importUsername) }
     }
     val canCreate = !state.running && !state.importing && state.rootfs.install == null
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -626,10 +627,10 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
     }
     if (downloading) RootfsDownloadDialog(state, controller) { downloading = false }
     if (downloadingPreset) RootfsDownloadDialog(state, controller, presetMode = true) { downloadingPreset = false }
-    if (naming) EditDialog(tr(R.string.text_import_distribution), listOf(EditField(tr(R.string.text_distribution_name), name, tr(R.string.text_choose_a_tar_or_tar_gz_file))),
-        { naming = false }, confirmLabel = tr(R.string.text_choose_file)) { (value) ->
-        require(value.trim().length in 1..80) { tr(R.string.text_enter_1_to_80_characters) }
-        name = value.trim()
+    if (naming) RootfsImportDialog(name, state.defaults.guestUsername, close = { naming = false }) { value, username ->
+        name = value
+        importUsername = username
+        naming = false
         open.launch(arrayOf("*/*"))
     }
     if (attaching) EditDialog(tr(R.string.text_link_existing_root_filesystem), listOf(

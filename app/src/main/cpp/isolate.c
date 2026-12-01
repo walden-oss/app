@@ -269,6 +269,12 @@ static void read_identity(int root, struct options *options)
         char *home = strsep(&cursor, ":");
         require(uid && gid && home && home[0] == '/' && strlen(home) < sizeof(options->home) &&
                 !strpbrk(home, "\t\r\n"), "Invalid guest account entry");
+        if (!options->external) {
+            char application_uid[24];
+            snprintf(application_uid, sizeof(application_uid), "%u", options->app_uid);
+            require(!strcmp(uid, application_uid) && !strcmp(gid, application_uid),
+                    "Managed chroot accounts must use the Walden application UID and GID");
+        }
         options->uid = (uid_t)guest_id(uid, options->app_uid);
         options->gid = (gid_t)guest_id(gid, options->app_uid);
         strcpy(options->home, home);
@@ -736,6 +742,14 @@ int main(int argc, char **argv)
         options.rootfs = argv[first + 1];
         options.guest_user = argv[first + 2];
         first += 3;
+    } else if (first + 1 < argc && !strcmp(argv[first], "--user")) {
+        const char *name = argv[first + 1];
+        size_t length = strlen(name);
+        require(length > 0 && length <= 32 && strcmp(name, "root") &&
+                strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-") == length,
+                "Invalid managed account name");
+        options.guest_user = name;
+        first += 2;
     }
     if (first < argc && !strncmp(argv[first], "--desktop=", 10)) {
         const char *leaf = argv[first++] + 10;
@@ -839,6 +853,11 @@ int main(int argc, char **argv)
     char path[160];
     snprintf(path, sizeof(path), "/data/data/%s/files/distros/%s/rootfs", package, id);
     options.rootfs = path;
+    if (options.guest_user && !options.admin) {
+        int root = directory_at(distro, "rootfs");
+        read_identity(root, &options);
+        close(root);
+    }
     const int result = supervise(distro, &options);
     if (options.admin) {
         int root = directory_at(distro, "rootfs");

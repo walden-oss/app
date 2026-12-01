@@ -17,13 +17,13 @@
               "argv": [
                 "/usr/bin/niri",
                 "--config",
-                "/root/.config/niri/config.kdl"
+                "/etc/niri/config.kdl"
               ],
               "environment": {
                 "XDG_CURRENT_DESKTOP": "niri"
               },
               "requiresFiles": [
-                "/root/.config/niri/config.kdl"
+                "/etc/niri/config.kdl"
               ]
             }
           ]
@@ -61,7 +61,7 @@
           ],
           "files": [
             {
-              "path": "/root/.config/niri/config.kdl",
+              "path": "/etc/niri/config.kdl",
               "asset": "presets/files/niri.kdl"
             }
           ],
@@ -77,7 +77,7 @@
                 "/usr/bin/niri",
                 "validate",
                 "--config",
-                "/root/.config/niri/config.kdl"
+                "/etc/niri/config.kdl"
               ]
             }
           ],

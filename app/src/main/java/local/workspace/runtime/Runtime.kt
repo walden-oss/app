@@ -12,6 +12,7 @@ import local.workspace.model.Distribution
 import local.workspace.bridge.SystemBusBridge
 import local.workspace.model.ExternalRootfs
 import local.workspace.model.GuestRelease
+import local.workspace.model.GuestAccount
 import local.workspace.model.RuntimeMode
 import java.io.Closeable
 import java.io.File
@@ -29,7 +30,7 @@ internal data class SessionRequest(
     val admin: Boolean = false,
     val systemBus: SystemBusBridge? = null,
     val workingDirectory: String = "/",
-    val ordinaryUser: Boolean = false,
+    val account: GuestAccount? = null,
     val redirectPrivilegedPorts: Boolean = false,
 )
 
@@ -104,8 +105,14 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
     }
 
     private fun launch(request: SessionRequest, tty: Boolean): ProcessBuilder {
+        val linked = request.distribution.external
+        val account = request.account.takeUnless { request.admin || linked != null }
+        require(account == null || (account.uid == Process.myUid() && account.gid == Process.myUid())) {
+            tr(R.string.guest_chroot_user_uid, account?.username ?: "")
+        }
         val arguments = buildList {
-            request.distribution.external?.let { addAll(listOf("--rootfs", it.path, it.user)) }
+            linked?.let { addAll(listOf("--rootfs", it.path, it.user)) }
+            account?.let { addAll(listOf("--user", it.username)) }
             request.desktop?.let {
                 add("--desktop=${it.storage.name}")
                 if (it.useAhb) add("--ahb")
@@ -146,8 +153,9 @@ internal class RootlessEngine(
     private fun build(request: SessionRequest, interactive: Boolean): ProcessBuilder {
         require(!request.distribution.chrootOnly) { tr(R.string.text_this_root_filesystem_supports_chroot_only) }
         val bin = File(context.applicationInfo.nativeLibraryDir)
-        val uid = Process.myUid()
-        val identity = if (request.ordinaryUser) uid else 0
+        val account = request.account.takeUnless { request.admin }
+        val uid = account?.uid ?: 0
+        val gid = account?.gid ?: 0
         val upstream = mode == RuntimeMode.PRoot
         val architecture = request.distribution.architecture
         val executable = if (upstream) binaries.executable(builtin = architecture?.emulator != null) else null
@@ -167,14 +175,14 @@ internal class RootlessEngine(
             if (upstream) {
                 addAll(checkNotNull(executable).command)
                 addAll(listOf("--kill-on-exit", "--link2symlink", "--sysvipc", "-H", "-L",
-                    "--kernel-release=$kernelRelease", "--change-id=$identity:$identity", "--rootfs=${rootfs.path}",
+                    "--kernel-release=$kernelRelease", "--change-id=$uid:$gid", "--rootfs=${rootfs.path}",
                     "--cwd=${request.workingDirectory}"))
                 if (request.redirectPrivilegedPorts) add("-p")
             } else {
                 add(File(bin, "libwalden_rootless.so").path)
                 addAll(listOf("--root", rootfs.path, "--cwd", request.workingDirectory,
                     "--loader", File(bin, "libwalden_elf.so").path, "--temp", context.cacheDir.path,
-                    "--uid", identity.toString(), "--gid", identity.toString()))
+                    "--uid", uid.toString(), "--gid", gid.toString()))
             }
         }.toMutableList()
         fun mount(target: String, source: File) {
@@ -205,7 +213,7 @@ internal class RootlessEngine(
             mount("/proc/${file.name}", file)
         }
         request.desktop?.let {
-            mount("/run/user/0", it.storage)
+            mount("/run/user/$uid", it.storage)
             mount("/tmp/.X11-unix", File(it.storage, ".X11-unix"))
             if (it.hasDevices) mount("/tmp/workspace-host", File(it.storage, "workspace-host"))
         }
@@ -235,8 +243,8 @@ internal class RootlessEngine(
             environment().apply {
                 clear()
                 put("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin")
-                put("HOME", if (request.ordinaryUser) "/home/workspace-$uid" else "/root")
-                put("USER", if (request.ordinaryUser) "workspace-$uid" else "root")
+                put("HOME", account?.home ?: "/root")
+                put("USER", account?.username ?: "root")
                 put("LOGNAME", getValue("USER"))
                 put("TERM", "xterm-256color")
                 put("LANG", "C.UTF-8")

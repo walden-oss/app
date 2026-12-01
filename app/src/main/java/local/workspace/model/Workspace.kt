@@ -27,11 +27,17 @@ internal enum class TouchMode(private val caption: () -> String) {
 internal data class ExternalRootfs(val path: String, val user: String, val uid: Int, val home: String,
     val release: GuestRelease? = null)
 
+internal const val defaultGuestUsername = "walden"
+private val linuxUsername = Regex("[a-z_][a-z0-9_-]{0,31}")
+internal fun validGuestUsername(name: String) = name != "root" && linuxUsername.matches(name)
+
+internal data class GuestAccount(val username: String, val uid: Int, val gid: Int, val home: String)
+
 internal data class Distribution(val id: String, val name: String, val external: ExternalRootfs? = null,
     val release: GuestRelease? = external?.release, val configuration: GuestConfiguration = GuestConfiguration(),
     val image: RootfsImage? = null, val storageId: String = id, val legacyLinks: Boolean = false,
     val architecture: GuestArchitecture? = null, val runtimePin: RuntimeMode? = null,
-    val hasManagedUser: Boolean = false) {
+    val guestUsername: String = defaultGuestUsername) {
     val chrootOnly get() = external != null
     val prootOnly get() = legacyLinks || architecture?.emulator != null
     fun runtime(requested: RuntimeMode) = when {
@@ -71,11 +77,13 @@ internal data class Settings(
     val devices: DevicePreferences = DevicePreferences(),
     val desktop: DesktopPreferences = DesktopPreferences(),
     val redirectPrivilegedPorts: Boolean = false,
+    val guestUsername: String = "",
 ) {
     val dimensions: Pair<Int, Int>?
         get() = resolution.takeUnless { it == "native" }?.split('x')?.let { it[0].toInt() to it[1].toInt() }
 
     fun validate(): Settings {
+        require(guestUsername.isEmpty() || validGuestUsername(guestUsername)) { tr(R.string.guest_username_invalid) }
         require(resolution == "native" || Regex("[1-9][0-9]{0,3}x[1-9][0-9]{0,3}").matches(resolution)) {
             tr(R.string.text_use_native_or_widthxheight_for_resolution)
         }
@@ -127,6 +135,7 @@ internal data class Settings(
         put("devices", devices.encode())
         put("desktop", desktop.encode())
         put("redirectPrivilegedPorts", redirectPrivilegedPorts)
+        put("guestUsername", guestUsername)
     }
 
     companion object {
@@ -158,6 +167,7 @@ internal data class Settings(
                 json.optString("mesaPackage"), DevicePreferences.decode(json.optJSONObject("devices")),
                 DesktopPreferences.decode(json.optJSONObject("desktop")),
                 json.optBoolean("redirectPrivilegedPorts"),
+                json.optString("guestUsername"),
             ).validate()
         }
     }

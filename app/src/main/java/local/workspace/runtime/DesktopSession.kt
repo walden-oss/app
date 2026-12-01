@@ -20,7 +20,7 @@ import android.system.Os
 
 internal class DesktopSession(context: Context, val settings: Settings, distribution: Distribution,
     private val preset: ProbePreset? = null, val driver: MesaInstall? = null, rootConfirmed: Boolean = false,
-    private val action: GuestAction? = null,
+    val action: GuestAction? = null,
     foreground: () -> Boolean,
 ) : AutoCloseable {
     val storage: File = Files.createTempDirectory(context.cacheDir.toPath(), "ww-").toFile()
@@ -64,10 +64,10 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
 
     }
 
-    fun command(mode: RuntimeMode, softwareFallback: Boolean = false): List<String> = buildList {
+    fun command(mode: RuntimeMode, softwareFallback: Boolean = false, rootlessUid: Int = 0): List<String> = buildList {
         val playAudio = settings.devices.speaker.enabledFor(mode)
         speakerEnabled = playAudio
-        val runtime = "/run/user/" + if (mode == RuntimeMode.Chroot) guestUid else 0
+        val runtime = "/run/user/" + if (mode == RuntimeMode.Chroot) guestUid else rootlessUid
         add("/usr/bin/env")
         if (preset != null) add("HOME=${external?.home ?: settings.guestHome}")
         add("XDG_SESSION_TYPE=wayland")

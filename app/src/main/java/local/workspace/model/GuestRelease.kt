@@ -7,7 +7,9 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardOpenOption.READ
 
-internal data class GuestRelease(val id: String, val version: String, val codename: String, val label: String) {
+internal data class GuestRelease(val id: String, val version: String, val codename: String, val label: String,
+    val reportedVersion: String? = null) {
+    val displayVersion get() = reportedVersion ?: version
     val target: String? get() = when (id) {
         "alpine" -> version.split('.').take(2).joinToString(".").takeIf { it.contains('.') }?.let { "alpine_$it" }
         "fedora" -> version.takeIf { it.isNotEmpty() }?.let { "fedora_$it" }
@@ -18,16 +20,19 @@ internal data class GuestRelease(val id: String, val version: String, val codena
         else -> id
     }
 
-    fun encode() = JSONObject().put("id", id).put("version", version).put("codename", codename).put("label", label)
+    fun encode() = JSONObject().put("id", id).put("version", version).put("codename", codename).put("label", label).put("reportedVersion", reportedVersion)
 
     companion object {
         private val value = Regex("[a-z0-9][a-z0-9.-]{0,31}")
+
+        fun exactVersion(text: String): String? =
+            text.trim().takeIf { it.firstOrNull()?.isDigit() == true && value.matches(it) }
 
         fun decode(record: JSONObject?): GuestRelease? = record?.let {
             val id = it.optString("id")
             if (!value.matches(id)) return null
             GuestRelease(id, it.optString("version").takeIf(value::matches).orEmpty(),
-                it.optString("codename").takeIf(value::matches).orEmpty(), it.optString("label").take(90))
+                it.optString("codename").takeIf(value::matches).orEmpty(), it.optString("label").take(90), exactVersion(it.optString("reportedVersion")))
         }
 
         fun parse(text: String): GuestRelease? {
@@ -41,25 +46,30 @@ internal data class GuestRelease(val id: String, val version: String, val codena
         }
 
         fun read(root: File): GuestRelease? {
-            for (relative in listOf("etc/os-release", "usr/lib/os-release")) {
-                val parts = relative.split('/')
-                var current = root.toPath()
-                val safe = parts.dropLast(1).all { part ->
-                    current = current.resolve(part)
-                    Files.isDirectory(current, NOFOLLOW_LINKS)
-                }
-                if (!safe) continue
-                val file = current.resolve(parts.last())
-                if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) continue
-                val text = runCatching {
-                    Files.newByteChannel(file, setOf(READ, NOFOLLOW_LINKS)).use { channel ->
-                        val bytes = Channels.newInputStream(channel).readNBytes(8192)
-                        if (bytes.size == 8192) null else bytes.toString(Charsets.UTF_8)
-                    }
-                }.getOrNull() ?: continue
-                parse(text)?.let { return it }
+            val release = sequenceOf("etc/os-release", "usr/lib/os-release").firstNotNullOfOrNull {
+                readReleaseFile(root, it)?.let(::parse)
+            } ?: return null
+            val version = readReleaseFile(root, "etc/lsb-release")?.lineSequence()
+                ?.firstOrNull { it.startsWith("DISTRIB_RELEASE=") }?.substringAfter('=')
+                ?.trim()?.removeSurrounding("\"")?.removeSurrounding("'")?.let(::exactVersion)
+            return release.copy(reportedVersion = version)
+        }
+
+        private fun readReleaseFile(root: File, relative: String): String? {
+            val parts = relative.split('/')
+            var current = root.toPath()
+            for (part in parts.dropLast(1)) {
+                current = current.resolve(part)
+                if (!Files.isDirectory(current, NOFOLLOW_LINKS)) return null
             }
-            return null
+            val file = current.resolve(parts.last())
+            if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return null
+            return runCatching {
+                Files.newByteChannel(file, setOf(READ, NOFOLLOW_LINKS)).use { channel ->
+                    val bytes = Channels.newInputStream(channel).readNBytes(8192)
+                    if (bytes.size == 8192) null else bytes.decodeToString()
+                }
+            }.getOrNull()
         }
     }
 }

@@ -10,6 +10,9 @@ import local.workspace.model.Appearance
 import local.workspace.model.Distribution
 import local.workspace.model.ExternalRootfs
 import local.workspace.model.GuestRelease
+import local.workspace.model.GuestAccount
+import local.workspace.model.defaultGuestUsername
+import local.workspace.model.validGuestUsername
 import local.workspace.model.GuestArchitecture
 import local.workspace.model.Settings
 import local.workspace.model.RuntimeMode
@@ -29,6 +32,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.StandardOpenOption.READ
 import java.nio.file.attribute.FileTime
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -236,7 +241,13 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
             val storageId = info.optString("storageId", it.name)
             require(validId(storageId))
             val root = File(distros, "$storageId/rootfs")
-            val release = if (external != null) external.release else GuestRelease.read(root)
+            val baseline = if (external != null) external.release else GuestRelease.read(root)
+            val detected = GuestRelease.decode(info.optJSONObject("detectedRelease"))
+            val release = baseline?.let {
+                if (detected != null && it.id == detected.id && it.version == detected.version)
+                    it.copy(reportedVersion = detected.reportedVersion ?: it.reportedVersion)
+                else it
+            }
             val legacyLinks = external == null && Files.isDirectory(File(root, ".l2s").toPath(), NOFOLLOW_LINKS)
             val name = info.getString("name")
             val configured = info.optJSONObject("configuration")
@@ -247,12 +258,13 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
                 image = info.optJSONObject("image")?.let(RootfsImage::decode), storageId = storageId, legacyLinks = legacyLinks,
                 architecture = if (external == null) GuestArchitecture.detect(root) else null,
                 runtimePin = savedRuntime.takeIf(String::isNotEmpty)?.let(RuntimeMode::valueOf),
-                hasManagedUser = info.optBoolean("managedUser", info.has("preset")))
+                guestUsername = info.optString("guestUsername",
+                    if (info.optBoolean("managedUser", info.has("preset"))) "workspace-${Process.myUid()}" else defaultGuestUsername))
             val configuration = configured?.let { GuestConfiguration.decode(it, name) }
                 ?: info.optJSONObject("preset")?.let(GuestPreset::decode)?.configuration
                 ?: migrateLegacyDesktop(distribution, root, settings(distribution))
             if (configured == null) {
-                info.put("configuration", configuration.encode()).put("managedUser", distribution.hasManagedUser)
+                info.put("configuration", configuration.encode()).put("guestUsername", distribution.guestUsername)
                     .put("runtime", distribution.runtimePin?.name)
                 info.remove("preset")
                 metadata(it.name).write(info.toString())
@@ -286,6 +298,18 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
     private fun metadata(id: String): AtomicFile {
         require(validId(id))
         return AtomicFile(File(distros, "$id/metadata.json"))
+    }
+
+    @Synchronized
+    fun saveReportedVersion(distribution: Distribution, version: String): GuestRelease? {
+        val release = distribution.release ?: return null
+        if (version == release.reportedVersion) return release
+        val file = metadata(distribution.id)
+        val data = file.readOrNull()?.let(::JSONObject) ?: return null
+        if (data.optString("storageId", distribution.id) != distribution.storageId) return null
+        val updated = release.copy(reportedVersion = version)
+        file.write(data.put("detectedRelease", updated.encode()).toString())
+        return updated
     }
 
     @Synchronized
@@ -409,11 +433,11 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
                 tr(R.string.workspace_reset_wrong_distribution)
             }
             if (nameservers.isNotEmpty()) configureDns(root, nameservers)
-            val managedUser = current?.hasManagedUser ?: (plan.configuration.recipe != null)
-            installGuestIdentity(root, managedUser)
+            val username = plan.guestUsername ?: current?.guestUsername ?: defaultGuestUsername
+            if (username.isNotEmpty()) guestAccount(root, username)
             val distribution = Distribution(plan.logicalId, plan.name.trim(), release = release,
                 configuration = plan.configuration, image = plan.image, storageId = plan.generation,
-                architecture = GuestArchitecture.detect(root.toFile()), runtimePin = plan.runtimePin, hasManagedUser = managedUser)
+                architecture = GuestArchitecture.detect(root.toFile()), runtimePin = plan.runtimePin, guestUsername = username)
             require(!distribution.prootOnly || plan.runtimePin in listOf(null, RuntimeMode.Auto, RuntimeMode.PRoot)) {
                 tr(R.string.container_runtime_incompatible)
             }
@@ -422,7 +446,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
             onPublish()
             val metadata = JSONObject().put("name", distribution.name).put("configuration", plan.configuration.encode())
                 .put("image", plan.image.encode()).put("storageId", distribution.storageId)
-                .put("runtime", plan.runtimePin?.name).put("managedUser", managedUser)
+                .put("runtime", plan.runtimePin?.name).put("guestUsername", username)
             val registration = AtomicFile(File(distros, "${distribution.id}/metadata.json"))
             publishing = true
             registration.write(metadata.toString())
@@ -502,47 +526,86 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
         }
     }
 
-    fun ensureManagedUser(distribution: Distribution) {
-        if (!distribution.hasManagedUser || distribution.external != null) return
+    @Synchronized
+    fun sessionAccount(distribution: Distribution, username: String): GuestAccount? {
+        if (distribution.external != null) return null
+        if (distribution.guestUsername.isEmpty()) return null
+        val name = username.ifEmpty { distribution.guestUsername }
         val root = rootfs(distribution).toPath()
         val temporary = root.resolve("tmp")
         if (Files.isDirectory(temporary, NOFOLLOW_LINKS) && Os.lstat(temporary.toString()).st_mode and 0xfff != 0x3ff)
             Os.chmod(temporary.toString(), 0x3ff)
-        installGuestIdentity(root, ordinaryUser = true)
+        return guestAccount(root, name)
     }
 
-    @Synchronized
-    private fun installGuestIdentity(root: Path, ordinaryUser: Boolean) {
+    private fun guestAccount(root: Path, username: String): GuestAccount {
+        require(validGuestUsername(username)) { tr(R.string.guest_username_invalid) }
         val directory = root.resolve("etc")
-        if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) return
-        val uid = Process.myUid()
-        val account = "workspace-$uid"
-        val home = if (ordinaryUser) "/home/$account" else "/root"
-        if (ordinaryUser) {
-            val directory = root.resolve(home.drop(1))
-            safeParents(root, directory)
-            Os.chmod(directory.toString(), 448)
-        }
+        require(Files.isDirectory(directory, NOFOLLOW_LINKS)) { tr(R.string.guest_account_database) }
         val passwd = directory.resolve("passwd")
         val group = directory.resolve("group")
-        if (Files.isRegularFile(passwd, NOFOLLOW_LINKS)) {
-            val entries = Files.readAllLines(passwd)
-            val original = "$account:x:$uid:$uid:Workspace Guest:/root:/bin/sh"
-            if (ordinaryUser && original in entries) {
-                Files.write(passwd, entries.map { if (it == original) it.replace(":/root:", ":$home:") else it })
-            } else if (entries.none { it.split(':').getOrNull(2) == uid.toString() }) {
-                Files.write(passwd, entries + "$account:x:$uid:$uid:Workspace Guest:$home:/bin/sh")
-            }
+        val entries = readAccountTable(passwd)
+        val uid = Process.myUid()
+        val existing = entries.filter { it.substringBefore(':') == username }
+        require(existing.size <= 1) { tr(R.string.guest_account_invalid, username) }
+        val byUid = entries.filter { it.split(':').getOrNull(2)?.toIntOrNull() == uid }
+        val managed = byUid.singleOrNull()?.split(':')?.takeIf { parts ->
+            parts.size == 7 && parts[1] == "x" && parts[3] == uid.toString() &&
+                parts[4] == "Workspace Guest" && parts[6] == "/bin/sh" &&
+                (parts[5] == "/root" || (parts[5].startsWith("/home/") && validGuestUsername(parts[5].removePrefix("/home/"))))
         }
-        if (Files.isRegularFile(group, NOFOLLOW_LINKS)) {
-            val entries = Files.readAllLines(group)
-            val ids = entries.mapNotNull { it.split(':').getOrNull(2)?.toIntOrNull() }.toSet()
-            val names = entries.map { it.substringBefore(':') }.toSet()
-            val additions = buildList {
-                if (uid !in ids && account !in names) add("$account:x:$uid:")
-                if (3003 !in ids && "android-inet" !in names) add("android-inet:x:3003:")
+        val owned = managed?.joinToString(":")
+        if (existing.isNotEmpty() && (existing.single() != owned || managed?.get(5) != "/root")) {
+            val parts = existing.single().split(':')
+            val guestUid = parts.getOrNull(2)?.toIntOrNull()
+            val guestGid = parts.getOrNull(3)?.toIntOrNull()
+            val home = parts.getOrNull(5)
+            require(parts.size == 7 && guestUid != null && guestUid > 0 && guestGid != null && guestGid > 0 &&
+                home != null && home.startsWith('/') && home.split('/').none { it == "." || it == ".." } &&
+                home.none(Char::isISOControl)) { tr(R.string.guest_account_invalid, username) }
+            return GuestAccount(username, guestUid, guestGid, home)
+        }
+        require(byUid.isEmpty() || owned != null) { tr(R.string.guest_account_uid_taken, uid) }
+        val previousName = managed?.first()
+        val home = managed?.get(5)?.takeUnless { it == "/root" } ?: "/home/$username"
+        val homePath = root.resolve(home.drop(1))
+        val createHome = !Files.exists(homePath, NOFOLLOW_LINKS)
+        safeParents(root, homePath)
+        if (createHome) Os.chmod(homePath.toString(), 0x1c0)
+
+        val groups = readAccountTable(group)
+        val groupNames = groups.map { it.substringBefore(':') }.toSet()
+        val groupIds = groups.mapNotNull { it.split(':').getOrNull(2)?.toIntOrNull() }.toSet()
+        val previousGroup = "$previousName:x:$uid:"
+        val guestGroups = groups.map { if (it == previousGroup && username !in groupNames) "$username:x:$uid:" else it } +
+            buildList {
+                if (uid !in groupIds && username !in groupNames) add("$username:x:$uid:")
+                if (3003 !in groupIds && "android-inet" !in groupNames) add("android-inet:x:3003:")
             }
-            if (additions.isNotEmpty()) Files.write(group, entries + additions)
+        if (guestGroups != groups) writeAccountTable(group, guestGroups)
+        val row = "$username:x:$uid:$uid:Workspace Guest:$home:/bin/sh"
+        writeAccountTable(passwd, if (owned == null) entries + row else entries.map { if (it == owned) row else it })
+        return GuestAccount(username, uid, uid, home)
+    }
+
+    private fun readAccountTable(path: Path): List<String> {
+        require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { tr(R.string.guest_account_database) }
+        return Files.newByteChannel(path, setOf(READ, NOFOLLOW_LINKS)).use { channel ->
+            val data = java.nio.channels.Channels.newInputStream(channel).readNBytes(65537)
+            require(data.size <= 65536 && 0.toByte() !in data) { tr(R.string.guest_account_database) }
+            data.decodeToString().lineSequence().filter(String::isNotEmpty).toList()
+        }
+    }
+
+    private fun writeAccountTable(path: Path, lines: List<String>) {
+        val mode = Os.lstat(path.toString()).st_mode and 0x1ff
+        val temp = Files.createTempFile(path.parent, ".walden-account-", ".tmp")
+        try {
+            Files.write(temp, lines)
+            Os.chmod(temp.toString(), mode)
+            Files.move(temp, path, ATOMIC_MOVE, REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temp)
         }
     }
 

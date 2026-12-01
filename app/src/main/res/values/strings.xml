@@ -252,4 +252,15 @@
     <string name="workspace_check_cpuinfo_detail">Checks that the guest can read /proc/cpuinfo.</string>
     <string name="workspace_check_shm_detail">Creates and removes a test file in /dev/shm to check shared memory access.</string>
     <string name="workspace_check_action_detail">Executable %1$s\nWorking directory %2$s\nChecks the launcher and files declared by this action.</string>
+    <string name="guest_username_invalid">Use 1–32 lowercase letters, digits, underscores, or hyphens. Start with a letter or underscore.</string>
+    <string name="guest_account_database">Unable to read the container account database.</string>
+    <string name="guest_account_invalid">%1$s must have a unique entry, nonzero UID and GID, and an absolute home directory.</string>
+    <string name="guest_account_uid_taken">UID %1$d already belongs to another account in this container.</string>
+    <string name="guest_chroot_user_uid">Chroot requires the Walden UID and GID for %1$s. PRoot can use any non-root container UID.</string>
+    <string name="guest_user_session">Session user</string>
+    <string name="guest_use_container_account">Use the container account</string>
+    <string name="guest_username_settings_hint">Leave blank to use the container account. Managed containers create this account if needed.</string>
+    <string name="guest_install_account">Start sessions as a non-root user</string>
+    <string name="guest_install_account_detail">Create a Linux account and its home directory if needed.</string>
+    <string name="guest_install_account_off">Non-root account creation was disabled for this container.</string>
 </resources>

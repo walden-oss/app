@@ -251,4 +251,15 @@
     <string name="workspace_check_cpuinfo_detail">检查客户端能否读取 /proc/cpuinfo。</string>
     <string name="workspace_check_shm_detail">在 /dev/shm 创建并清理测试文件，验证共享内存访问。</string>
     <string name="workspace_check_action_detail">可执行文件 %1$s\n工作目录 %2$s\n检查此操作声明的启动命令和文件。</string>
+    <string name="guest_username_invalid">使用 1–32 个小写字母、数字、下划线或连字符，首字符为字母或下划线。</string>
+    <string name="guest_account_database">无法读取容器的账户数据库。</string>
+    <string name="guest_account_invalid">%1$s 必须有唯一的账户记录、非零 UID 和 GID，以及使用绝对路径的家目录。</string>
+    <string name="guest_account_uid_taken">容器中的 UID %1$d 已由其他账户使用。</string>
+    <string name="guest_chroot_user_uid">Chroot 下的 %1$s 必须使用 Walden 的 UID 和 GID。PRoot 可使用容器内的任意非 root UID。</string>
+    <string name="guest_user_session">会话用户</string>
+    <string name="guest_use_container_account">使用容器账户</string>
+    <string name="guest_username_settings_hint">留空时使用容器账户。对于托管容器，账户不存在时会自动创建。</string>
+    <string name="guest_install_account">以普通用户启动会话</string>
+    <string name="guest_install_account_detail">在需要时创建 Linux 账户和家目录。</string>
+    <string name="guest_install_account_off">此容器安装时关闭了普通账户创建。</string>
 </resources>

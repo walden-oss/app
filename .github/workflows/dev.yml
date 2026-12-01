@@ -19,8 +19,8 @@ jobs:
       - uses: ./.github/actions/android-toolchain
       - name: Build debug APK
         run: >-
-          gradle --no-daemon --max-workers=2
-          -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8"
+          gradle --no-daemon --max-workers=1
+          -Dorg.gradle.jvmargs="-Xmx1536m -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -Dfile.encoding=UTF-8"
           -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug
       - name: Check and name APKs
         run: python3 scripts/stage-apks.py debug

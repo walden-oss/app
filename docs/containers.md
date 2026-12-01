@@ -9,10 +9,16 @@ Android treats root, accessibility and Shizuku grants for Walden separately.
 
 | Source | What Walden does |
 | --- | --- |
-| Download a distribution | Fetches an official Fedora, Alpine or Ubuntu ARM64 archive, checks its SHA-256 and installs the base system. |
+| Download a distribution | Downloads an ARM64 rootfs, verifies its SHA-256 and installs the base system. |
 | Client presets | Installs a pinned base image followed by the chosen preset's packages and files. |
 | Import a local archive | Accepts root filesystems in tar, tar.gz, tar.xz or tar.bz2 format. |
 | Link an existing rootfs | Registers an existing directory below `/data/local/` and a non-root account already in its `/etc/passwd`. Requires Chroot. |
+
+The download catalog includes Fedora, Alpine, Ubuntu, Debian, Arch Linux ARM,
+openSUSE, Void Linux, Devuan, AlmaLinux, Rocky Linux and CentOS Stream. Walden
+uses the distribution's own archives for Fedora, Alpine, Ubuntu and Void. The
+other entries use images published by Linux Containers.
+[Linux Containers image catalog](https://images.linuxcontainers.org/)
 
 Download and template dialogs save the chosen runtime with the container.
 A minimal image starts from the built-in terminal. Add a desktop entry in

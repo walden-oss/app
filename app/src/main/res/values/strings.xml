@@ -67,6 +67,7 @@
     <string name="appearance_catalog_http">Catalog returned HTTP %1$d</string>
     <string name="appearance_catalog_invalid">Could not read the online catalog.</string>
     <string name="appearance_search">Search</string>
+    <string name="appearance_clear_search">Clear search</string>
     <string name="appearance_reload">Refresh catalog</string>
     <string name="appearance_no_matches">No matches</string>
     <string name="appearance_download">Download</string>
@@ -203,7 +204,7 @@
     <string name="terminal_font_size_sp">%1$d sp</string>
     <string name="terminal_scheme_actions">Color scheme actions</string>
     <string name="runtime_follows_global">Following global setting</string>
-    <string name="terminal_font_order">Terminal font order</string>
+    <string name="terminal_font_order">Terminal fonts</string>
     <string name="terminal_font_add">Add font</string>
     <string name="terminal_font_unavailable">Unavailable font</string>
     <string name="terminal_font_move_earlier">Move earlier</string>

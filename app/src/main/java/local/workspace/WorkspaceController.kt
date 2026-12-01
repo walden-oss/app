@@ -207,7 +207,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             errors = it.rootfs.errors - source)) }
         scope.launch {
             try {
-                val releases = runInterruptible(Dispatchers.IO) { rootfsDepot.catalog(source) }
+                val releases = runInterruptible(Dispatchers.IO) { rootfsDepot.catalog(source, refresh) }
                 check(releases.isNotEmpty()) { tr(R.string.workspace_rootfs_no_arm64) }
                 state.update { it.copy(rootfs = it.rootfs.copy(releases = it.rootfs.releases + (source to releases))) }
             } catch (error: kotlinx.coroutines.CancellationException) {

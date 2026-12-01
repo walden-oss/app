@@ -120,7 +120,7 @@ internal fun TerminalPane(
     toggleFullscreen: (() -> Unit)? = null,
     persistZoom: ((Int) -> Unit)? = null,
     roundCorners: Boolean = !fullscreen,
-    onCaptureChanged: ((Boolean) -> Unit)? = null,
+    onFocusChanged: ((Boolean) -> Unit)? = null,
 ) {
     val revision by terminal.revision.collectAsState()
     val focusColor = MaterialTheme.colorScheme.primary.toArgb()
@@ -134,7 +134,7 @@ internal fun TerminalPane(
     val baseSize = LocalTerminalFontSize.current.value.roundToInt()
     var temporarySize by remember(terminal, baseSize) { mutableStateOf<Int?>(null) }
     val zoomSave by rememberUpdatedState(persistZoom)
-    val captureListener by rememberUpdatedState(onCaptureChanged)
+    val focusListener by rememberUpdatedState(onFocusChanged)
     val zoomChanged by rememberUpdatedState<(Int, Boolean) -> Unit>({ size, finished ->
         temporarySize = size.takeUnless { it == baseSize }
         if (finished && terminal.interactive) zoomSave?.invoke(size)
@@ -161,7 +161,8 @@ internal fun TerminalPane(
                     TerminalView(context, terminal, zoom = { size, finished -> zoomChanged(size, finished) }) {
                         lastCapture = it
                         captureChange = it
-                        captureListener?.invoke(it)
+                    }.apply {
+                        setOnFocusChangeListener { _, focused -> focusListener?.invoke(focused) }
                     }
                 }, modifier = Modifier.matchParentSize(),
                     update = { it.update(revision, focusColor, typeface, palette, textSize, sizeSp, fullscreen, roundCorners) })

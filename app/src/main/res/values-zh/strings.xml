@@ -66,6 +66,7 @@
     <string name="appearance_catalog_http">目录返回 HTTP %1$d</string>
     <string name="appearance_catalog_invalid">无法读取在线目录。</string>
     <string name="appearance_search">搜索</string>
+    <string name="appearance_clear_search">清空搜索</string>
     <string name="appearance_reload">刷新目录</string>
     <string name="appearance_no_matches">未找到匹配项</string>
     <string name="appearance_download">下载</string>
@@ -202,7 +203,7 @@
     <string name="terminal_font_size_sp">%1$d sp</string>
     <string name="terminal_scheme_actions">配色方案操作</string>
     <string name="runtime_follows_global">跟随全局设置</string>
-    <string name="terminal_font_order">终端字体回退顺序</string>
+    <string name="terminal_font_order">终端字体</string>
     <string name="terminal_font_add">添加字体</string>
     <string name="terminal_font_unavailable">字体不可用</string>
     <string name="terminal_font_move_earlier">移到前一位</string>

@@ -20,7 +20,7 @@ minimal root filesystem, use a desktop preset, or link an existing chroot.
 ## Features
 
 - Run managed Linux root filesystems with rootless PRoot or an authorized
-  Chroot. Choose an official Fedora, Alpine or Ubuntu image, import a tarball,
+  Chroot. Choose an ARM64 image, import a tarball,
   or link an existing chroot.
 - Install a desktop from a declarative preset. A preset can install packages,
   place files inside the container and add its own launch buttons.

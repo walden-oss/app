@@ -9,9 +9,12 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -170,9 +173,9 @@ internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: Works
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth >= (540 * LocalDensity.current.fontScale).dp) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Colors(Modifier.weight(1f))
-                    Fonts(Modifier.weight(1f))
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Colors(Modifier.weight(1f).fillMaxHeight())
+                    Fonts(Modifier.weight(1f).fillMaxHeight())
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -241,7 +244,8 @@ private fun TerminalFontChain(chain: List<String>, installed: List<WorkspaceFont
     val available = installed.filter { it.id !in chain }
     var picking by remember { mutableStateOf(false) }
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
+    FlowRow(Modifier.heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
         itemVerticalAlignment = Alignment.CenterVertically) {
         if (chain.isEmpty()) Text(tr(R.string.font_system_default),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)

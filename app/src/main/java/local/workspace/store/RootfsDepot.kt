@@ -10,10 +10,20 @@ import java.net.URI
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
-internal enum class RootfsSource(val id: String, val label: String, val host: String) {
+private const val linuxContainers = "images.linuxcontainers.org"
+
+internal enum class RootfsSource(val id: String, val label: String, val host: String = linuxContainers) {
     Fedora("fedora", "Fedora", "registry.fedoraproject.org"),
     Alpine("alpine", "Alpine", "dl-cdn.alpinelinux.org"),
     Ubuntu("ubuntu", "Ubuntu", "cdimage.ubuntu.com"),
+    Debian("debian", "Debian"),
+    ArchArm("archlinux", "Arch Linux ARM"),
+    OpenSuse("opensuse", "openSUSE"),
+    Void("void", "Void Linux", "repo-default.voidlinux.org"),
+    Devuan("devuan", "Devuan"),
+    AlmaLinux("almalinux", "AlmaLinux"),
+    RockyLinux("rockylinux", "Rocky Linux"),
+    CentOs("centos", "CentOS Stream"),
 
     ;
 
@@ -42,10 +52,14 @@ internal data class RootfsRelease(
 }
 
 internal class RootfsDepot {
-    fun catalog(source: RootfsSource): List<RootfsRelease> = when (source) {
+    private var streamProducts: JSONObject? = null
+
+    fun catalog(source: RootfsSource, refresh: Boolean = false): List<RootfsRelease> = when (source) {
         RootfsSource.Alpine -> alpine()
         RootfsSource.Ubuntu -> ubuntu()
         RootfsSource.Fedora -> fedora()
+        RootfsSource.Void -> void()
+        else -> fromLinuxContainers(source, refresh)
     }
 
     fun acquire(images: RootfsImages, image: RootfsImage,
@@ -175,6 +189,65 @@ internal class RootfsDepot {
         }
     }
 
+    private fun void(): List<RootfsRelease> {
+        val source = RootfsSource.Void
+        val base = "https://${source.host}/live/"
+        val archives = voidChecksum.findAll(text(source, base + "current/sha256sum.txt")).toList()
+        return listOf("", "-musl").mapNotNull { suffix ->
+            val entry = archives.filter { it.groupValues[2] == suffix }.maxByOrNull { it.groupValues[3] }
+                ?: return@mapNotNull null
+            val (file, musl, date, sha) = entry.destructured
+            val abi = if (musl.isEmpty()) "glibc" else "musl"
+            val version = "${date.take(4)}-${date.substring(4, 6)}-${date.takeLast(2)} ($abi)"
+            RootfsRelease(source, version, "$base$date/$file", sha, null)
+        }
+    }
+
+    @Synchronized
+    private fun products(source: RootfsSource, refresh: Boolean): JSONObject {
+        if (!refresh) streamProducts?.let { return it }
+        val listing = small(source, "https://${source.host}/streams/v1/images.json", null, limit = 4 * 1024 * 1024)
+        val document = JSONObject(listing.toString(Charsets.UTF_8))
+        require(document.optString("format") == "products:1.0") { tr(R.string.workspace_rootfs_catalog_error) }
+        return document.getJSONObject("products").also { streamProducts = it }
+    }
+
+    private fun fromLinuxContainers(source: RootfsSource, refresh: Boolean): List<RootfsRelease> {
+        val products = products(source, refresh)
+        val releases = when (source) {
+            RootfsSource.Debian -> listOf("trixie", "bookworm")
+            RootfsSource.ArchArm -> listOf("current")
+            RootfsSource.OpenSuse -> listOf("tumbleweed", "16.1", "16.0")
+            RootfsSource.Devuan -> listOf("excalibur", "daedalus")
+            RootfsSource.AlmaLinux, RootfsSource.RockyLinux -> listOf("10", "9", "8")
+            RootfsSource.CentOs -> listOf("10-Stream", "9-Stream")
+            else -> error("Linux Containers source required")
+        }
+        return releases.mapNotNull { release ->
+            val product = products.optJSONObject("${source.id}:$release:arm64:default") ?: return@mapNotNull null
+            if (product.optString("arch") != "arm64" || product.optString("variant") != "default") return@mapNotNull null
+            val builds = product.optJSONObject("versions") ?: return@mapNotNull null
+            val artifact = builds.keys().asSequence().filter(streamBuild::matches).sortedDescending().firstNotNullOfOrNull { build ->
+                val file = builds.optJSONObject(build)?.optJSONObject("items")?.optJSONObject("root.tar.xz")
+                    ?: return@firstNotNullOfOrNull null
+                val path = "images/${source.id}/$release/arm64/default/$build/rootfs.tar.xz"
+                if (file.optString("path") == path) file else null
+            } ?: return@mapNotNull null
+            val sha = artifact.optString("sha256").takeIf(checksumPattern::matches)
+                ?: return@mapNotNull null
+            val size = artifact.optLong("size").takeIf { it in 1..downloadLimit } ?: return@mapNotNull null
+            val (id, shown) = when (source) {
+                RootfsSource.ArchArm -> "archarm" to "Rolling"
+                RootfsSource.OpenSuse -> if (release == "tumbleweed") "opensuse-tumbleweed" to "Tumbleweed"
+                    else "opensuse-leap" to "Leap $release"
+                RootfsSource.RockyLinux -> "rocky" to release
+                RootfsSource.CentOs -> "centos" to release.substringBefore('-')
+                else -> source.id to release
+            }
+            RootfsRelease(id, source.label, shown, "https://${source.host}/${artifact.getString("path")}", sha, size, source.hosts)
+        }
+    }
+
     private fun fedora(): List<RootfsRelease> {
         val source = RootfsSource.Fedora
         val registry = "https://${source.host}/v2/fedora"
@@ -223,10 +296,10 @@ internal class RootfsDepot {
     private fun text(source: RootfsSource, url: String, accept: String? = null) =
         small(source, url, accept).toString(Charsets.UTF_8)
 
-    private fun small(source: RootfsSource, url: String, accept: String?) =
+    private fun small(source: RootfsSource, url: String, accept: String?, limit: Int = 1024 * 1024) =
         connection(source.hosts, source.label, url, accept) { input, _ ->
-            input.readNBytes(1024 * 1024 + 1).also {
-                require(it.size <= 1024 * 1024) { tr(R.string.workspace_rootfs_catalog_error) }
+            input.readNBytes(limit + 1).also {
+                require(it.size <= limit) { tr(R.string.workspace_rootfs_catalog_error) }
             }
         }
 
@@ -239,9 +312,15 @@ internal class RootfsDepot {
 
     private fun <T> connect(hosts: Set<String>, url: String, headers: Map<String, String>,
                             read: (HttpsURLConnection, Int) -> T): T {
-        var uri = URI(url)
+        val origin = URI(url)
+        val streamArchive = linuxContainers in hosts && origin.host == linuxContainers &&
+            origin.path.startsWith("/images/")
+        var uri = origin
         repeat(5) {
-            require(uri.scheme == "https" && uri.host in hosts && uri.userInfo == null && uri.port in setOf(-1, 443)) {
+            val mirror = streamArchive && uri.rawPath == origin.rawPath &&
+                (uri.host?.endsWith(".$linuxContainers") == true || uri.host in streamMirrors)
+            require(uri.scheme == "https" && (uri.host in hosts || mirror) && uri.userInfo == null &&
+                uri.port in setOf(-1, 443)) {
                 tr(R.string.workspace_rootfs_host)
             }
             val connection = uri.toURL().openConnection() as HttpsURLConnection
@@ -270,6 +349,13 @@ internal class RootfsDepot {
     private companion object {
         const val downloadLimit = 512L * 1024 * 1024
         val checksumPattern = Regex("^[a-f0-9]{64}")
+        val streamBuild = Regex("[0-9]{8}_[0-9]{2}:[0-9]{2}")
+        val streamMirrors = setOf(
+            "fra1lxdmirror01.do.letsbuildthe.cloud", "sgp1lxdmirror01.do.letsbuildthe.cloud",
+            "blr1lxdmirror01.do.letsbuildthe.cloud", "syd1lxdmirror01.do.letsbuildthe.cloud",
+            "sfo3lxdmirror01.do.letsbuildthe.cloud", "lxd-images.server1.bg",
+        )
+        val voidChecksum = Regex("""(?m)^SHA256 \((void-aarch64(-musl)?-ROOTFS-([0-9]{8})\.tar\.xz)\) = ([a-f0-9]{64})[ \t]*$""")
         val gzipLayerTypes = setOf("application/vnd.oci.image.layer.v1.tar+gzip",
             "application/vnd.docker.image.rootfs.diff.tar.gzip")
         const val manifestTypes = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, " +

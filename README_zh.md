@@ -19,7 +19,7 @@ Walden 在 Android 上运行 Linux 终端和 Wayland 应用。可以从最小镜
 ## 功能
 
 - 在同一份托管 rootfs 上使用免 root 的 PRoot 或经授权的 Chroot。
-  支持下载 Fedora、Alpine 和 Ubuntu 官方镜像、导入本地归档、连接已有 Chroot。
+  支持下载 ARM64 镜像、导入本地归档、连接已有 Chroot。
 - 通过声明式预设安装软件包、写入容器配置，并在首页添加启动按钮。
 - 运行 Wayland 桌面或单个应用，可调分辨率、方向、刷新率、触控和实体键盘映射。
 - 内置 256 色终端和可选的 Android 设备桥接。显示与驱动实验可从独立的调试页启动。

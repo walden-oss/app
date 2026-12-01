@@ -11,7 +11,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -38,7 +37,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -81,7 +79,6 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -135,17 +132,17 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
     var graphicsStarted by rememberSaveable { mutableStateOf(0L) }
     var desktop by remember { mutableStateOf<DesktopSession?>(null) }
     var terminalFullscreen by rememberSaveable { mutableStateOf<FullscreenTerminal?>(null) }
-    val homeScroll = rememberLazyListState()
+    val homeScroll = rememberScrollState()
     val history = rememberTerminalHistory(state.logs.takeIf { page == Page.Home && state.terminal == null && it.isNotEmpty() })
     val homeTerminal = state.terminal ?: history
-    var homeTerminalCaptured by remember(homeTerminal) { mutableStateOf(false) }
+    var homeTerminalFocused by remember(homeTerminal) { mutableStateOf(false) }
     val interfaceSize = MaterialTheme.typography.bodyMedium.fontSize.value.roundToInt()
     val persistZoom = { size: Int -> controller.rememberTerminalZoom(size, interfaceSize) }
     val homeTerminalPane = remember(homeTerminal) {
         movableContentOf<Boolean, Dp, (() -> Unit)?, (Int) -> Unit> { fullscreen, height, toggle, saveZoom ->
             if (homeTerminal != null) TerminalPane(homeTerminal, height = height,
                 fullscreen = fullscreen, toggleFullscreen = toggle, persistZoom = saveZoom,
-                onCaptureChanged = { homeTerminalCaptured = it && !fullscreen })
+                onFocusChanged = { homeTerminalFocused = it && !fullscreen })
         }
     }
     val fullscreenAllowed = when (terminalFullscreen) {
@@ -319,7 +316,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         fun navigate(destination: Page) {
             notices.currentSnackbarData?.dismiss()
             if (page != destination || destination == Page.Containers) {
-                homeTerminalCaptured = false
+                homeTerminalFocused = false
                 section = null
                 settingDetail = null
                 configuredContainer = null
@@ -365,48 +362,48 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                     val homeViewportHeight = (maxHeight - pageVerticalPadding * 2).coerceAtLeast(0.dp)
-                    if (page == Page.Home && homeTerminalCaptured) {
-                        LaunchedEffect(homeTerminal, homeViewportHeight) {
-                            withFrameNanos { }
-                            val layout = homeScroll.layoutInfo
-                            val last = layout.visibleItemsInfo.lastOrNull()
-                            if (last != null && last.index == layout.totalItemsCount - 1) {
-                                val hidden = last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset
-                                if (hidden > 0) homeScroll.animateScrollBy(hidden.toFloat())
-                            }
-                        }
-                    }
                     if (settingsOpen) {
                         SettingsWorkspace(state, controller, distribution, section, settingDetail, settingsTwoPane, homeViewportHeight,
                             onSection = { section = it; settingDetail = null },
                             onDetail = { settingDetail = it })
+                    } else if (page == Page.Home) {
+                        val end = homeScroll.maxValue
+                        if (homeTerminalFocused && end != Int.MAX_VALUE) LaunchedEffect(homeTerminal, end) {
+                            homeScroll.animateScrollTo(end)
+                        }
+                        Column(
+                            Modifier.widthIn(max = 1130.dp).fillMaxWidth().verticalScroll(homeScroll)
+                                .padding(horizontal = if (expanded) 30.dp else 16.dp, vertical = pageVerticalPadding),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Text(page.label, style = MaterialTheme.typography.headlineLarge)
+                            Home(state, controller, { navigate(Page.Containers) }, { action ->
+                                desktop = controller.prepareDesktop(action = action)
+                            }, onConfigure = {
+                                navigate(Page.Containers)
+                                configuredContainer = state.selected?.id
+                                section = SettingSection.Linux
+                                settingDetail = SettingDetail.Configuration
+                            }, terminal = {
+                                val height = homeViewportHeight * (state.appearance.homeTerminalHeightPercent / 100f)
+                                homeTerminalPane(false, height, {
+                                    terminalFullscreen = if (state.running && state.terminal === homeTerminal)
+                                        FullscreenTerminal.Session else FullscreenTerminal.History
+                                }, persistZoom)
+                            }) { destination ->
+                                navigate(Page.Settings)
+                                section = destination
+                            }
+                        }
                     } else key(page) {
                         LazyColumn(
-                            Modifier.widthIn(max = if (page == Page.Home) 1130.dp else 960.dp).fillMaxWidth(),
-                            state = if (page == Page.Home) homeScroll else rememberLazyListState(),
+                            Modifier.widthIn(max = 960.dp).fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = if (expanded) 30.dp else 16.dp, vertical = pageVerticalPadding),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             item { Text(page.label, style = MaterialTheme.typography.headlineLarge) }
                             item {
                                 when (page) {
-                                    Page.Home -> Home(state, controller, { navigate(Page.Containers) }, { action ->
-                                        desktop = controller.prepareDesktop(action = action)
-                                    }, onConfigure = {
-                                        navigate(Page.Containers)
-                                        configuredContainer = state.selected?.id
-                                        section = SettingSection.Linux
-                                        settingDetail = SettingDetail.Configuration
-                                    }, terminal = {
-                                        val height = homeViewportHeight * (state.appearance.homeTerminalHeightPercent / 100f)
-                                        homeTerminalPane(false, height, {
-                                            terminalFullscreen = if (state.running && state.terminal === homeTerminal)
-                                                FullscreenTerminal.Session else FullscreenTerminal.History
-                                        }, persistZoom)
-                                    }) { destination ->
-                                        navigate(Page.Settings)
-                                        section = destination
-                                    }
                                     Page.Containers -> Containers(state, controller) {
                                         configuredContainer = it.id
                                         section = null
@@ -418,7 +415,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                                         controller.beginDisplayProbe()
                                         graphics = true
                                     }) { index -> desktop = controller.prepareDesktop(index) }
-                                    Page.Settings -> Unit
+                                    Page.Home, Page.Settings -> Unit
                                 }
                             }
                         }

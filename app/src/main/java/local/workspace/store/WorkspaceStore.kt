@@ -378,7 +378,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
             val id = entry.name.removePrefix(removedPrefix)
             val metadata = entry.toPath().resolve("metadata.json")
             if (Files.isRegularFile(metadata, NOFOLLOW_LINKS)) {
-                val data = JSONObject(Files.readString(metadata))
+                val data = JSONObject(Files.newBufferedReader(metadata).use { it.readText() })
                 val storageId = data.optString("storageId", id)
                 if (!data.has("external") && storageId != id && validId(storageId) &&
                     installed.none { it.id == storageId || it.storageId == storageId }) {
@@ -522,7 +522,9 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
         if (Files.isSymbolicLink(resolv)) Files.delete(resolv)
         if (!Files.exists(resolv, NOFOLLOW_LINKS) ||
             (Files.isRegularFile(resolv, NOFOLLOW_LINKS) && Files.size(resolv) == 0L)) {
-            Files.writeString(resolv, nameservers.joinToString("\n", postfix = "\n") { "nameserver $it" })
+            Files.newBufferedWriter(resolv).use { writer ->
+                writer.write(nameservers.joinToString("\n", postfix = "\n") { "nameserver $it" })
+            }
         }
     }
 

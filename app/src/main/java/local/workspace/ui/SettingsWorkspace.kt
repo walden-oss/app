@@ -91,7 +91,8 @@ internal enum class SettingSection(private val titleId: Int, private val summary
     Input(R.string.text_keyboard_and_touch, R.string.text_key_mapping_and_touch_input),
     Linux(R.string.text_linux_session, R.string.text_runtime_niri_and_drivers),
     Devices(R.string.text_device_bridge, R.string.text_android_status_audio_and_camera),
-    Appearance(R.string.appearance_settings, R.string.appearance_summary);
+    Appearance(R.string.appearance_settings, R.string.appearance_summary),
+    About(R.string.about_title, R.string.about_summary);
 
     val title get() = tr(titleId)
     val summary get() = tr(summaryId)
@@ -116,7 +117,9 @@ internal fun SettingsWorkspace(
     }
     val save: (Settings) -> Unit = { controller.save(it, announce = false, distribution = distribution) }
     val runtime = distribution?.runtime(settings.runtime) ?: settings.runtime
-    val sections = SettingSection.entries.filter { distribution == null || it != SettingSection.Appearance }
+    val sections = SettingSection.entries.filter {
+        distribution == null || it != SettingSection.Appearance && it != SettingSection.About
+    }
     val active = section?.takeIf(sections::contains) ?: if (twoPane) sections.first() else null
     val inset = if (twoPane) 24.dp else 16.dp
     val resettable = remember(distribution, state.settingsRevision) {
@@ -260,6 +263,7 @@ private fun SettingsDetail(
                 save(settings.copy(devices = it))
             }
             SettingSection.Appearance -> AppearanceSettings(state, controller, homeViewportHeight)
+            SettingSection.About -> AboutWorkspace(controller::message)
         }
     }
 }
@@ -740,6 +744,11 @@ internal fun SettingGlyph(section: SettingSection, modifier: Modifier) {
                 outline(3, 3, 18, 18, 7f)
                 for ((x, y) in listOf(8 to 9, 13 to 7, 16 to 11, 10 to 15, 15 to 17))
                     drawCircle(color, 1.15f * unit, Offset(x * unit, y * unit))
+            }
+            SettingSection.About -> {
+                drawCircle(color, 9 * unit, Offset(12 * unit, 12 * unit), style = Stroke(1.65f * unit))
+                drawCircle(color, 1.1f * unit, Offset(12 * unit, 8 * unit))
+                line(12, 12, 12, 17)
             }
         }
     }

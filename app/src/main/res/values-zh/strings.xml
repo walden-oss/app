@@ -282,4 +282,15 @@
     <string name="preset_preview_plasma">可启动完整的 Plasma 桌面，也可单独打开 Konsole。</string>
     <string name="preset_preview_weston">Wayland 参考桌面，适合检查客户端兼容性。</string>
     <string name="guest_username_reserved">请选择 root 以外的用户名。</string>
+    <string name="about_title">关于</string>
+    <string name="about_summary">版本、项目与致谢</string>
+    <string name="about_version">v%1$s</string>
+    <string name="about_build">构建 %1$d</string>
+    <string name="about_maintainer">项目维护者</string>
+    <string name="about_repository">源代码</string>
+    <string name="about_releases">发布版本</string>
+    <string name="about_issues">反馈问题</string>
+    <string name="about_license">许可证</string>
+    <string name="about_credits">致谢</string>
+    <string name="about_open_failed">没有可打开此链接的浏览器。</string>
 </resources>

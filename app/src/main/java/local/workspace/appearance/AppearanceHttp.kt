@@ -36,6 +36,6 @@ internal object AppearanceHttp {
         error(tr(R.string.appearance_catalog_invalid))
     }
 
-    private val hosts = setOf("api.github.com", "raw.githubusercontent.com", "github.com",
+    private val hosts = setOf("api.github.com", "raw.githubusercontent.com", "github.com", "avatars.githubusercontent.com",
         "release-assets.githubusercontent.com", "objects.githubusercontent.com")
 }

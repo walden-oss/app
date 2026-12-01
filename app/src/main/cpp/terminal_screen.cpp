@@ -2,6 +2,7 @@
 #include <vterm.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <string_view>
@@ -335,9 +336,36 @@ Java_local_workspace_terminal_TerminalBuffer_progressValue(JNIEnv *, jobject, jl
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_local_workspace_terminal_TerminalBuffer_dynamicBackground(JNIEnv *, jobject, jlong value) {
+Java_local_workspace_terminal_TerminalBuffer_resolveViewportBackground(JNIEnv *, jobject, jlong value, jboolean infer) {
     const auto &terminal = *handle(value);
-    return terminal.dynamic_colors[1] ? static_cast<jint>(terminal.colors[1]) : 0;
+    if (terminal.dynamic_colors[1]) return static_cast<jint>(terminal.colors[1]);
+    if (!infer || !terminal.alternate_screen) return 0;
+
+    int height, width;
+    vterm_get_size(terminal.term, &height, &width);
+    constexpr int grid = 5;
+    std::array<jint, grid * grid> samples{};
+    // Sample the application body above its usual bottom status line.
+    for (int row = 0; row < grid; ++row) {
+        for (int col = 0; col < grid; ++col) {
+            VTermScreenCell cell{};
+            const VTermPos position{(height - 1) * row / grid, (width - 1) * (col + 1) / (grid + 1)};
+            if (!vterm_screen_get_cell(terminal.screen, position, &cell)) continue;
+            const jint bg = argb(terminal.screen, cell.attrs.reverse ? cell.fg : cell.bg);
+            samples[row * grid + col] = bg == 1 ? static_cast<jint>(terminal.colors[0]) : bg;
+        }
+    }
+    jint background = 0;
+    auto support = std::count(samples.begin(), samples.end(), background);
+    for (const auto color : samples) {
+        if (color == background) continue;
+        const auto count = std::count(samples.begin(), samples.end(), color);
+        if (count > support) {
+            background = color;
+            support = count;
+        }
+    }
+    return background;
 }
 
 extern "C" JNIEXPORT jint JNICALL

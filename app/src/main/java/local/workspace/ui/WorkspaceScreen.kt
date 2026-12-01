@@ -73,6 +73,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -82,7 +84,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -110,6 +114,7 @@ import local.workspace.preset.GuestAction
 import local.workspace.preset.GuestActionKind
 import local.workspace.runtime.DesktopSession
 import local.workspace.terminal.TerminalHistory
+import local.workspace.terminal.TerminalBuffer
 import local.workspace.terminal.TerminalPane
 import local.workspace.terminal.rememberTerminalHistory
 
@@ -161,6 +166,8 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
     LaunchedEffect(homeTerminal, fullscreenAllowed) {
         if (homeTerminal == null || !fullscreenAllowed) terminalFullscreen = null
     }
+    val fullscreenSession = homeTerminal.takeIf { page == Page.Home && fullscreenAllowed && desktop == null && !graphics }
+    if (fullscreenSession == null) SetSystemBarAppearance(darkIcons = !useDarkTheme(state.appearance.mode))
     if (desktop != null) {
         val current = checkNotNull(desktop)
         val close = { controller.stop(); desktop = null }
@@ -284,13 +291,9 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         }
         return
     }
-    if (page == Page.Home && fullscreenAllowed && homeTerminal != null) {
-        val closeFullscreen = { terminalFullscreen = null }
-        val decoration = terminalFullscreenWindow(closeFullscreen)
-        Surface(Modifier.fillMaxSize().then(decoration), color = MaterialTheme.colorScheme.surface) {
-            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                homeTerminalPane(true, 0.dp, null, persistZoom)
-            }
+    if (fullscreenSession != null) {
+        FullscreenTerminalSurface(fullscreenSession, onBack = { terminalFullscreen = null }) {
+            homeTerminalPane(true, 0.dp, null, persistZoom)
         }
         return
     }
@@ -361,7 +364,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             },
         ) { inset ->
             val workspaceInsets = Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset)
-            Row(if (page == Page.Home) workspaceInsets.imePadding() else workspaceInsets) {
+            Row(workspaceInsets) {
                 if (expanded) NavigationRail(Modifier.fillMaxHeight()) {
                     Page.entries.forEach { item ->
                         NavigationRailItem(page == item, { navigate(item) }, { Icon(item.icon, null) },
@@ -375,32 +378,35 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                             onSection = { section = it; settingDetail = null },
                             onDetail = { settingDetail = it })
                     } else if (page == Page.Home) {
-                        val end = homeScroll.maxValue
-                        if (homeTerminalFocused && end != Int.MAX_VALUE) LaunchedEffect(homeTerminal, end) {
-                            homeScroll.animateScrollTo(end)
-                        }
-                        Column(
-                            Modifier.widthIn(max = 1130.dp).fillMaxWidth().verticalScroll(homeScroll)
-                                .padding(horizontal = if (expanded) 30.dp else 16.dp, vertical = pageVerticalPadding),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            Text(page.label, style = MaterialTheme.typography.headlineLarge)
-                            Home(state, controller, { navigate(Page.Containers) }, { action ->
-                                desktop = controller.prepareDesktop(action = action)
-                            }, onConfigure = {
-                                navigate(Page.Containers)
-                                configuredContainer = state.selected?.id
-                                section = SettingSection.Linux
-                                settingDetail = SettingDetail.Configuration
-                            }, terminal = {
-                                val height = homeViewportHeight * (state.appearance.homeTerminalHeightPercent / 100f)
-                                homeTerminalPane(false, height, {
-                                    terminalFullscreen = if (state.running && state.terminal === homeTerminal)
-                                        FullscreenTerminal.Session else FullscreenTerminal.History
-                                }, persistZoom)
-                            }) { destination ->
-                                navigate(Page.Settings)
-                                section = destination
+                        BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
+                            val end = homeScroll.maxValue
+                            if (homeTerminalFocused && end != Int.MAX_VALUE) LaunchedEffect(homeTerminal, end) {
+                                homeScroll.animateScrollTo(end)
+                            }
+                            val preferredHeight = homeViewportHeight * (state.appearance.homeTerminalHeightPercent / 100f)
+                            val visibleHeight = (maxHeight - pageVerticalPadding).coerceAtLeast(0.dp)
+                            Column(
+                                Modifier.widthIn(max = 1130.dp).fillMaxWidth().verticalScroll(homeScroll)
+                                    .padding(horizontal = if (expanded) 30.dp else 16.dp, vertical = pageVerticalPadding),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                Text(page.label, style = MaterialTheme.typography.headlineLarge)
+                                Home(state, controller, { navigate(Page.Containers) }, { action ->
+                                    desktop = controller.prepareDesktop(action = action)
+                                }, onConfigure = {
+                                    navigate(Page.Containers)
+                                    configuredContainer = state.selected?.id
+                                    section = SettingSection.Linux
+                                    settingDetail = SettingDetail.Configuration
+                                }, terminal = {
+                                    homeTerminalPane(false, preferredHeight.coerceAtMost(visibleHeight), {
+                                        terminalFullscreen = if (state.running && state.terminal === homeTerminal)
+                                            FullscreenTerminal.Session else FullscreenTerminal.History
+                                    }, persistZoom)
+                                }) { destination ->
+                                    navigate(Page.Settings)
+                                    section = destination
+                                }
                             }
                         }
                     } else key(page) {
@@ -435,6 +441,31 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
 }
 
 @Composable
+private fun SetSystemBarAppearance(darkIcons: Boolean) {
+    val window = (LocalContext.current as? ComponentActivity)?.window ?: return
+    SideEffect {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = darkIcons
+            isAppearanceLightNavigationBars = darkIcons
+        }
+    }
+}
+
+@Composable
+private fun FullscreenTerminalSurface(terminal: TerminalBuffer, onBack: () -> Unit, content: @Composable () -> Unit) {
+    val revision by terminal.revision.collectAsState()
+    val palette = LocalTerminalPalette.current
+    val background = remember(terminal, revision, palette) {
+        Color(terminal.viewportBackground().takeUnless { it == 0 } ?: palette.background)
+    }
+    SetSystemBarAppearance(darkIcons = background.luminance() > .179f)
+    val decoration = terminalFullscreenWindow(onBack)
+    Surface(Modifier.fillMaxSize().then(decoration), color = background) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) { content() }
+    }
+}
+
+@Composable
 private fun terminalFullscreenWindow(onBack: () -> Unit): Modifier {
     val activity = LocalContext.current as? ComponentActivity
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -445,15 +476,19 @@ private fun terminalFullscreenWindow(onBack: () -> Unit): Modifier {
         }
         onBack()
     }
-    DisposableEffect(activity) {
-        val controller = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+    val window = activity?.window
+    DisposableEffect(window) {
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         val behavior = controller?.systemBarsBehavior
+        val enforceNavContrast = window?.isNavigationBarContrastEnforced
+        window?.isNavigationBarContrastEnforced = false
         val bars = WindowInsetsCompat.Type.systemBars()
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(bars)
         onDispose {
             controller?.show(bars)
             if (behavior != null) controller.systemBarsBehavior = behavior
+            if (window != null && enforceNavContrast != null) window.isNavigationBarContrastEnforced = enforceNavContrast
         }
     }
     return backPreview

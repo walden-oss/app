@@ -7,8 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
-import androidx.core.view.WindowCompat
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import local.workspace.ui.WorkspaceScreen
@@ -17,7 +15,6 @@ import local.workspace.input.FocusedWorkspaceKeyboard
 import local.workspace.input.LocalHardwareInputRouter
 import local.workspace.terminal.TerminalView
 import local.workspace.ui.WorkspaceTheme
-import local.workspace.ui.useDarkTheme
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: WorkspaceController
@@ -30,13 +27,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val state by controller.state.collectAsState()
-            val dark = useDarkTheme(state.appearance.mode)
-            SideEffect {
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
-                }
-            }
             WorkspaceTheme(state.appearance, state.fonts) {
                 CompositionLocalProvider(LocalHardwareInputRouter provides keyboard) {
                     WorkspaceScreen(state, controller)

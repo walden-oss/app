@@ -221,7 +221,7 @@ private fun InstallLogCard(terminal: TerminalBuffer, height: Dp, expanded: Boole
     val transition = updateTransition(expanded, label = "Installation log")
     val palette = LocalTerminalPalette.current
     val revision by terminal.revision.collectAsState()
-    val override = remember(terminal, revision) { terminal.backgroundOverride() }
+    val override = remember(terminal, revision) { terminal.viewportBackground(inferFromAlternateScreen = false) }
     val background = Color(if (override == 0) palette.background else override)
     val foreground = when {
         override == 0 -> Color(palette.foreground)

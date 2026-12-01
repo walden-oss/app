@@ -31,7 +31,6 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -126,10 +125,6 @@ internal fun TerminalPane(
     val focusColor = MaterialTheme.colorScheme.primary.toArgb()
     val typeface = LocalTerminalTypeface.current
     val palette = LocalTerminalPalette.current
-    val fullscreenBackground = if (fullscreen) {
-        val override = remember(terminal, revision) { terminal.backgroundOverride() }
-        Color(if (override == 0) palette.background else override)
-    } else null
     val density = LocalDensity.current
     val baseSize = LocalTerminalFontSize.current.value.roundToInt()
     var temporarySize by remember(terminal, baseSize) { mutableStateOf<Int?>(null) }
@@ -150,11 +145,10 @@ internal fun TerminalPane(
         }
     }
     key(terminal) {
-        Column(if (fullscreenBackground != null) Modifier.fillMaxSize().background(fullscreenBackground)
-            else Modifier.fillMaxWidth(),
+        Column(if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (showProgress) TerminalProgress(terminal, reserveSpace = fullscreen,
-                trackColor = fullscreenBackground ?: ProgressIndicatorDefaults.linearTrackColor)
+                trackColor = if (fullscreen) Color.Transparent else ProgressIndicatorDefaults.linearTrackColor)
             val viewport = if (fullscreen) Modifier.weight(1f) else Modifier.height(height)
             Box(viewport.fillMaxWidth()) {
                 AndroidView(factory = { context ->

@@ -69,6 +69,7 @@ internal class TerminalBuffer(
         if (handle == 0L || value == palette) return
         palette = value
         applyPalette(handle, value.colors().toIntArray())
+        revision.value++
     }
 
     @Synchronized
@@ -98,7 +99,8 @@ internal class TerminalBuffer(
     }
 
     @Synchronized
-    fun backgroundOverride(): Int = if (handle == 0L) 0 else dynamicBackground(handle)
+    fun viewportBackground(inferFromAlternateScreen: Boolean = true): Int =
+        if (handle == 0L) 0 else resolveViewportBackground(handle, inferFromAlternateScreen)
 
     @Synchronized
     fun priorityKey(event: KeyEvent): Boolean = interactive && handle != 0L &&
@@ -183,7 +185,7 @@ internal class TerminalBuffer(
     private external fun feedBytes(handle: Long, bytes: ByteArray, size: Int): ByteArray
     private external fun applyPalette(handle: Long, colors: IntArray)
     private external fun progressValue(handle: Long): Int
-    private external fun dynamicBackground(handle: Long): Int
+    private external fun resolveViewportBackground(handle: Long, inferFromAlternateScreen: Boolean): Int
     private external fun keyboardFlags(handle: Long): Int
     private external fun encodeKey(handle: Long, key: Int, unicode: Int, modifiers: Int): ByteArray
     private external fun encodeClick(handle: Long, row: Int, column: Int, modifiers: Int): ByteArray

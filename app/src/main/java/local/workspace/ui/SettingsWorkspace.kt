@@ -70,6 +70,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import kotlinx.serialization.Serializable
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
 import local.workspace.display.DesktopGeometry
@@ -86,6 +87,7 @@ import local.workspace.model.PointerAxes
 import local.workspace.model.ToolbarEdge
 import local.workspace.input.DesktopKeyService
 
+@Serializable
 internal enum class SettingSection(private val titleId: Int, private val summaryId: Int) {
     Display(R.string.text_display_and_rendering, R.string.text_resolution_refresh_rate_and_buffers),
     Input(R.string.text_keyboard_and_touch, R.string.text_key_mapping_and_touch_input),
@@ -98,7 +100,14 @@ internal enum class SettingSection(private val titleId: Int, private val summary
     val summary get() = tr(summaryId)
 }
 
-internal enum class SettingDetail { Keyboard, Mesa, Configuration }
+@Serializable
+internal enum class SettingDetail(private val titleId: Int) {
+    Keyboard(R.string.text_keyboard_mapping),
+    Mesa(R.string.text_mesa_driver_file),
+    Configuration(R.string.container_config_title);
+
+    val title get() = tr(titleId)
+}
 
 @Composable
 internal fun SettingsWorkspace(
@@ -122,33 +131,8 @@ internal fun SettingsWorkspace(
     }
     val active = section?.takeIf(sections::contains) ?: if (twoPane) sections.first() else null
     val inset = if (twoPane) 24.dp else 16.dp
-    val resettable = remember(distribution, state.settingsRevision) {
-        distribution?.let(controller::hasOverrides) == true
-    }
-    var reset by remember(distribution?.id) { mutableStateOf(false) }
     Column(Modifier.width(if (detail == SettingDetail.Keyboard) 1350.dp else 1130.dp)
-        .fillMaxSize().padding(horizontal = inset)) {
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val heading = when (detail) {
-                SettingDetail.Keyboard -> tr(R.string.text_keyboard_mapping)
-                SettingDetail.Mesa -> tr(R.string.text_mesa_driver_file)
-                SettingDetail.Configuration -> tr(R.string.container_config_title)
-                null -> if (twoPane || active == null) distribution?.name ?: tr(R.string.text_settings) else active.title
-            }
-            Text(heading, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (distribution != null && resettable && detail == null)
-                TextButton(onClick = { reset = true }) { Text(tr(R.string.reset_container_settings)) }
-        }
-        if (reset && distribution != null) AlertDialog(onDismissRequest = { reset = false },
-            title = { Text(tr(R.string.reset_container_settings)) },
-            text = { Text(tr(R.string.reset_container_settings_prompt)) },
-            confirmButton = { TextButton(onClick = {
-                controller.resetContainerSettings(distribution)
-                reset = false
-            }) { Text(tr(R.string.reset_container_settings)) } },
-            dismissButton = { TextButton(onClick = { reset = false }) { Text(tr(R.string.text_cancel)) } })
+        .fillMaxSize().padding(start = inset, end = inset, top = 12.dp)) {
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalAlignment = Alignment.Top) {
             if (twoPane && detail != SettingDetail.Keyboard) {
@@ -177,6 +161,24 @@ internal fun SettingsWorkspace(
             }
         }
     }
+}
+
+@Composable
+internal fun ContainerSettingsResetAction(distribution: Distribution, state: WorkspaceState, controller: WorkspaceController) {
+    val resettable = remember(distribution, state.settingsRevision) { controller.hasOverrides(distribution) }
+    if (!resettable) return
+    var reset by rememberSaveable(distribution.id) { mutableStateOf(false) }
+    TextButton(onClick = { reset = true }) { Text(tr(R.string.reset_container_settings)) }
+    if (reset) AlertDialog(
+        onDismissRequest = { reset = false },
+        title = { Text(tr(R.string.reset_container_settings)) },
+        text = { Text(tr(R.string.reset_container_settings_prompt)) },
+        confirmButton = { TextButton(onClick = {
+            controller.resetContainerSettings(distribution)
+            reset = false
+        }) { Text(tr(R.string.reset_container_settings)) } },
+        dismissButton = { TextButton(onClick = { reset = false }) { Text(tr(R.string.text_cancel)) } },
+    )
 }
 
 @Composable

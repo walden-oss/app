@@ -10,6 +10,10 @@ import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -27,7 +31,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -39,13 +42,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -76,10 +75,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,17 +86,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.ui.NavDisplay
 import kotlin.math.roundToInt
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
@@ -108,7 +109,6 @@ import local.workspace.display.desktopGeometry
 import local.workspace.display.dimensionLabel
 import local.workspace.model.DesktopBackAction
 import local.workspace.model.Distribution
-import local.workspace.model.RuntimeMode
 import local.workspace.model.ToolbarEdge
 import local.workspace.preset.GuestAction
 import local.workspace.preset.GuestActionKind
@@ -118,34 +118,24 @@ import local.workspace.terminal.TerminalBuffer
 import local.workspace.terminal.TerminalPane
 import local.workspace.terminal.rememberTerminalHistory
 
-private enum class Page(private val caption: () -> String, val icon: ImageVector) {
-    Home({ tr(R.string.text_workspace) }, Icons.Default.Home), Containers({ tr(R.string.text_containers) }, Icons.AutoMirrored.Filled.List),
-    Settings({ tr(R.string.text_settings) }, Icons.Default.Settings), Debug({ tr(R.string.text_debug) }, Icons.Default.Build);
-    val label get() = caption()
-}
-
-private enum class FullscreenTerminal { Session, History }
 private val pageVerticalPadding = 20.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceController) {
-    var page by rememberSaveable { mutableStateOf(Page.Home) }
-    var graphics by rememberSaveable { mutableStateOf(false) }
-    var section by rememberSaveable { mutableStateOf<SettingSection?>(null) }
-    var settingDetail by rememberSaveable { mutableStateOf<SettingDetail?>(null) }
-    var configuredContainer by rememberSaveable { mutableStateOf<String?>(null) }
-    var graphicsPreset by rememberSaveable { mutableStateOf<Int?>(null) }
-    var graphicsStarted by rememberSaveable { mutableStateOf(0L) }
+    val stack = rememberNavBackStack(WorkspaceTab.Home)
+    val navigation = remember(stack) { WorkspaceNavigation(stack) }
+    val currentRoute = navigation.current
     var desktop by remember { mutableStateOf<DesktopSession?>(null) }
-    var terminalFullscreen by rememberSaveable { mutableStateOf<FullscreenTerminal?>(null) }
     val homeScroll = rememberScrollState()
     val containerId = state.selected?.id
     val sessionTerminal = state.terminal?.takeIf { containerId != null && state.lastLaunch?.distributionId == containerId }
+    val savedTranscript = containerId?.let { id ->
+        state.logHistory.firstOrNull { it.distributionId == id }?.text?.takeIf(String::isNotEmpty)
+    }
     val history = rememberTerminalHistory(
-        if (page == Page.Home && sessionTerminal == null && containerId != null)
-            state.logHistory.firstOrNull { it.distributionId == containerId }?.text?.takeIf(String::isNotEmpty)
-        else null,
+        savedTranscript.takeIf { sessionTerminal == null &&
+            (currentRoute == WorkspaceTab.Home || currentRoute is FullscreenTerminal) },
     )
     val homeTerminal = sessionTerminal ?: history
     var homeTerminalFocused by remember(homeTerminal) { mutableStateOf(false) }
@@ -158,16 +148,18 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 onFocusChanged = { homeTerminalFocused = it && !fullscreen })
         }
     }
-    val fullscreenAllowed = when (terminalFullscreen) {
-        FullscreenTerminal.Session -> state.running && state.terminal === homeTerminal
-        FullscreenTerminal.History -> true
-        null -> false
+    val fullscreen = currentRoute as? FullscreenTerminal
+    val fullscreenAllowed = fullscreen != null && homeTerminal != null &&
+        (!fullscreen.session || (state.running && state.terminal === homeTerminal))
+    val removedContainer = (currentRoute as? SettingsPage)?.containerId?.let { id ->
+        state.distributions.none { it.id == id }
+    } == true
+    LaunchedEffect(currentRoute, fullscreenAllowed, removedContainer) {
+        if (fullscreen != null && !fullscreenAllowed && navigation.current == fullscreen) navigation.back()
+        if (removedContainer && navigation.current == currentRoute) navigation.openTab(WorkspaceTab.Containers)
+        if (currentRoute != WorkspaceTab.Home) homeTerminalFocused = false
     }
-    LaunchedEffect(homeTerminal, fullscreenAllowed) {
-        if (homeTerminal == null || !fullscreenAllowed) terminalFullscreen = null
-    }
-    val fullscreenSession = homeTerminal.takeIf { page == Page.Home && fullscreenAllowed && desktop == null && !graphics }
-    if (fullscreenSession == null) SetSystemBarAppearance(darkIcons = !useDarkTheme(state.appearance.mode))
+    if (!fullscreenAllowed) SetSystemBarAppearance(darkIcons = !useDarkTheme(state.appearance.mode))
     if (desktop != null) {
         val current = checkNotNull(desktop)
         val close = { controller.stop(); desktop = null }
@@ -219,10 +211,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         DesktopBackHandler(activity) {
             val now = SystemClock.uptimeMillis()
             if (lastBack?.let { now - it <= options.doubleBackMillis } == true) {
-                page = Page.Home
-                section = null
-                settingDetail = null
-                configuredContainer = null
+                navigation.openTab(WorkspaceTab.Home)
                 close()
             } else {
                 lastBack = now
@@ -273,164 +262,197 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         }
         return
     }
-    if (graphics) {
-        fun closeProbe(result: String) {
-            if (!graphics) return
-            graphics = false
-            controller.completeDisplayProbe(graphicsStarted, result)
+    val notices = remember { SnackbarHostState() }
+    LaunchedEffect(controller, notices) {
+        controller.notices.collect { message ->
+            notices.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Short)
         }
-        val backPreview = workspaceBackPreview { closeProbe(tr(R.string.text_stop_display_probe)) }
-        Box(Modifier.fillMaxSize().then(backPreview)) {
-            GraphicsProbe(controller.probeConfiguration(graphicsPreset), controller::append) {
-                controller.message(it)
-                closeProbe(it)
-            }
-            TextButton(onClick = { closeProbe(tr(R.string.text_stop_display_probe)) }, Modifier.align(Alignment.TopEnd).padding(36.dp)) {
-                Text(tr(R.string.text_stop_display_probe))
-            }
-        }
-        return
     }
-    if (fullscreenSession != null) {
-        FullscreenTerminalSurface(fullscreenSession, onBack = { terminalFullscreen = null }) {
-            homeTerminalPane(true, 0.dp, null, persistZoom)
-        }
-        return
+    fun back() {
+        notices.currentSnackbarData?.dismiss()
+        val probe = navigation.current as? DisplayProbePage
+        if (probe != null) controller.completeDisplayProbe(probe.started, tr(R.string.text_stop_display_probe))
+        navigation.back()
     }
-    RootfsOperationDialog(state, controller)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val notices = remember { SnackbarHostState() }
-        LaunchedEffect(controller, notices) {
-            controller.notices.collect { message ->
-                notices.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Short)
-            }
-        }
-        val expanded = maxWidth >= 840.dp
-        val settingsTwoPane = maxWidth >= if (expanded) 930.dp else 822.dp
-        val distribution = if (page == Page.Containers)
-            state.distributions.firstOrNull { it.id == configuredContainer } else null
-        val settingsOpen = page == Page.Settings || distribution != null
-        val showSectionBack = settingsOpen && section != null && !settingsTwoPane
-        val showBack = settingsOpen && (settingDetail != null || showSectionBack || distribution != null)
-        fun back() {
-            notices.currentSnackbarData?.dismiss()
-            when {
-                settingDetail != null -> settingDetail = null
-                showSectionBack -> section = null
-                distribution != null -> {
-                    configuredContainer = null
-                    section = null
+    fun openTab(tab: WorkspaceTab) {
+        notices.currentSnackbarData?.dismiss()
+        navigation.openTab(tab)
+    }
+    if (currentRoute is WorkspaceTab || currentRoute is SettingsPage) RootfsOperationDialog(state, controller)
+
+    // NavDisplay keeps entries while they are on the stack. Read the latest controller state in each retained entry.
+    val renderEntry by rememberUpdatedState<@Composable (WorkspaceRoute) -> Unit>({ route ->
+        when (route) {
+            is DisplayProbePage -> {
+                if (navigation.current == route) {
+                    fun closeProbe(result: String) {
+                        if (navigation.current != route) return
+                        controller.completeDisplayProbe(route.started, result)
+                        navigation.back()
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        GraphicsProbe(controller.probeConfiguration(route.profile), controller::append) {
+                            controller.message(it)
+                            closeProbe(it)
+                        }
+                        TextButton(
+                            onClick = { closeProbe(tr(R.string.text_stop_display_probe)) },
+                            modifier = Modifier.align(Alignment.TopEnd).padding(36.dp),
+                        ) { Text(tr(R.string.text_stop_display_probe)) }
+                    }
                 }
-                else -> page = Page.Home
             }
-        }
-        fun navigate(destination: Page) {
-            notices.currentSnackbarData?.dismiss()
-            if (page != destination || destination == Page.Containers) {
-                homeTerminalFocused = false
-                section = null
-                settingDetail = null
-                configuredContainer = null
+            is FullscreenTerminal -> {
+                val active = navigation.current == route && fullscreenAllowed
+                if (homeTerminal != null) FullscreenTerminalSurface(homeTerminal, active) {
+                    if (active) homeTerminalPane(true, 0.dp, null, persistZoom)
+                }
             }
-            page = destination
+            else -> WorkspacePage(
+                route, state, controller, navigation, notices, ::back, ::openTab,
+                home = { expanded, homeViewportHeight ->
+                    val active = navigation.current == WorkspaceTab.Home
+                    // During a preview, only the foreground entry may own the live PTY view.
+                    val preview = if (!active) {
+                        val transcript = if (sessionTerminal != null) state.logs else savedTranscript
+                        rememberTerminalHistory(transcript?.takeLast(32 * 1024)?.takeIf(String::isNotEmpty))
+                    } else null
+                    BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
+                        val end = homeScroll.maxValue
+                        if (active && homeTerminalFocused && end != Int.MAX_VALUE) LaunchedEffect(homeTerminal, end) {
+                            homeScroll.animateScrollTo(end)
+                        }
+                        val preferredHeight = homeViewportHeight * (state.appearance.homeTerminalHeightPercent / 100f)
+                        val visibleHeight = (maxHeight - pageVerticalPadding).coerceAtLeast(0.dp)
+                        Column(
+                            Modifier.widthIn(max = 1130.dp).fillMaxWidth().verticalScroll(homeScroll)
+                                .padding(horizontal = if (expanded) 30.dp else 16.dp, vertical = pageVerticalPadding),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Home(state, controller, { openTab(WorkspaceTab.Containers) }, { action ->
+                                desktop = controller.prepareDesktop(action = action)
+                            }, onConfigure = {
+                                state.selected?.let { container ->
+                                    openTab(WorkspaceTab.Containers)
+                                    navigation.openContainer(container.id)
+                                    navigation.openDetail(container.id, SettingSection.Linux, SettingDetail.Configuration)
+                                }
+                            }, terminal = {
+                                val height = preferredHeight.coerceAtMost(visibleHeight)
+                                if (active) homeTerminalPane(false, height, {
+                                    navigation.push(FullscreenTerminal(session = state.running && state.terminal === homeTerminal))
+                                }, persistZoom)
+                                else if (preview != null) TerminalPane(preview, height)
+                            }) { destination ->
+                                openTab(WorkspaceTab.Settings)
+                                navigation.openSection(null, destination)
+                            }
+                        }
+                    }
+                },
+                openProbe = { profile ->
+                    controller.beginDisplayProbe()
+                    navigation.push(DisplayProbePage(profile, System.currentTimeMillis()))
+                },
+                openGuestProbe = { profile -> desktop = controller.prepareDesktop(profile) },
+            )
         }
-        val backPreview = workspaceBackPreview(enabled = page != Page.Home, onBack = ::back)
+    })
+    NavDisplay(
+        backStack = navigation.backStack,
+        modifier = Modifier.fillMaxSize(),
+        onBack = ::back,
+        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+        popTransitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+        entryProvider = { key -> NavEntry(key) { renderEntry(it as WorkspaceRoute) } },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkspacePage(
+    route: WorkspaceRoute,
+    state: WorkspaceState,
+    controller: WorkspaceController,
+    navigation: WorkspaceNavigation,
+    notices: SnackbarHostState,
+    back: () -> Unit,
+    openTab: (WorkspaceTab) -> Unit,
+    home: @Composable (Boolean, Dp) -> Unit,
+    openProbe: (Int?) -> Unit,
+    openGuestProbe: (Int) -> Unit,
+) {
+    val settingsPage = route as? SettingsPage
+    val tab = route as? WorkspaceTab ?: if (settingsPage?.containerId == null) WorkspaceTab.Settings else WorkspaceTab.Containers
+    val distribution = settingsPage?.containerId?.let { id -> state.distributions.firstOrNull { it.id == id } }
+    val pageTitle = settingsPage?.detail?.title ?: settingsPage?.section?.title ?: distribution?.name ?: tab.label
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val expanded = maxWidth >= 840.dp
+        val twoPane = maxWidth >= if (expanded) 930.dp else 822.dp
         Scaffold(
-            modifier = backPreview,
-            snackbarHost = { SnackbarHost(notices) },
+            snackbarHost = { if (navigation.current == route) SnackbarHost(notices) },
             topBar = {
                 TopAppBar(
                     title = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (!showBack) Image(painterResource(R.drawable.workspace_mark), null, Modifier.size(32.dp))
-                            Text(tr(R.string.workspace_app_name), style = MaterialTheme.typography.titleLarge)
+                        if (tab == WorkspaceTab.Home) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Image(painterResource(R.drawable.workspace_mark), null, Modifier.size(32.dp))
+                                Text(tr(R.string.workspace_app_name))
+                            }
+                        } else {
+                            Text(pageTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     },
                     navigationIcon = {
-                        if (showBack) IconButton(onClick = ::back) {
+                        if (tab != WorkspaceTab.Home) IconButton(onClick = back) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, tr(R.string.text_back))
                         }
+                    },
+                    actions = {
+                        if (distribution != null && settingsPage?.detail == null)
+                            ContainerSettingsResetAction(distribution, state, controller)
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                 )
             },
             bottomBar = {
                 if (!expanded) NavigationBar {
-                    Page.entries.forEach { item ->
-                        NavigationBarItem(page == item, { navigate(item) }, { Icon(item.icon, null) },
+                    WorkspaceTab.entries.forEach { item ->
+                        NavigationBarItem(tab == item, { openTab(item) }, { Icon(item.icon, null) },
                             label = { Text(item.label) })
                     }
                 }
             },
         ) { inset ->
-            val workspaceInsets = Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset)
-            Row(workspaceInsets) {
+            Row(Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset)) {
                 if (expanded) NavigationRail(Modifier.fillMaxHeight()) {
-                    Page.entries.forEach { item ->
-                        NavigationRailItem(page == item, { navigate(item) }, { Icon(item.icon, null) },
+                    WorkspaceTab.entries.forEach { item ->
+                        NavigationRailItem(tab == item, { openTab(item) }, { Icon(item.icon, null) },
                             label = { Text(item.label) })
                     }
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                     val homeViewportHeight = (maxHeight - pageVerticalPadding * 2).coerceAtLeast(0.dp)
-                    if (settingsOpen) {
-                        SettingsWorkspace(state, controller, distribution, section, settingDetail, settingsTwoPane, homeViewportHeight,
-                            onSection = { section = it; settingDetail = null },
-                            onDetail = { settingDetail = it })
-                    } else if (page == Page.Home) {
-                        BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
-                            val end = homeScroll.maxValue
-                            if (homeTerminalFocused && end != Int.MAX_VALUE) LaunchedEffect(homeTerminal, end) {
-                                homeScroll.animateScrollTo(end)
-                            }
-                            val preferredHeight = homeViewportHeight * (state.appearance.homeTerminalHeightPercent / 100f)
-                            val visibleHeight = (maxHeight - pageVerticalPadding).coerceAtLeast(0.dp)
-                            Column(
-                                Modifier.widthIn(max = 1130.dp).fillMaxWidth().verticalScroll(homeScroll)
-                                    .padding(horizontal = if (expanded) 30.dp else 16.dp, vertical = pageVerticalPadding),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                Text(page.label, style = MaterialTheme.typography.headlineLarge)
-                                Home(state, controller, { navigate(Page.Containers) }, { action ->
-                                    desktop = controller.prepareDesktop(action = action)
-                                }, onConfigure = {
-                                    navigate(Page.Containers)
-                                    configuredContainer = state.selected?.id
-                                    section = SettingSection.Linux
-                                    settingDetail = SettingDetail.Configuration
-                                }, terminal = {
-                                    homeTerminalPane(false, preferredHeight.coerceAtMost(visibleHeight), {
-                                        terminalFullscreen = if (state.running && state.terminal === homeTerminal)
-                                            FullscreenTerminal.Session else FullscreenTerminal.History
-                                    }, persistZoom)
-                                }) { destination ->
-                                    navigate(Page.Settings)
-                                    section = destination
-                                }
-                            }
+                    when {
+                        tab == WorkspaceTab.Home -> home(expanded, homeViewportHeight)
+                        tab == WorkspaceTab.Settings || settingsPage != null -> {
+                            SettingsWorkspace(state, controller, distribution, settingsPage?.section, settingsPage?.detail,
+                                twoPane, homeViewportHeight,
+                                onSection = { navigation.openSection(settingsPage?.containerId, it) },
+                                onDetail = { detail ->
+                                    val section = settingsPage?.section ?: SettingSection.entries.first()
+                                    navigation.openDetail(settingsPage?.containerId, section, detail)
+                                })
                         }
-                    } else key(page) {
-                        LazyColumn(
+                        else -> LazyColumn(
                             Modifier.widthIn(max = 960.dp).fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = if (expanded) 30.dp else 16.dp, vertical = pageVerticalPadding),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            item { Text(page.label, style = MaterialTheme.typography.headlineLarge) }
                             item {
-                                when (page) {
-                                    Page.Containers -> Containers(state, controller) {
-                                        configuredContainer = it.id
-                                        section = null
-                                        settingDetail = null
-                                    }
-                                    Page.Debug -> Debug(state, controller, { index ->
-                                        graphicsPreset = index
-                                        graphicsStarted = System.currentTimeMillis()
-                                        controller.beginDisplayProbe()
-                                        graphics = true
-                                    }) { index -> desktop = controller.prepareDesktop(index) }
-                                    Page.Home, Page.Settings -> Unit
-                                }
+                                if (tab == WorkspaceTab.Containers) Containers(state, controller) {
+                                    navigation.openContainer(it.id)
+                                } else Debug(state, controller, openProbe, openGuestProbe)
                             }
                         }
                     }
@@ -452,31 +474,24 @@ private fun SetSystemBarAppearance(darkIcons: Boolean) {
 }
 
 @Composable
-private fun FullscreenTerminalSurface(terminal: TerminalBuffer, onBack: () -> Unit, content: @Composable () -> Unit) {
+private fun FullscreenTerminalSurface(terminal: TerminalBuffer, active: Boolean, content: @Composable () -> Unit) {
     val revision by terminal.revision.collectAsState()
     val palette = LocalTerminalPalette.current
     val background = remember(terminal, revision, palette) {
         Color(terminal.viewportBackground().takeUnless { it == 0 } ?: palette.background)
     }
-    SetSystemBarAppearance(darkIcons = background.luminance() > .179f)
-    val decoration = terminalFullscreenWindow(onBack)
-    Surface(Modifier.fillMaxSize().then(decoration), color = background) {
+    if (active) {
+        SetSystemBarAppearance(darkIcons = background.luminance() > .179f)
+        TerminalFullscreenBars()
+    }
+    Surface(Modifier.fillMaxSize(), color = background) {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) { content() }
     }
 }
 
 @Composable
-private fun terminalFullscreenWindow(onBack: () -> Unit): Modifier {
-    val activity = LocalContext.current as? ComponentActivity
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val backPreview = workspaceBackPreview(onBack = onBack)
-    OverlayBackHandler(activity.takeIf { imeVisible }) {
-        activity?.window?.let { window ->
-            WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
-        }
-        onBack()
-    }
-    val window = activity?.window
+private fun TerminalFullscreenBars() {
+    val window = (LocalContext.current as? ComponentActivity)?.window
     DisposableEffect(window) {
         val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         val behavior = controller?.systemBarsBehavior
@@ -491,7 +506,6 @@ private fun terminalFullscreenWindow(onBack: () -> Unit): Modifier {
             if (window != null && enforceNavContrast != null) window.isNavigationBarContrastEnforced = enforceNavContrast
         }
     }
-    return backPreview
 }
 
 @Composable

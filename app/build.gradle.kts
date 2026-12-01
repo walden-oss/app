@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 val waldenPackage = "com.w57736e.walden"
@@ -72,7 +73,8 @@ androidComponents.onVariants { variant ->
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))
-    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.navigation3:navigation3-ui:1.2.2")
     implementation("androidx.compose.material3:material3")
     implementation("com.materialkolor:material-kolor:4.0.5") {
         exclude(group = "org.jetbrains.compose.material3")

@@ -3,6 +3,7 @@ package local.workspace.ui
 import local.workspace.R
 import local.workspace.tr
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -92,7 +93,7 @@ internal fun KeyboardEditor(settings: Settings, save: (Settings) -> Unit) {
             down = null
         }
     }
-    val backPreview = workspaceBackPreview(enabled = picking) { picking = false }
+    BackHandler(enabled = picking) { picking = false }
 
     val source = selected
     val runtimeBinding = source?.binding(settings)
@@ -110,7 +111,7 @@ internal fun KeyboardEditor(settings: Settings, save: (Settings) -> Unit) {
         }
     }
 
-    Column(backPreview, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Surface(
             color = Board,
             contentColor = BoardInk,

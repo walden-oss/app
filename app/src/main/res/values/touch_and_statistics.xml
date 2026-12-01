@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_controls">Desktop controls</string>
+    <string name="desktop_close_controls">Close desktop controls</string>
+    <string name="desktop_release_pointer">Release pointer</string>
+    <string name="desktop_open_controls_at_start">Open controls at startup</string>
+    <string name="desktop_controls_start_position">Initial button position</string>
+    <string name="desktop_idle_opacity">Idle button opacity</string>
+    <string name="key_left">Left arrow</string>
+    <string name="key_right">Right arrow</string>
+    <string name="key_up">Up arrow</string>
+    <string name="key_down">Down arrow</string>
+    <string name="key_enter">Enter</string>
+    <string name="key_interrupt">Interrupt with Ctrl+C</string>
+    <string name="stats_overlay">Performance overlay</string>
+    <string name="stats_show_overlay">Show on the desktop</string>
+    <string name="stats_explanation">Shows frames submitted by Walden. The 1% low uses the slowest frame intervals over five seconds.</string>
+    <string name="stats_history">Frame-rate history</string>
+    <string name="stats_details">Display and buffer details</string>
+    <string name="stats_top_left">Top left</string>
+    <string name="stats_top_right">Top right</string>
+    <string name="stats_bottom_left">Bottom left</string>
+    <string name="stats_bottom_right">Bottom right</string>
+    <string name="stats_submitted_fps">Submitted FPS</string>
+    <string name="stats_one_percent_low">1% low</string>
+    <string name="stats_decimal">%1$.1f</string>
+    <string name="stats_dimensions">%1$d × %2$d</string>
+    <string name="stats_hz">%1$.0f Hz</string>
+    <string name="stats_transports">SHM %1$d   AHB %2$d</string>
+    <string name="stats_submit_cost">%1$.2f ms/submit   %2$d superseded</string>
+</resources>

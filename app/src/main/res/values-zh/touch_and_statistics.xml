@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_controls">桌面控制</string>
+    <string name="desktop_close_controls">关闭桌面控制</string>
+    <string name="desktop_release_pointer">释放鼠标指针</string>
+    <string name="desktop_open_controls_at_start">启动时展开控制面板</string>
+    <string name="desktop_controls_start_position">按钮初始位置</string>
+    <string name="desktop_idle_opacity">按钮闲置不透明度</string>
+    <string name="key_left">左方向键</string>
+    <string name="key_right">右方向键</string>
+    <string name="key_up">上方向键</string>
+    <string name="key_down">下方向键</string>
+    <string name="key_enter">回车</string>
+    <string name="key_interrupt">Ctrl+C 中断</string>
+    <string name="stats_overlay">性能叠层</string>
+    <string name="stats_show_overlay">在桌面显示</string>
+    <string name="stats_explanation">显示 Walden 提交的帧数。1% low 取最近五秒内最慢的帧间隔计算。</string>
+    <string name="stats_history">帧率曲线</string>
+    <string name="stats_details">显示与缓冲明细</string>
+    <string name="stats_top_left">左上角</string>
+    <string name="stats_top_right">右上角</string>
+    <string name="stats_bottom_left">左下角</string>
+    <string name="stats_bottom_right">右下角</string>
+    <string name="stats_submitted_fps">提交帧率</string>
+    <string name="stats_one_percent_low">1% low</string>
+    <string name="stats_decimal">%1$.1f</string>
+    <string name="stats_dimensions">%1$d × %2$d</string>
+    <string name="stats_hz">%1$.0f Hz</string>
+    <string name="stats_transports">SHM %1$d   AHB %2$d</string>
+    <string name="stats_submit_cost">提交均耗时 %1$.2f ms   被替换 %2$d 帧</string>
+</resources>

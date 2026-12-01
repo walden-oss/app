@@ -27,6 +27,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -42,15 +46,19 @@ import local.workspace.input.isDirectionalKey
 import local.workspace.input.PointerGestures
 import kotlin.concurrent.thread
 
-private class DesktopSurface(private val onFirstFrame: () -> Unit, private val onReady: () -> Unit) {
+private class DesktopSurface(private val onFirstFrame: () -> Unit,
+    private val onStats: (FrameStatistics) -> Unit = {}, private val onReady: () -> Unit) {
     init { System.loadLibrary("workspace_wayland") }
     @Keep fun ready() = onReady()
     @Keep fun firstFrame() = onFirstFrame()
+    @Keep fun frameStats(fps: Float, low: Float, shm: Int, ahb: Int, superseded: Int, cost: Float, width: Int, height: Int) =
+        onStats(FrameStatistics(fps, low, shm, ahb, superseded, cost, width, height, null))
     external fun run(surface: Surface?, socket: String, ahb: String, width: Int, height: Int, viewWidth: Int, viewHeight: Int, hz: Int,
         cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int, guestUid: Int): String
     external fun updateOutput(surface: Surface?, width: Int, height: Int, viewWidth: Int, viewHeight: Int)
     external fun event(type: Int, action: Int, code: Int, x: Double, y: Double)
     external fun editText(utf8: ByteArray, preedit: Boolean): Boolean
+    external fun collectFrameStats(enabled: Boolean)
 
     companion object {
         const val STOP = 0
@@ -68,17 +76,39 @@ internal class DesktopInputPort {
     var send: ((Int, Int) -> Unit)? = null
     var releaseCapture: (() -> Boolean)? = null
     var toggleIme: ((Boolean) -> Boolean)? = null
+    var modifiers by mutableStateOf(emptySet<Int>())
+        private set
+
+    fun toggleModifier(code: Int) {
+        modifiers = if (code in modifiers) modifiers - code else modifiers + code
+    }
+
+    fun clearModifiers() { if (modifiers.isNotEmpty()) modifiers = emptySet() }
 
     fun tap(vararg codes: Int) {
         val output = send ?: return
-        for (code in codes) output(0, code)
-        for (index in codes.indices.reversed()) output(1, codes[index])
+        val chord = modifiers + codes.toList()
+        clearModifiers()
+        for (code in chord) output(0, code)
+        for (code in chord.reversed()) output(1, code)
+    }
+
+    fun sendImeKeys(events: Array<KeyEvent>) {
+        val output = send ?: return
+        val held = modifiers
+        clearModifiers()
+        for (code in held) output(0, code)
+        for (event in events) KeyboardLayout.byAndroid[event.keyCode]?.let {
+            if (it.code !in held) output(event.action, it.code)
+        }
+        for (code in held.reversed()) output(1, code)
     }
 }
 
 @Composable
 internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onToolbarToggle: () -> Unit,
-    onReady: () -> Unit, onFirstFrame: () -> Unit, onEnd: (String) -> Unit) {
+    collectStats: Boolean, onStats: (FrameStatistics) -> Unit, onReady: () -> Unit,
+    onFirstFrame: () -> Unit, onEnd: (String) -> Unit) {
     val settings = session.settings
     val guestSize = desktopGeometry(settings).resolve(settings)
     if (settings.display == DisplayPath.Headless) {
@@ -107,6 +137,8 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
     }
     OutputWindow(settings)
     val keyboard = LocalHardwareInputRouter.current
+    val statsListener by rememberUpdatedState(onStats)
+    val toggleControls by rememberUpdatedState(onToolbarToggle)
     val options = settings.desktop
     val ratio = guestSize.first.toFloat() / guestSize.second
     val surfaceSize = if (options.preserveAspect) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()
@@ -116,6 +148,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
         object : SurfaceView(context) {
             private val ui = Handler(Looper.getMainLooper())
             private var running = false
+            private var collectingStats = false
             private var surfaceAvailable = false
             private var requestedResolution = guestSize
             private var resolution = guestSize
@@ -129,10 +162,15 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             private var pointerY = Float.NaN
             private var buttons = 0
             private var contactButton = 272
-            private val host: DesktopSurface = DesktopSurface({ ui.post { if (isAttachedToWindow) onFirstFrame() } }) {
+            private val host: DesktopSurface = DesktopSurface({ ui.post { if (isAttachedToWindow) onFirstFrame() } },
+                onStats = { sample -> ui.post {
+                    if (isAttachedToWindow && collectingStats)
+                        statsListener(sample.copy(refreshHz = display?.refreshRate))
+                } }) {
                 ui.post {
                     if (isAttachedToWindow) {
                         updateOutput()
+                        if (collectingStats) applyStatsSetting()
                         onReady()
                     } else hostStop()
                 }
@@ -148,7 +186,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 scroll = { x, y -> host.event(DesktopSurface.AXIS, 0, 1,
                     x.toDouble() * scrollDirection, y.toDouble() * scrollDirection) },
                 endScroll = { host.event(DesktopSurface.AXIS_STOP, 0, 0, 0.0, 0.0) },
-                toggleToolbar = onToolbarToggle,
+                toggleToolbar = { toggleControls() },
             )
 
             private fun hostStop() {
@@ -180,6 +218,14 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                     scheduleOutput()
                 }
             }
+
+            fun setStatsEnabled(enabled: Boolean) {
+                if (collectingStats == enabled) return
+                collectingStats = enabled
+                applyStatsSetting()
+            }
+
+            private fun applyStatsSetting() = host.collectFrameStats(collectingStats)
 
             private fun scheduleOutput() {
                 ui.removeCallbacks(resizeOutput)
@@ -237,6 +283,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 input.send = null
                 input.releaseCapture = null
                 input.toggleIme = null
+                input.clearModifiers()
                 keys.clear()
                 gestures.cancel()
                 ui.removeCallbacks(resizeOutput)
@@ -345,7 +392,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 return object : BaseInputConnection(this, false) {
                     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                        host.editText(text?.toString().orEmpty().toByteArray(), true)
+                        if (input.modifiers.isEmpty()) host.editText(text?.toString().orEmpty().toByteArray(), true)
                         return true
                     }
 
@@ -357,12 +404,15 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                         if (!hasWindowFocus()) return false
                         val committed = text?.toString().orEmpty()
-                        if (host.editText(committed.toByteArray(), false)) return true
+                        if (committed.isEmpty()) return true
+                        val chord = input.modifiers.isNotEmpty() && committed.length == 1 && committed[0] in ' '..'~'
+                        if (!chord) {
+                            input.clearModifiers()
+                            if (host.editText(committed.toByteArray(), false)) return true
+                        }
                         val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
                             .getEvents(committed.toCharArray()) ?: return false
-                        for (event in events) KeyboardLayout.byAndroid[event.keyCode]?.let {
-                            host.event(DesktopSurface.KEY, event.action, it.code, 0.0, 0.0)
-                        }
+                        input.sendImeKeys(events)
                         return true
                     }
 
@@ -428,6 +478,9 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 return true
             }
         }
-      }, modifier = surfaceSize, update = { it.setResolution(guestSize) })
+      }, modifier = surfaceSize, update = {
+          it.setResolution(guestSize)
+          it.setStatsEnabled(collectStats)
+      })
     }
 }

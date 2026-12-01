@@ -8,11 +8,13 @@ import android.graphics.Rect
 import android.graphics.Matrix
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.SystemClock
 import android.text.InputType
 import android.view.GestureDetector
 import android.view.InputDevice
 import android.view.ScaleGestureDetector
 import android.view.KeyEvent
+import android.view.KeyCharacterMap
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
@@ -120,6 +122,7 @@ internal fun TerminalPane(
     persistZoom: ((Int) -> Unit)? = null,
     roundCorners: Boolean = !fullscreen,
     onFocusChanged: ((Boolean) -> Unit)? = null,
+    touchKeys: Boolean = false,
 ) {
     val revision by terminal.revision.collectAsState()
     val focusColor = MaterialTheme.colorScheme.primary.toArgb()
@@ -138,6 +141,9 @@ internal fun TerminalPane(
     val textSize = with(density) { sizeSp.sp.toPx() }
     var captureChange by remember(terminal) { mutableStateOf<Boolean?>(null) }
     var lastCapture by remember(terminal) { mutableStateOf(false) }
+    val showTouchKeys = touchKeys && terminal.interactive
+    var terminalView by remember(terminal) { mutableStateOf<TerminalView?>(null) }
+    var touchMeta by remember(terminal) { mutableStateOf(0) }
     LaunchedEffect(captureChange) {
         if (captureChange != null) {
             delay(800)
@@ -152,14 +158,19 @@ internal fun TerminalPane(
             val viewport = if (fullscreen) Modifier.weight(1f) else Modifier.height(height)
             Box(viewport.fillMaxWidth()) {
                 AndroidView(factory = { context ->
-                    TerminalView(context, terminal, zoom = { size, finished -> zoomChanged(size, finished) }) {
+                    TerminalView(context, terminal, zoom = { size, finished -> zoomChanged(size, finished) },
+                        touchModifiers = { touchMeta = it }) {
                         lastCapture = it
                         captureChange = it
                     }.apply {
+                        terminalView = this
                         setOnFocusChangeListener { _, focused -> focusListener?.invoke(focused) }
                     }
                 }, modifier = Modifier.matchParentSize(),
-                    update = { it.update(revision, focusColor, typeface, palette, textSize, sizeSp, fullscreen, roundCorners) })
+                    onRelease = { if (terminalView === it) terminalView = null },
+                    update = { it.update(revision, focusColor, typeface, palette, textSize, sizeSp, fullscreen, roundCorners,
+                        if (showTouchKeys) with(density) { terminalTouchKeysHeight.roundToPx() } else 0, showTouchKeys) })
+                if (showTouchKeys) TerminalTouchKeys(terminalView, touchMeta, Modifier.align(Alignment.BottomCenter))
                 if (!fullscreen && (toggleFullscreen != null || captureChange != null)) {
                     TerminalCornerAction(captureChange != null, lastCapture, toggleFullscreen,
                         Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -213,7 +224,7 @@ private fun TerminalCornerAction(
 }
 
 @Composable
-private fun TerminalKeyboardGlyph(ink: Color, modifier: Modifier) {
+internal fun TerminalKeyboardGlyph(ink: Color, modifier: Modifier) {
     Canvas(modifier) {
         drawRoundRect(ink, Offset(0f, size.height * .18f), Size(size.width, size.height * .66f),
             CornerRadius(2.dp.toPx()), style = Stroke(1.dp.toPx()))
@@ -264,6 +275,7 @@ internal fun TerminalHistory(log: String) {
 
 internal class TerminalView(context: Context, private val terminal: TerminalBuffer,
     private val zoom: (Int, Boolean) -> Unit,
+    private val touchModifiers: (Int) -> Unit,
     private val capture: (Boolean) -> Unit,
 ) : View(context) {
     private var columns = TerminalBuffer.initialColumns
@@ -290,6 +302,10 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     private val padding = terminalPaddingDp * resources.displayMetrics.density
     private var fullscreen = false
     private var roundCorners = true
+    private var touchKeyInset = 0
+    private var autoKeyboard = false
+    private var nextKeyModifiers = 0
+    private var modifiedKey: Pair<Int, Int>? = null
     private val cornerRadius get() = if (roundCorners) padding * 1.3f else 0f
     private val ime = context.getSystemService(InputMethodManager::class.java)
     private var sizeSp = 14
@@ -326,7 +342,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                 val sent = focusedOnTouchDown && hasFocus() && offset == 0 && sendClick(event)
                 if (!sent) {
                     requestFocus()
-                    if (resources.configuration.keyboard == android.content.res.Configuration.KEYBOARD_NOKEYS)
+                    if (autoKeyboard && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN))
                         ime.showSoftInput(this@TerminalView, 0)
                 }
             }
@@ -356,8 +372,9 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     }
 
     fun update(revision: Int, color: Int, typeface: Typeface, palette: TerminalPalette, textSize: Float,
-               sizeSp: Int, fullscreen: Boolean, roundCorners: Boolean) {
+               sizeSp: Int, fullscreen: Boolean, roundCorners: Boolean, keyInset: Int, autoKeyboard: Boolean) {
         this.sizeSp = sizeSp
+        this.autoKeyboard = autoKeyboard
         val viewportChanged = this.fullscreen != fullscreen
         if (viewportChanged) {
             this.fullscreen = fullscreen
@@ -376,9 +393,11 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             terminal.updatePalette(palette)
             invalidate()
         }
-        if (text.typeface != typeface || text.textSize != textSize) {
+        if (text.typeface != typeface || text.textSize != textSize || touchKeyInset != keyInset) {
             text.typeface = typeface
             text.textSize = textSize
+            touchKeyInset = keyInset
+            if (keyInset == 0) setTouchModifiers(0)
             measureGrid(width, height)
             invalidate()
         }
@@ -489,6 +508,10 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (!gainFocus) {
+            setTouchModifiers(0)
+            modifiedKey = null
+        }
         updateCapture()
     }
 
@@ -505,10 +528,60 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     }
 
     fun dispatchTerminalKey(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_BACK || !hasFocus() || !terminal.key(event)) return false
+        if (event.keyCode == KeyEvent.KEYCODE_BACK || !hasFocus()) return false
+        val previous = modifiedKey?.takeIf { it.first == event.keyCode }
+        val extra = previous?.second ?: if (event.action == KeyEvent.ACTION_DOWN && !KeyEvent.isModifierKey(event.keyCode))
+            nextKeyModifiers else 0
+        val key = if (extra == 0) event else KeyEvent(event.downTime, event.eventTime, event.action, event.keyCode,
+            event.repeatCount, event.metaState or extra, event.deviceId, event.scanCode, event.flags, event.source)
+        if (!terminal.key(key)) return false
+        if (extra != 0 && event.action == KeyEvent.ACTION_DOWN && previous == null) {
+            modifiedKey = event.keyCode to extra
+            setTouchModifiers(0)
+        } else if (previous != null && event.action == KeyEvent.ACTION_UP) modifiedKey = null
         scroller.forceFinished(true)
         setScrollPosition(0f)
         return true
+    }
+
+    private fun setTouchModifiers(value: Int) {
+        if (value == nextKeyModifiers) return
+        nextKeyModifiers = value
+        touchModifiers(value)
+    }
+
+    fun toggleModifier(meta: Int) {
+        if (terminal.interactive && requestFocus()) setTouchModifiers(nextKeyModifiers xor meta)
+    }
+
+    fun toggleKeyboard() {
+        if (!terminal.interactive || !requestFocus()) return
+        if (rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true)
+            ime.hideSoftInputFromWindow(windowToken, 0)
+        else ime.showSoftInput(this, 0)
+    }
+
+    fun tapTouchKey(code: Int, meta: Int) {
+        if (!terminal.interactive || !requestFocus()) return
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            dispatchTerminalKey(KeyEvent(now, now, action, code, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0, KeyEvent.FLAG_SOFT_KEYBOARD, InputDevice.SOURCE_KEYBOARD))
+        }
+    }
+
+    private fun commitImeText(text: CharSequence) {
+        if (text.isEmpty()) return
+        if (nextKeyModifiers != 0 && text.length == 1 && text[0] in ' '..'~') {
+            val down = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(charArrayOf(text[0]))
+                ?.firstOrNull { it.action == KeyEvent.ACTION_DOWN && !KeyEvent.isModifierKey(it.keyCode) }
+            if (down != null) {
+                tapTouchKey(down.keyCode, down.metaState)
+                return
+            }
+        }
+        setTouchModifiers(0)
+        terminal.text(text)
     }
 
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
@@ -542,7 +615,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             }
 
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                if (hasFocus() && text != null) terminal.text(text)
+                if (hasFocus() && text != null) commitImeText(text)
                 return true
             }
 
@@ -623,7 +696,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         text.textSkewX = 0f
         cellWidth = text.measureText("M").coerceAtLeast(1f)
         val measuredColumns = ((w - padding * 2) / cellWidth).toInt().coerceIn(1, 512)
-        val measuredRows = ((h - padding * 2) / rowHeight()).toInt().coerceIn(1, 128)
+        val measuredRows = ((h - touchKeyInset - padding * 2) / rowHeight()).toInt().coerceIn(1, 128)
         if (measuredColumns != columns || measuredRows != rows) {
             columns = measuredColumns
             rows = measuredRows
@@ -715,7 +788,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             canvas.clipPath(outline)
             drawScreenBackground(canvas, cellWidth, rowHeight)
         }
-        canvas.clipRect(padding, padding, width - padding, height - padding)
+        canvas.clipRect(padding, padding, width - padding, height - touchKeyInset - padding)
         for (row in 0 until rows) {
             val top = padding + row * rowHeight
             for (column in 0 until columns) {

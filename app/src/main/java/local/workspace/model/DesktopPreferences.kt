@@ -45,24 +45,25 @@ internal data class DesktopPreferences(
     val toolbarEnabled: Boolean = true,
     val toolbarInitiallyVisible: Boolean = false,
     val toolbarEdge: ToolbarEdge = ToolbarEdge.Top,
-    val toolbarOpacity: Int = 100,
+    val handleIdleOpacity: Int = 35,
     val renderScale: Int = 100,
     val backAction: DesktopBackAction = DesktopBackAction.Backspace,
     val doubleBackMillis: Int = 350,
     val keyboardWithHardware: Boolean = true,
     val pictureInPicture: Boolean = false,
+    val statistics: StatisticsPreferences = StatisticsPreferences(),
 ) {
-    fun encode() = JSONObject().put("keepAwake", keepAwake).put("avoidCutout", avoidCutout)
+    fun encode() = statistics.encodeInto(JSONObject().put("keepAwake", keepAwake).put("avoidCutout", avoidCutout)
         .put("preserveAspect", preserveAspect).put("orientation", orientation.name).put("invertScroll", invertScroll)
         .put("tapToMove", tapToMove).put("pointerCapture", pointerCapture).put("pointerSpeed", pointerSpeed)
         .put("pointerAxes", pointerAxes.name).put("stylusAsMouse", stylusAsMouse).put("stylusBarrelClick", stylusBarrelClick)
         .put("preferScanCodes", preferScanCodes).put("ignoreGamepad", ignoreGamepad)
         .put("pauseShortcutsWithEsc", pauseShortcutsWithEsc).put("toolbarEnabled", toolbarEnabled)
         .put("toolbarInitiallyVisible", toolbarInitiallyVisible)
-        .put("toolbarEdge", toolbarEdge.name).put("toolbarOpacity", toolbarOpacity)
+        .put("toolbarEdge", toolbarEdge.name).put("handleIdleOpacity", handleIdleOpacity)
         .put("renderScale", renderScale).put("backAction", backAction.name).put("doubleBackMillis", doubleBackMillis)
         .put("keyboardWithHardware", keyboardWithHardware)
-        .put("pictureInPicture", pictureInPicture)
+        .put("pictureInPicture", pictureInPicture))
 
     companion object {
         fun decode(json: JSONObject?) = if (json == null) DesktopPreferences() else DesktopPreferences(
@@ -84,13 +85,14 @@ internal data class DesktopPreferences(
             toolbarEnabled = json.optBoolean("toolbarEnabled", true),
             toolbarInitiallyVisible = json.optBoolean("toolbarInitiallyVisible"),
             toolbarEdge = ToolbarEdge.entries.firstOrNull { it.name == json.optString("toolbarEdge") } ?: ToolbarEdge.Top,
-            toolbarOpacity = json.optInt("toolbarOpacity", 100).coerceIn(25, 100),
+            handleIdleOpacity = json.optInt("handleIdleOpacity", 35).coerceIn(20, 75),
             renderScale = json.optInt("renderScale", 100).coerceIn(30, 300),
             backAction = DesktopBackAction.entries.firstOrNull { it.name == json.optString("backAction") }
                 ?: if (json.optBoolean("backShowsKeyboard")) DesktopBackAction.Keyboard else DesktopBackAction.Backspace,
             doubleBackMillis = json.optInt("doubleBackMillis", 350).coerceIn(200, 900),
             keyboardWithHardware = json.optBoolean("keyboardWithHardware", true),
             pictureInPicture = json.optBoolean("pictureInPicture"),
+            statistics = StatisticsPreferences.decode(json),
         )
     }
 }

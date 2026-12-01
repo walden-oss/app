@@ -7,6 +7,7 @@
 #include "text-input-v3-server.h"
 #include "wayland_ahb.h"
 #include "wayland_memory.h"
+#include "frame_telemetry.h"
 #include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -41,7 +42,7 @@ uint32_t timestamp(Clock::time_point now = Clock::now()) {
 }
 
 struct Input {
-    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text, Output } type;
+    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text, Output, Telemetry } type;
     int action;
     int code;
     double x;
@@ -162,6 +163,7 @@ public:
     wl_event_source* input_source = nullptr;
     wl_event_source* frame_source = nullptr;
     wl_event_source* stats_source = nullptr;
+    wl_event_source* telemetry_source = nullptr;
     std::mutex mutex;
     std::deque<Input> events;
     std::vector<SeatDevice*> seats;
@@ -179,9 +181,11 @@ public:
     JNIEnv* callback_env = nullptr;
     jobject callback_view = nullptr;
     jmethodID first_frame = nullptr;
+    jmethodID frame_stats = nullptr;
     double interval_milliseconds = 0;
     Clock::time_point last_stats = Clock::now();
     const int stats_seconds;
+    std::unique_ptr<FrameTelemetry> telemetry;
     std::unique_ptr<WaylandAhb> ahb;
     std::unique_ptr<WaylandMemory> memory;
 
@@ -196,6 +200,7 @@ public:
         if (input_source) wl_event_source_remove(input_source);
         if (frame_source) wl_event_source_remove(frame_source);
         if (stats_source) wl_event_source_remove(stats_source);
+        if (telemetry_source) wl_event_source_remove(telemetry_source);
         if (display) wl_display_destroy(display);
         if (signal >= 0) close(signal);
     }
@@ -206,6 +211,8 @@ public:
     void forget(Surface& surface);
     void frame();
     void stats();
+    void set_telemetry(bool enabled);
+    void publish_telemetry();
     void input(Input input);
     void change_output(Input& output);
     void send_mode(wl_resource* resource);
@@ -548,6 +555,7 @@ void Host::commit(Surface& surface) {
         surface.attached = false;
         if (surface.ready.resource) {
             ++interval_skipped;
+            if (telemetry) telemetry->supersede();
             surface.ready.release();
         }
         if (surface.pending.resource && surface.toplevel && surface.acknowledged) {
@@ -571,6 +579,8 @@ void Host::frame() {
     if (!shown) return;
     if (auto* resource = shown->ready.resource) {
         auto started = Clock::now();
+        auto previous_submissions = submitted;
+        bool hardware_buffer = false;
         if (auto* buffer = wl_shm_buffer_get(resource)) {
             if (target.present(buffer) || headless) {
                 ++submitted;
@@ -580,9 +590,13 @@ void Host::frame() {
         } else if (ahb && ahb->present(resource)) {
             ++submitted;
             ++interval_ahb;
+            hardware_buffer = true;
             shown->ready.set(nullptr);
         } else shown->ready.release();
-        interval_milliseconds += std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+        const auto finished = Clock::now();
+        const auto cost = std::chrono::duration<double, std::milli>(finished - started).count();
+        interval_milliseconds += cost;
+        if (telemetry && submitted != previous_submissions) telemetry->record(finished, hardware_buffer, cost);
     }
     if (submitted && first_frame) {
         callback_env->CallVoidMethod(callback_view, first_frame);
@@ -608,8 +622,32 @@ void Host::stats() {
     wl_event_source_timer_update(stats_source, stats_seconds * 1000);
 }
 
+void Host::set_telemetry(bool enabled) {
+    if (enabled == static_cast<bool>(telemetry) || !frame_stats) return;
+    if (enabled) {
+        telemetry_source = wl_event_loop_add_timer(loop, [](void* data) {
+            static_cast<Host*>(data)->publish_telemetry(); return 0;
+        }, this);
+        if (!telemetry_source) return;
+        telemetry = std::make_unique<FrameTelemetry>(Clock::now());
+        wl_event_source_timer_update(telemetry_source, 1000);
+    } else {
+        wl_event_source_remove(telemetry_source);
+        telemetry_source = nullptr;
+        telemetry.reset();
+    }
+}
+
+void Host::publish_telemetry() {
+    const auto sample = telemetry->sample(Clock::now());
+    callback_env->CallVoidMethod(callback_view, frame_stats, sample.fps, sample.low,
+        sample.shm, sample.ahb, sample.superseded, sample.submit_ms, width, height);
+    wl_event_source_timer_update(telemetry_source, 1000);
+}
+
 void Host::input(Input event) {
     if (event.type == Input::Stop) { wl_display_terminate(display); return; }
+    if (event.type == Input::Telemetry) { set_telemetry(event.action != 0); return; }
     if (event.type == Input::Output) {
         change_output(event);
         if (event.detached) event.detached->set_value();
@@ -842,6 +880,8 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
     if (ready) {
         host.first_frame = env->GetMethodID(env->GetObjectClass(self), "firstFrame", "()V");
         if (!host.first_frame && env->ExceptionCheck()) env->ExceptionClear();
+        if (surface) host.frame_stats = env->GetMethodID(env->GetObjectClass(self), "frameStats", "(FFIIIFII)V");
+        if (!host.frame_stats && env->ExceptionCheck()) env->ExceptionClear();
         host.callback_env = env;
         host.callback_view = self;
     }
@@ -854,6 +894,13 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
         active_owner = nullptr;
     }
     return env->NewStringUTF(("Wayland 已关闭 · " + std::to_string(host.submitted) + " 个已提交帧").c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_local_workspace_display_DesktopSurface_collectFrameStats(JNIEnv* env, jobject self, jboolean enabled) {
+    std::lock_guard lock(active_mutex);
+    if (active && env->IsSameObject(self, active_owner))
+        active->enqueue({Input::Telemetry, enabled ? 1 : 0, 0, 0, 0});
 }
 
 extern "C" JNIEXPORT void JNICALL

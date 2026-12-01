@@ -85,6 +85,7 @@ import local.workspace.model.TouchMode
 import local.workspace.model.DesktopOrientation
 import local.workspace.model.PointerAxes
 import local.workspace.model.ToolbarEdge
+import local.workspace.model.StatisticsPosition
 import local.workspace.input.DesktopKeyService
 
 @Serializable
@@ -307,6 +308,26 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
                 label = { Text(if (settings.refreshHz in rates) tr(R.string.text_custom) else "${settings.refreshHz} Hz · ${tr(R.string.text_custom)}") })
         }
     }
+    if (settings.display != DisplayPath.Headless) {
+        val stats = settings.desktop.statistics
+        fun update(options: local.workspace.model.StatisticsPreferences) =
+            save(settings.copy(desktop = settings.desktop.copy(statistics = options)))
+        SettingsPanel(tr(R.string.stats_overlay)) {
+            ToggleRow(tr(R.string.stats_show_overlay), tr(R.string.stats_explanation), stats.enabled) { update(stats.copy(enabled = it)) }
+            if (stats.enabled) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CatalogSelect(tr(R.string.text_position), stats.position, StatisticsPosition.entries, { it.label }) {
+                        update(stats.copy(position = it))
+                    }
+                    CatalogSelect(tr(R.string.text_opacity), stats.opacity, listOf(35, 55, 70, 85, 100), { "$it%" }) {
+                        update(stats.copy(opacity = it))
+                    }
+                }
+                ToggleRow(tr(R.string.stats_history), "", stats.graph) { update(stats.copy(graph = it)) }
+                ToggleRow(tr(R.string.stats_details), "", stats.details) { update(stats.copy(details = it)) }
+            }
+        }
+    }
     SettingsPanel(tr(R.string.text_display_behavior)) {
         ToggleRow(tr(R.string.text_headless), "", settings.display == DisplayPath.Headless) {
             save(settings.copy(display = if (it) DisplayPath.Headless else DisplayPath.DirectSurface))
@@ -512,15 +533,17 @@ private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: 
             }
         }
     }
-    SettingsPanel(tr(R.string.text_extra_keys_bar)) {
-        ToggleRow(tr(R.string.workspace_extra_keys_enabled), "", input.toolbarEnabled) { saveInput(input.copy(toolbarEnabled = it)) }
-        if (input.toolbarEnabled) {
-            ToggleRow(tr(R.string.text_show_at_startup), "", input.toolbarInitiallyVisible) { saveInput(input.copy(toolbarInitiallyVisible = it)) }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CatalogSelect(tr(R.string.text_position), input.toolbarEdge, ToolbarEdge.entries, { it.label }) { saveInput(input.copy(toolbarEdge = it)) }
-                CatalogSelect(tr(R.string.text_opacity), input.toolbarOpacity, listOf(25, 50, 75, 100), { "$it%" }) {
-                    saveInput(input.copy(toolbarOpacity = it))
-                }
+    SettingsPanel(tr(R.string.desktop_controls)) {
+        ToggleRow(tr(R.string.text_extra_keys), "", input.toolbarEnabled) { saveInput(input.copy(toolbarEnabled = it)) }
+        ToggleRow(tr(R.string.desktop_open_controls_at_start), "", input.toolbarInitiallyVisible) {
+            saveInput(input.copy(toolbarInitiallyVisible = it))
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            CatalogSelect(tr(R.string.desktop_controls_start_position), input.toolbarEdge, ToolbarEdge.entries, { it.label }) {
+                saveInput(input.copy(toolbarEdge = it))
+            }
+            CatalogSelect(tr(R.string.desktop_idle_opacity), input.handleIdleOpacity, listOf(20, 35, 50, 65, 75), { "$it%" }) {
+                saveInput(input.copy(handleIdleOpacity = it))
             }
         }
     }

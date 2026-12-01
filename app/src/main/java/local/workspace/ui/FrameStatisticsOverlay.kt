@@ -1,0 +1,110 @@
+package local.workspace.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import local.workspace.R
+import local.workspace.display.FrameStatistics
+import local.workspace.model.StatisticsPosition
+import local.workspace.model.StatisticsPreferences
+import local.workspace.tr
+
+internal val StatisticsPosition.alignment: Alignment
+    get() = when (this) {
+        StatisticsPosition.TopLeft -> AbsoluteAlignment.TopLeft
+        StatisticsPosition.TopRight -> AbsoluteAlignment.TopRight
+        StatisticsPosition.BottomLeft -> AbsoluteAlignment.BottomLeft
+        StatisticsPosition.BottomRight -> AbsoluteAlignment.BottomRight
+    }
+
+@Composable
+internal fun FrameStatisticsOverlay(options: StatisticsPreferences, readings: State<FrameSample?>, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val sample = readings.value
+    val reading = sample?.reading
+    Column(modifier.widthIn(max = 224.dp)
+        .background(colors.surfaceContainerHigh.copy(alpha = options.opacity / 100f), RoundedCornerShape(18.dp))
+        .padding(horizontal = 13.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            StatisticsValue(reading?.submittedFps, tr(R.string.stats_submitted_fps))
+            StatisticsValue(reading?.onePercentLow?.takeIf { it > 0 }, tr(R.string.stats_one_percent_low))
+        }
+        if (options.graph) {
+            val label = tr(R.string.stats_history)
+            FrameHistory(sample?.history.orEmpty(), reading?.refreshHz, colors.primary,
+                Modifier.fillMaxWidth().height(26.dp).semantics { contentDescription = label })
+        }
+        if (options.details && reading != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatisticsLabel(tr(R.string.stats_dimensions, reading.width, reading.height))
+                reading.refreshHz?.let { StatisticsLabel(tr(R.string.stats_hz, it)) }
+            }
+            StatisticsLabel(tr(R.string.stats_transports, reading.shmFrames, reading.ahbFrames))
+            StatisticsLabel(tr(R.string.stats_submit_cost, reading.submitMillis, reading.superseded))
+        }
+    }
+}
+
+@Composable
+private fun StatisticsLabel(text: String) {
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+}
+
+internal data class FrameSample(val reading: FrameStatistics, val history: List<Float>) {
+    companion object {
+        fun append(previous: FrameSample?, reading: FrameStatistics, graph: Boolean): FrameSample = FrameSample(reading,
+            if (graph) (previous?.history.orEmpty() + reading.submittedFps).takeLast(36) else emptyList())
+    }
+}
+
+@Composable
+private fun StatisticsValue(value: Float?, label: String) {
+    Column {
+        Text(value?.let { tr(R.string.stats_decimal, it) } ?: "–", style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Monospace, maxLines = 1)
+        StatisticsLabel(label)
+    }
+}
+
+@Composable
+private fun FrameHistory(samples: List<Float>, refresh: Float?, ink: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        if (samples.isEmpty()) return@Canvas
+        val max = maxOf(samples.max(), refresh ?: 60f, 1f)
+        fun y(fps: Float) = size.height * (1 - fps / max) * .84f + size.height * .08f
+        if (refresh != null) drawLine(ink.copy(alpha = .25f), Offset(0f, y(refresh)), Offset(size.width, y(refresh)))
+        if (samples.size == 1) {
+            drawCircle(ink, 2.dp.toPx(), Offset(size.width - 2.dp.toPx(), y(samples.first())))
+            return@Canvas
+        }
+        val step = size.width / 35
+        val line = Path()
+        samples.forEachIndexed { index, fps ->
+            val x = size.width - (samples.lastIndex - index) * step
+            if (index == 0) line.moveTo(x, y(fps)) else line.lineTo(x, y(fps))
+        }
+        drawPath(line, ink, style = Stroke(width = 1.75.dp.toPx()))
+    }
+}

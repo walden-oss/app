@@ -31,6 +31,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -89,11 +92,11 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -111,9 +114,10 @@ import local.workspace.display.DesktopOutput
 import local.workspace.display.DesktopInputPort
 import local.workspace.display.desktopGeometry
 import local.workspace.display.dimensionLabel
+import local.workspace.input.rememberExternalTypingKeyboard
 import local.workspace.model.DesktopBackAction
+import local.workspace.model.DisplayPath
 import local.workspace.model.Distribution
-import local.workspace.model.ToolbarEdge
 import local.workspace.preset.GuestAction
 import local.workspace.preset.GuestActionKind
 import local.workspace.runtime.DesktopSession
@@ -121,6 +125,7 @@ import local.workspace.terminal.TerminalHistory
 import local.workspace.terminal.TerminalBuffer
 import local.workspace.terminal.TerminalPane
 import local.workspace.terminal.rememberTerminalHistory
+import local.workspace.terminal.terminalTouchKeysHeight
 
 private val pageVerticalPadding = 20.dp
 
@@ -142,13 +147,19 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             (currentRoute == WorkspaceTab.Home || currentRoute is FullscreenTerminal) },
     )
     val homeTerminal = sessionTerminal ?: history
+    val touchOnly = !rememberExternalTypingKeyboard()
+    val homeMinimumHeight = if (touchOnly && state.running && sessionTerminal?.interactive == true) {
+        val fontSize = LocalTerminalFontSize.current
+        terminalTouchKeysHeight + 30.dp + with(LocalDensity.current) { fontSize.toPx().toDp() * 1.35f }
+    } else 0.dp
     var homeTerminalFocused by remember(homeTerminal) { mutableStateOf(false) }
     val interfaceSize = MaterialTheme.typography.bodyMedium.fontSize.value.roundToInt()
     val persistZoom = { size: Int -> controller.rememberTerminalZoom(size, interfaceSize) }
     val homeTerminalPane = remember(homeTerminal) {
-        movableContentOf<Boolean, Dp, (() -> Unit)?, (Int) -> Unit> { fullscreen, height, toggle, saveZoom ->
+        movableContentOf<Boolean, Dp, (() -> Unit)?, Pair<(Int) -> Unit, Boolean>> { fullscreen, height, toggle, terminalOptions ->
             if (homeTerminal != null) TerminalPane(homeTerminal, height = height,
-                fullscreen = fullscreen, toggleFullscreen = toggle, persistZoom = saveZoom,
+                fullscreen = fullscreen, toggleFullscreen = toggle, persistZoom = terminalOptions.first,
+                touchKeys = terminalOptions.second,
                 onFocusChanged = { homeTerminalFocused = it && !fullscreen })
         }
     }
@@ -169,8 +180,14 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         val close = { controller.stop(); desktop = null }
         val input = remember(current) { DesktopInputPort() }
         val options = current.settings.desktop
-        var extraKeys by remember(current) { mutableStateOf(options.toolbarInitiallyVisible) }
-        val toggleKeys = { if (options.toolbarEnabled) extraKeys = !extraKeys }
+        var controlsOpen by remember(current) { mutableStateOf(options.toolbarInitiallyVisible) }
+        val expandControls: (Boolean) -> Unit = { open ->
+            if (open) input.releaseCapture?.invoke()
+            controlsOpen = open
+        }
+        val visibleOutput = current.settings.display != DisplayPath.Headless
+        val readings = remember(current) { mutableStateOf<FrameSample?>(null) }
+        var stats by remember(current) { mutableStateOf(options.statistics) }
         var started by remember(current) { mutableStateOf(false) }
         var firstFrame by remember(current) { mutableStateOf(false) }
         var frameTimeout by remember(current) { mutableStateOf(false) }
@@ -214,7 +231,10 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         var lastBack by remember(current) { mutableStateOf<Long?>(null) }
         DesktopBackHandler(activity) {
             val now = SystemClock.uptimeMillis()
-            if (lastBack?.let { now - it <= options.doubleBackMillis } == true) {
+            if (controlsOpen) {
+                controlsOpen = false
+                lastBack = null
+            } else if (lastBack?.let { now - it <= options.doubleBackMillis } == true) {
                 navigation.openTab(WorkspaceTab.Home)
                 close()
             } else {
@@ -228,8 +248,10 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 }
             }
         }
+        val collectStats = stats.enabled && visibleOutput && !inPictureInPicture
         Box(Modifier.fillMaxSize()) {
-            DesktopOutput(current, input, toggleKeys, onReady = {
+            DesktopOutput(current, input, { expandControls(!controlsOpen) }, collectStats = collectStats,
+                onStats = { readings.value = FrameSample.append(readings.value, it, stats.graph) }, onReady = {
                 controller.startDesktop(current)
                 started = true
             }, onFirstFrame = {
@@ -241,7 +263,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                 if (!started) controller.message(it)
                 desktop = null
             }
-            if (!firstFrame && current.settings.display != local.workspace.model.DisplayPath.Headless) {
+            if (!firstFrame && visibleOutput) {
                 Surface(Modifier.align(Alignment.Center), shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -251,17 +273,14 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                     }
                 }
             }
-            if (!inPictureInPicture) DesktopControls(extraKeys, toggleKeys.takeIf { options.toolbarEnabled }, { input.toggleIme?.invoke(true) },
-                close, Modifier.align(Alignment.TopEnd).padding(14.dp))
-            if (extraKeys && options.toolbarEnabled && !inPictureInPicture) {
-                val position = when (options.toolbarEdge) {
-                    ToolbarEdge.Top -> Alignment.TopCenter
-                    ToolbarEdge.Bottom -> Alignment.BottomCenter
-                    ToolbarEdge.Left -> Alignment.CenterStart
-                    ToolbarEdge.Right -> Alignment.CenterEnd
+            if (!inPictureInPicture) {
+                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) {
+                    if (collectStats) FrameStatisticsOverlay(stats, readings, Modifier.align(stats.position.alignment))
+                    DesktopControlOverlay(input, options, controlsOpen, expandControls, visibleOutput, stats, { settings ->
+                        if (stats.enabled != settings.enabled) readings.value = null
+                        stats = settings
+                    }, close)
                 }
-                ExtraKeys(input, options.toolbarEdge, options.toolbarOpacity / 100f,
-                    Modifier.align(position).padding(14.dp))
             }
         }
         return
@@ -309,11 +328,12 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             is FullscreenTerminal -> {
                 val active = navigation.current == route && fullscreenAllowed
                 if (homeTerminal != null) FullscreenTerminalSurface(homeTerminal, active) {
-                    if (active) homeTerminalPane(true, 0.dp, null, persistZoom)
+                    if (active) homeTerminalPane(true, 0.dp, null, persistZoom to touchOnly)
                 }
             }
             else -> WorkspacePage(
                 route, state, controller, navigation, notices, ::back, ::openTab,
+                homeTerminalFocused = homeTerminalFocused, homeMinimumHeight = homeMinimumHeight,
                 home = { expanded, homeViewportHeight ->
                     val active = navigation.current == WorkspaceTab.Home
                     // During a preview, only the foreground entry may own the live PTY view.
@@ -327,7 +347,8 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                         if (active && homeTerminalFocused && end != Int.MAX_VALUE) LaunchedEffect(homeTerminal, end, dockToKeyboard) {
                             if (dockToKeyboard) homeScroll.scrollTo(end) else homeScroll.animateScrollTo(end)
                         }
-                        val preferredHeight = homeViewportHeight * (state.appearance.homeTerminalHeightPercent / 100f)
+                        val preferredHeight = (homeViewportHeight * (state.appearance.homeTerminalHeightPercent / 100f))
+                            .coerceAtLeast(homeMinimumHeight)
                         val bottomPadding = if (dockToKeyboard) 0.dp else pageVerticalPadding
                         val terminalHeight = preferredHeight.coerceAtMost((maxHeight - bottomPadding).coerceAtLeast(0.dp))
                         val terminalContent: (@Composable () -> Unit)? = when {
@@ -335,7 +356,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                                 {
                                     homeTerminalPane(false, terminalHeight, {
                                         navigation.push(FullscreenTerminal(session = state.running && state.terminal === homeTerminal))
-                                    }, persistZoom)
+                                    }, persistZoom to touchOnly)
                                 }
                             }
                             preview != null -> { { TerminalPane(preview, terminalHeight) } }
@@ -393,6 +414,8 @@ private fun WorkspacePage(
     notices: SnackbarHostState,
     back: () -> Unit,
     openTab: (WorkspaceTab) -> Unit,
+    homeTerminalFocused: Boolean,
+    homeMinimumHeight: Dp,
     home: @Composable (Boolean, Dp) -> Unit,
     openProbe: (Int?) -> Unit,
     openGuestProbe: (Int) -> Unit,
@@ -405,10 +428,22 @@ private fun WorkspacePage(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val expanded = maxWidth >= 840.dp
         val twoPane = maxWidth >= if (expanded) 930.dp else 822.dp
+        val density = LocalDensity.current
+        val ime = WindowInsets.ime
+        val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        var topBarHeight by remember { mutableStateOf(0.dp) }
+        var bottomBarHeight by remember { mutableStateOf(0.dp) }
+        val terminalPreferredHeight = ((maxHeight - topBarHeight - bottomBarHeight - pageVerticalPadding * 2)
+            .coerceAtLeast(0.dp) * (state.appearance.homeTerminalHeightPercent / 100f)).coerceAtLeast(homeMinimumHeight)
+        val keyboardHeight = with(density) { ime.getBottom(this).toDp() }
+        val compactTerminalDock = maxWidth < 600.dp && route == WorkspaceTab.Home && navigation.current == route &&
+            homeTerminalFocused && keyboardHeight > 0.dp && terminalPreferredHeight > maxHeight - keyboardHeight - topBarHeight
+        val direction = LocalLayoutDirection.current
         Scaffold(
             snackbarHost = { if (navigation.current == route) SnackbarHost(notices) },
             topBar = {
-                TopAppBar(
+                if (!compactTerminalDock) TopAppBar(
+                    modifier = Modifier.onSizeChanged { with(density) { topBarHeight = it.height.toDp() } },
                     title = {
                         if (tab == WorkspaceTab.Home) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -432,7 +467,7 @@ private fun WorkspacePage(
                 )
             },
             bottomBar = {
-                if (!expanded) NavigationBar {
+                if (!expanded) NavigationBar(Modifier.onSizeChanged { with(density) { bottomBarHeight = it.height.toDp() } }) {
                     WorkspaceTab.entries.forEach { item ->
                         NavigationBarItem(tab == item, { openTab(item) }, { Icon(item.icon, null) },
                             label = { Text(item.label) })
@@ -440,7 +475,11 @@ private fun WorkspacePage(
                 }
             },
         ) { inset ->
-            Row(Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset)) {
+            val pageInsets = if (compactTerminalDock) PaddingValues(
+                start = inset.calculateStartPadding(direction), end = inset.calculateEndPadding(direction),
+                top = safeTop, bottom = inset.calculateBottomPadding(),
+            ) else inset
+            Row(Modifier.fillMaxSize().padding(pageInsets).consumeWindowInsets(pageInsets)) {
                 if (expanded) NavigationRail(Modifier.fillMaxHeight()) {
                     WorkspaceTab.entries.forEach { item ->
                         NavigationRailItem(tab == item, { openTab(item) }, { Icon(item.icon, null) },
@@ -448,7 +487,8 @@ private fun WorkspacePage(
                     }
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                    val homeViewportHeight = (maxHeight - pageVerticalPadding * 2).coerceAtLeast(0.dp)
+                    val headerSpace = if (compactTerminalDock) (topBarHeight - safeTop).coerceAtLeast(0.dp) else 0.dp
+                    val homeViewportHeight = (maxHeight - headerSpace - pageVerticalPadding * 2).coerceAtLeast(0.dp)
                     when {
                         tab == WorkspaceTab.Home -> home(expanded, homeViewportHeight)
                         tab == WorkspaceTab.Settings || settingsPage != null -> {
@@ -520,39 +560,6 @@ private fun TerminalFullscreenBars() {
             if (behavior != null) controller.systemBarsBehavior = behavior
             if (window != null && enforceNavContrast != null) window.isNavigationBarContrastEnforced = enforceNavContrast
         }
-    }
-}
-
-@Composable
-private fun DesktopControls(expanded: Boolean, toggle: (() -> Unit)?, keyboard: () -> Unit, close: () -> Unit,
-    modifier: Modifier) {
-    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(19.dp)) {
-        Row(Modifier.padding(horizontal = 6.dp)) {
-            if (toggle != null) TextButton(onClick = toggle) { Text(if (expanded) tr(R.string.text_hide_extra_keys) else tr(R.string.text_extra_keys)) }
-            val imeLabel = tr(R.string.workspace_soft_keyboard)
-            IconButton(onClick = keyboard, modifier = Modifier.semantics { contentDescription = imeLabel }) {
-                Box(Modifier.size(22.dp)) {
-                    SettingGlyph(SettingSection.Input, Modifier.fillMaxSize())
-                }
-            }
-            TextButton(onClick = close) { Text(tr(R.string.text_end_desktop)) }
-        }
-    }
-}
-
-@Composable
-private fun ExtraKeys(input: DesktopInputPort, edge: ToolbarEdge, opacity: Float, modifier: Modifier) {
-    val keys: @Composable () -> Unit = {
-        val keys = listOf("Esc" to 1, "Tab" to 15, "Super" to 125, "←" to 105, "↑" to 103,
-            "↓" to 108, "→" to 106, "Enter" to 28)
-        for ((label, code) in keys) TextButton(onClick = { input.tap(code) }) { Text(label) }
-        TextButton(onClick = { input.tap(29, 46) }) { Text("Ctrl+C") }
-    }
-    Surface(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = opacity),
-        shape = RoundedCornerShape(19.dp)) {
-        if (edge == ToolbarEdge.Left || edge == ToolbarEdge.Right) Column(content = { keys() })
-        else FlowRow(horizontalArrangement = Arrangement.spacedBy(3.dp), content = { keys() })
     }
 }
 

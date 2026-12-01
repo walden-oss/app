@@ -19,15 +19,70 @@ minimal root filesystem, use a desktop preset, or link an existing chroot.
 
 ## Features
 
-- Run managed Linux root filesystems with rootless PRoot or an authorized
-  Chroot on ARM64. Download a native image, import a tarball, or link an
-  existing chroot.
-- Install a desktop from a declarative preset. A preset can install packages,
-  place files inside the container and add its own launch buttons.
-- Run a Wayland desktop or a single app with configurable display size,
-  orientation, refresh rate, touch gestures and hardware key mapping.
-- Use an interactive 256-color terminal, optional Android device bridges and
-  a separate diagnostics page for display and driver experiments.
+### Containers and presets
+
+- Download a SHA-256-verified rootfs for Fedora, Alpine, Ubuntu, Debian and
+  other distributions, import a local tarball, or link an existing chroot.
+- Run with rootless Termux PRoot or authorized Chroot on ARM64. Compatible managed
+  root filesystems can use either runtime. Set per-container overrides, open separate
+  user and administrator shells, and switch between the built-in and an updated
+  PRoot binary.
+- Use a preset to install packages, write configuration files, and add terminal or
+  Wayland launch buttons to the workspace. Edit actions in the app, inspect failed
+  readiness checks, and reset a managed container from its recipe.
+
+### Wayland and GPU drivers
+
+- Run a full Wayland desktop such as Niri, or launch a single Wayland app directly
+  on an Android surface. Adjust guest resolution, orientation, refresh target,
+  frame cap and buffer settings.
+- Use shared-memory output or pass the same Android Hardware Buffer from a
+  compatible PanVK build to the Android surface. Match Mesa releases to the
+  container's distribution and ABI, import a driver archive, or use the
+  container's existing driver.
+- Use the Debug page to compare SHM, AHB, EGL and Vulkan paths. Inspect frame
+  timings and buffer counts, and export probe profiles as JSON.
+
+### Keyboard, touch and text input
+
+- Remap physical keys on a full ANSI 104-key layout with extra media and system
+  keys. Press a key to select it, then change its output or ignore it. Optional
+  accessibility forwarding can capture additional shortcuts that Android delivers.
+- Switch between direct touch, simulated touchscreen and trackpad modes. Configure
+  pointer capture, scroll direction, stylus behavior and Android Back. Compatible
+  Wayland clients can compose text through the Android IME.
+
+### Terminal and appearance
+
+- Use the embedded 256-color PTY for interactive CLI and TUI apps. It supports
+  mouse reporting, Kitty keyboard sequences, pinch-to-zoom and fullscreen.
+  Programs can set the terminal background and report progress using OSC sequences.
+  Review earlier session logs with their ANSI colors or export them.
+- Follow the app's Monet palette, preview online iTerm2 schemes, or save custom
+  palettes with 16 editable ANSI colors, a background and a cursor color.
+  Download Nerd Fonts and order custom font fallbacks for CJK text and symbols.
+
+### Android device bridges
+
+- Sync plain-text clipboard contents while Walden is focused. Route sound through
+  Android, use a microphone or camera, or pass an authorized USB descriptor to
+  Linux software that accepts it.
+- Expose Android Wi-Fi, Bluetooth and battery state through read-only
+  NetworkManager, BlueZ and UPower interfaces on a private System D-Bus.
+  Optional Shizuku access can provide CPU statistics to rootless PRoot.
+
+### Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><a href="assets/screenshots/terminal-appearance.png"><img src="assets/screenshots/terminal-appearance.png" alt="Terminal appearance with a live ANSI palette and Nerd Font preview" width="420"></a><br>Terminal colors and fonts</td>
+    <td width="50%"><a href="assets/screenshots/terminal-neovim.png"><img src="assets/screenshots/terminal-neovim.png" alt="Neovim running in the Fedora workspace terminal" width="420"></a><br>Neovim in Fedora</td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="assets/screenshots/keyboard-mapping.png"><img src="assets/screenshots/keyboard-mapping.png" alt="Physical keyboard mapping with Left Super selected" width="420"></a><br>Physical key mapping</td>
+    <td width="50%"><a href="assets/screenshots/container-preset.png"><img src="assets/screenshots/container-preset.png" alt="Fedora and Niri preset preview with PRoot selected" width="420"></a><br>Fedora desktop preset</td>
+  </tr>
+</table>
 
 ## Quickstart
 

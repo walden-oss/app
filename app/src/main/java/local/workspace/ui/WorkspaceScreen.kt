@@ -25,12 +25,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -83,10 +85,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -317,19 +321,36 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                         val transcript = if (sessionTerminal != null) state.logs else savedTranscript
                         rememberTerminalHistory(transcript?.takeLast(32 * 1024)?.takeIf(String::isNotEmpty))
                     } else null
-                    BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
+                    val dockToKeyboard = active && homeTerminalFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                    BoxWithConstraints(Modifier.fillMaxSize().imePadding().clipToBounds(), contentAlignment = Alignment.TopCenter) {
                         val end = homeScroll.maxValue
-                        if (active && homeTerminalFocused && end != Int.MAX_VALUE) LaunchedEffect(homeTerminal, end) {
-                            homeScroll.animateScrollTo(end)
+                        if (active && homeTerminalFocused && end != Int.MAX_VALUE) LaunchedEffect(homeTerminal, end, dockToKeyboard) {
+                            if (dockToKeyboard) homeScroll.scrollTo(end) else homeScroll.animateScrollTo(end)
                         }
                         val preferredHeight = homeViewportHeight * (state.appearance.homeTerminalHeightPercent / 100f)
-                        val visibleHeight = (maxHeight - pageVerticalPadding).coerceAtLeast(0.dp)
-                        Column(
-                            Modifier.widthIn(max = 1130.dp).fillMaxWidth().verticalScroll(homeScroll)
-                                .padding(horizontal = if (expanded) 30.dp else 16.dp, vertical = pageVerticalPadding),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            Home(state, controller, { openTab(WorkspaceTab.Containers) }, { action ->
+                        val bottomPadding = if (dockToKeyboard) 0.dp else pageVerticalPadding
+                        val terminalHeight = preferredHeight.coerceAtMost((maxHeight - bottomPadding).coerceAtLeast(0.dp))
+                        val terminalContent: (@Composable () -> Unit)? = when {
+                            active && homeTerminal != null -> {
+                                {
+                                    homeTerminalPane(false, terminalHeight, {
+                                        navigation.push(FullscreenTerminal(session = state.running && state.terminal === homeTerminal))
+                                    }, persistZoom)
+                                }
+                            }
+                            preview != null -> { { TerminalPane(preview, terminalHeight) } }
+                            else -> null
+                        }
+                        val horizontalPadding = if (expanded) 30.dp else 16.dp
+                        Home(
+                            state, controller,
+                            modifier = Modifier.widthIn(max = 1130.dp).fillMaxWidth().verticalScroll(homeScroll)
+                                .heightIn(min = if (dockToKeyboard) maxHeight else 0.dp)
+                                .padding(start = horizontalPadding, end = horizontalPadding,
+                                    top = pageVerticalPadding, bottom = bottomPadding),
+                            dockToKeyboard = dockToKeyboard,
+                            onContainers = { openTab(WorkspaceTab.Containers) },
+                            onDesktop = { action ->
                                 desktop = controller.prepareDesktop(action = action)
                             }, onConfigure = {
                                 state.selected?.let { container ->
@@ -337,16 +358,10 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                                     navigation.openContainer(container.id)
                                     navigation.openDetail(container.id, SettingSection.Linux, SettingDetail.Configuration)
                                 }
-                            }, terminal = {
-                                val height = preferredHeight.coerceAtMost(visibleHeight)
-                                if (active) homeTerminalPane(false, height, {
-                                    navigation.push(FullscreenTerminal(session = state.running && state.terminal === homeTerminal))
-                                }, persistZoom)
-                                else if (preview != null) TerminalPane(preview, height)
-                            }) { destination ->
-                                openTab(WorkspaceTab.Settings)
-                                navigation.openSection(null, destination)
-                            }
+                            }, terminal = terminalContent,
+                        ) { destination ->
+                            openTab(WorkspaceTab.Settings)
+                            navigation.openSection(null, destination)
                         }
                     }
                 },
@@ -542,8 +557,9 @@ private fun ExtraKeys(input: DesktopInputPort, edge: ToolbarEdge, opacity: Float
 }
 
 @Composable
-private fun Home(state: WorkspaceState, controller: WorkspaceController, onContainers: () -> Unit, onDesktop: (GuestAction) -> Unit,
-    onConfigure: () -> Unit, terminal: @Composable () -> Unit, onSettings: (SettingSection) -> Unit) {
+private fun Home(state: WorkspaceState, controller: WorkspaceController, modifier: Modifier, dockToKeyboard: Boolean,
+    onContainers: () -> Unit, onDesktop: (GuestAction) -> Unit, onConfigure: () -> Unit,
+    terminal: (@Composable () -> Unit)?, onSettings: (SettingSection) -> Unit) {
     val selected = state.selected
     val report = state.readiness?.takeIf { it.distributionId == selected?.id }
     var details by rememberSaveable(selected?.id) { mutableStateOf(false) }
@@ -551,16 +567,13 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
         ReadinessDialog(state, refresh = controller::refreshReadiness, connectShizuku = controller::shizuku,
             close = { details = false })
     }
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        LaunchedEffect(state.selected?.id, state.settingsRevision, state.running, state.importing, state.shizukuAuthorized) {
-            if (!state.running && !state.importing) controller.refreshReadiness()
-        }
+    Column(modifier) {
         val colors = MaterialTheme.colorScheme
         val statusBackground = colors.onPrimaryContainer.copy(alpha = .10f).compositeOver(colors.primaryContainer)
         val statusColors = ButtonDefaults.textButtonColors(containerColor = statusBackground,
             contentColor = colors.onPrimaryContainer, disabledContainerColor = statusBackground,
             disabledContentColor = colors.onPrimaryContainer.copy(alpha = .50f))
-        WorkspaceHero(state.selected?.name ?: tr(R.string.text_run_linux),
+        WorkspaceHero(state.selected?.name ?: tr(R.string.text_run_linux), graphicMinWidth = 580.dp,
             graphic = { SettingGlyph(SettingSection.Linux, Modifier.size(44.dp)) }) {
             if (state.selected == null) {
                 Button(onClick = onContainers) { Text(tr(R.string.text_open_containers)) }
@@ -599,6 +612,7 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
                 }
             }
         }
+        Spacer(Modifier.height(16.dp))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val count = state.settings.keyMap.size + state.settings.androidKeyMap.size
             val display = "${state.settings.refreshHz} Hz · " + desktopGeometry(state.settings).resolve(state.settings).dimensionLabel()
@@ -613,22 +627,32 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, onConta
                 QuickSetting(SettingSection.Input, input, Modifier.fillMaxWidth(), onSettings)
             }
         }
-        terminal()
+        if (terminal != null) {
+            Spacer(Modifier.height(16.dp))
+            if (dockToKeyboard) Spacer(Modifier.weight(1f))
+            terminal()
+        }
     }
 }
 
 @Composable
-internal fun WorkspaceHero(title: String, graphic: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun WorkspaceHero(title: String, graphicMinWidth: Dp = 0.dp,
+    graphic: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         shape = RoundedCornerShape(30.dp)) {
-        Row(Modifier.fillMaxWidth().padding(25.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(title, style = MaterialTheme.typography.headlineMedium)
-                content()
-            }
-            Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = .30f), shape = RoundedCornerShape(24.dp)) {
-                Box(Modifier.size(82.dp), contentAlignment = Alignment.Center) { graphic() }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val showGraphic = maxWidth >= graphicMinWidth
+            Row(Modifier.fillMaxWidth().padding(25.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(title, style = MaterialTheme.typography.headlineMedium)
+                    content()
+                }
+                if (showGraphic) {
+                    Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = .30f), shape = RoundedCornerShape(24.dp)) {
+                        Box(Modifier.size(82.dp), contentAlignment = Alignment.Center) { graphic() }
+                    }
+                }
             }
         }
     }

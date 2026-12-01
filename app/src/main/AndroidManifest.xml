@@ -18,6 +18,7 @@
         android:theme="@style/Theme.Workspace">
         <activity android:name=".MainActivity" android:exported="true"
             android:supportsPictureInPicture="true"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -63,12 +63,10 @@ internal val GuestNotice.isBusStatus get() = when (this) {
 }
 
 internal class GuestReadiness(private val cache: File) {
-    fun inspect(engine: GuestEngine, request: SessionRequest, actions: List<GuestAction>): ReadinessReport {
-        val mode = engine.mode
-        val id = request.distribution.id
+    fun checks(actions: List<GuestAction>): List<ReadinessCheck> {
         fun check(key: String, label: Int, detail: Int, required: Boolean = false) =
             ReadinessCheck(key, tr(label), null, tr(detail), required)
-        val checks = listOf(
+        return listOf(
             check("shell", R.string.workspace_check_shell, R.string.workspace_check_shell_detail, required = true),
             check("pty", R.string.workspace_check_pty, R.string.workspace_check_pty_detail, required = true),
             check("ttyname", R.string.workspace_check_tty, R.string.workspace_check_tty_detail),
@@ -76,16 +74,22 @@ internal class GuestReadiness(private val cache: File) {
             check("disk", R.string.workspace_check_disk, R.string.workspace_check_disk_detail),
             ReadinessCheck("cpuinfo", "/proc/cpuinfo", null, tr(R.string.workspace_check_cpuinfo_detail)),
             ReadinessCheck("shm", "/dev/shm", null, tr(R.string.workspace_check_shm_detail)),
-        ).associateByTo(linkedMapOf(), ReadinessCheck::key)
+        ) + actions.map { action ->
+            ReadinessCheck("action:" + action.id, action.label, null,
+                tr(R.string.workspace_check_action_detail, action.command.argv.first(), action.command.workingDirectory),
+                required = true)
+        }
+    }
+
+    fun inspect(engine: GuestEngine, request: SessionRequest, actions: List<GuestAction>): ReadinessReport {
+        val mode = engine.mode
+        val id = request.distribution.id
+        val checks = checks(actions)
         val paths = actions.flatMap { action ->
-            val key = "action:" + action.id
             val config = action.command.argv.zipWithNext().firstOrNull { (flag, path) ->
                 flag == "--config" && path.startsWith('/') && path.none(Char::isISOControl)
             }?.second
-            checks[key] = ReadinessCheck(key, action.label, null,
-                tr(R.string.workspace_check_action_detail, action.command.argv.first(), action.command.workingDirectory),
-                required = true)
-            listOf(key, action.command.argv.first(), action.command.workingDirectory,
+            listOf("action:" + action.id, action.command.argv.first(), action.command.workingDirectory,
                 (action.requiredFiles + listOfNotNull(config)).distinct().joinToString("\n"))
         }
         val log = File.createTempFile("readiness-", ".log", cache)
@@ -113,12 +117,12 @@ internal class GuestReadiness(private val cache: File) {
                 process.exitValue() != 0 || results["shell"]?.first != true ->
                     output.lines().lastOrNull { it.isNotBlank() && !it.startsWith("WS_PROBE") }?.take(500)
                         ?: tr(R.string.text_session_exited_with_status_1_see_log, process.exitValue())
-                checks.any { (key, description) -> description.required && key !in results } ->
+                checks.any { it.required && it.key !in results } ->
                     tr(R.string.workspace_check_incomplete)
                 else -> null
             }
-            val completed = checks.values.mapNotNull { check ->
-                results[check.key]?.let { (passed, evidence) -> check.copy(passed = passed, evidence = evidence) }
+            val completed = checks.map { check ->
+                results[check.key]?.let { (passed, evidence) -> check.copy(passed = passed, evidence = evidence) } ?: check
             }
             val version = if (finished && process.exitValue() == 0) output.lineSequence().firstNotNullOfOrNull {
                 it.trimEnd('\r').takeIf { line -> line.startsWith("WS_RELEASE\t") }

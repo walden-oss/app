@@ -146,6 +146,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val installer = PresetInstaller(context)
     private val guestReadiness = GuestReadiness(context.cacheDir)
     private var readinessJob: Job? = null
+    private var readinessRequest = 0L
     val guestPresets by lazy {
         runCatching { context.assets.open("presets/index.json").bufferedReader().use { GuestPreset.index(it.readText()) } }
     }
@@ -313,7 +314,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             } finally {
                 output.clearProgress()
                 state.update { it.copy(importing = false, rootfs = it.rootfs.copy(progress = null)) }
-                if (state.value.rootfs.install == null) refreshReadiness()
             }
         }
     }
@@ -414,6 +414,22 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             if (selected?.release == null) detectRootfs()
             scope.launch(Dispatchers.IO) { runCatching { store.purgeRemoved() }.onFailure { message(it.localizedMessage) } }
         }.onFailure { message(it.localizedMessage) }
+        scope.launch {
+            state.distinctUntilChanged { before, after ->
+                before.selected?.id == after.selected?.id &&
+                    before.settingsRevision == after.settingsRevision &&
+                    before.running == after.running &&
+                    before.importing == after.importing &&
+                    before.shizukuAuthorized == after.shizukuAuthorized
+            }.collect { current ->
+                if (current.selected == null || current.running || current.importing) {
+                    readinessRequest++
+                    readinessJob?.cancel()
+                    if (current.readiness?.checking == true)
+                        state.update { it.copy(readiness = it.readiness?.takeUnless(ReadinessReport::checking)) }
+                } else refreshReadiness()
+            }
+        }
     }
 
     fun select(distribution: Distribution) {
@@ -421,7 +437,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             .onSuccess { settings -> state.update { it.copy(selected = distribution, settings = settings) } }
             .onFailure { message(it.localizedMessage) }
         if (distribution.release == null) detectRootfs()
-        refreshReadiness()
     }
     fun shizuku() = access.connect()
 
@@ -833,8 +848,12 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         val mode = if (configured == RuntimeMode.Auto) {
             if (rootConfirmed) RuntimeMode.Chroot else RuntimeMode.PRoot
         } else configured
+        val requestId = ++readinessRequest
         readinessJob?.cancel()
-        val pending = ReadinessReport(distribution.id, mode, checks = listOf(launcherCheck(distribution, mode)), checking = true)
+        val launcher = launcherCheck(distribution, mode)
+        val actions = distribution.configuration.launch.orderedActions
+        val pending = ReadinessReport(distribution.id, mode,
+            checks = listOf(launcher) + guestReadiness.checks(actions), checking = true)
         if (mode == RuntimeMode.Chroot && !rootConfirmed && !authorize) {
             state.update { it.copy(readiness = pending.copy(checking = false, authorization = true)) }
             return
@@ -852,7 +871,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     bridge?.getOrNull().use { systemBus ->
                         val request = SessionRequest(distribution, store.rootfs(distribution), systemBus = systemBus,
                         account = account, redirectPrivilegedPorts = current.settings.redirectPrivilegedPorts)
-                        val result = guestReadiness.inspect(engines.getValue(mode), request, distribution.configuration.launch.orderedActions)
+                        val result = guestReadiness.inspect(engines.getValue(mode), request, actions)
                         val extras = listOfNotNull(
                             if (systemBus == null) systemBusCheck(null, enabled = devices.status,
                                 failure = bridge?.exceptionOrNull()?.localizedMessage.orEmpty().ifBlank {
@@ -860,7 +879,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                                 }) else null,
                             cpuCheck(mode, devices.syncStats, sample),
                         )
-                        result.copy(checks = pending.checks + result.checks + extras)
+                        result.copy(checks = listOf(launcher) + result.checks + extras)
                     }
                 }
             } catch (error: kotlinx.coroutines.CancellationException) {
@@ -868,12 +887,14 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             } catch (error: Exception) {
                 pending.copy(checking = false, detail = error.localizedMessage ?: tr(R.string.text_launch_failed))
             }
-            if (mode == RuntimeMode.Chroot) rootConfirmed = result.checks.any { it.key == "shell" && it.passed == true }
             val release = result.releaseVersion?.let { version ->
                 withContext(Dispatchers.IO) { runCatching { store.saveReportedVersion(distribution, version) }.getOrNull() }
             }
+            // StateFlow can retain an earlier, equal pending report when a check is restarted.
+            if (readinessRequest != requestId || state.value.selected?.id != distribution.id) return@launch
+            if (mode == RuntimeMode.Chroot) rootConfirmed = result.checks.any { it.key == "shell" && it.passed == true }
             state.update { value ->
-                if (value.selected?.id != distribution.id || value.readiness !== pending) value
+                if (value.selected?.id != distribution.id) value
                 else value.copy(readiness = result, selected = release?.let { value.selected.copy(release = it) } ?: value.selected,
                     distributions = if (release == null) value.distributions else value.distributions.map { row ->
                         if (row.id == distribution.id) row.copy(release = release) else row

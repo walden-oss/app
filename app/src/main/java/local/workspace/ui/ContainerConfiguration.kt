@@ -319,7 +319,7 @@ private fun InstallationConfiguration(distribution: Distribution, enabled: Boole
         confirmButton = { Button(onClick = { if (save(null)) removeRecipe = false }) { Text(tr(R.string.container_config_remove)) } },
         dismissButton = { TextButton(onClick = { removeRecipe = false }) { Text(tr(R.string.text_cancel)) } })
     fileIndex?.let { index ->
-        FileEditor(recipe.files.getOrNull(index), { fileIndex = null }) { file ->
+        FileEditor(recipe.files.getOrNull(index), distribution.configuration.assetDigests, { fileIndex = null }) { file ->
             save(recipe.copy(files = recipe.files.replacing(index, file))).also { if (it) fileIndex = null }
         }
     }
@@ -405,20 +405,22 @@ private fun PackageEditor(recipe: GuestRecipe, close: () -> Unit, save: (GuestRe
 }
 
 @Composable
-private fun FileEditor(original: GuestFile?, close: () -> Unit, save: (GuestFile) -> Boolean) {
+private fun FileEditor(original: GuestFile?, assets: Map<String, String>?, close: () -> Unit, save: (GuestFile) -> Boolean) {
     var path by rememberSaveable { mutableStateOf(original?.path.orEmpty()) }
     var text by rememberSaveable { mutableStateOf(original?.text.orEmpty()) }
     var asset by rememberSaveable { mutableStateOf(original?.asset.orEmpty()) }
     var useAsset by rememberSaveable { mutableStateOf(original?.asset != null) }
     var replace by rememberSaveable { mutableStateOf(original?.replace ?: false) }
     ConfigurationDialog(tr(R.string.container_install_file), close, {
-        save(GuestFile.decode(GuestFile(path.trim(), text.takeUnless { useAsset }, asset.trim().takeIf { useAsset }, replace).encode()))
+        save(GuestFile.decode(GuestFile(path.trim(), text.takeUnless { useAsset }, asset.trim().takeIf { useAsset }, replace).encode(),
+            relativeAssets = assets != null))
     }) {
         Input(path, { path = it }, tr(R.string.container_install_file_path))
         ChoiceGroup(listOf(false, true), useAsset, { useAsset = it }) {
-            Text(tr(if (it) R.string.container_install_bundled_file else R.string.container_install_inline_file), maxLines = 1)
+            Text(tr(if (!it) R.string.container_install_inline_file else if (assets == null)
+                R.string.container_install_bundled_file else R.string.config_saved_asset), maxLines = 1)
         }
-        if (useAsset) Input(asset, { asset = it }, tr(R.string.container_install_bundled_file))
+        if (useAsset) Input(asset, { asset = it }, tr(if (assets == null) R.string.container_install_bundled_file else R.string.config_saved_asset))
         else Input(text, { text = it }, tr(R.string.container_install_file_contents), multiline = true)
         ToggleRow(tr(R.string.container_install_overwrite), "", replace) { replace = it }
     }

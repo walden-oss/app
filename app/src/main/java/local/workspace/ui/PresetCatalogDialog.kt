@@ -28,8 +28,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -67,12 +70,15 @@ import local.workspace.WorkspaceState
 import local.workspace.model.RuntimeMode
 import local.workspace.model.defaultGuestUsername
 import local.workspace.model.validGuestUsername
+import local.workspace.preset.CatalogConfig
 import local.workspace.preset.GuestAction
 import local.workspace.preset.GuestActionKind
-import local.workspace.preset.GuestCommand
+import local.workspace.preset.GuestRecipe
+import local.workspace.preset.PreparedConfig
 import local.workspace.preset.GuestPreset
 import local.workspace.preset.RuntimePackages
 import local.workspace.store.RootfsSource
+import kotlinx.coroutines.CancellationException
 import local.workspace.tr
 
 private enum class PresetSource(val title: Int) {
@@ -86,10 +92,12 @@ private data class PresetEntry(
     val primary: GuestAction?,
     val otherActions: List<GuestAction> = emptyList(),
     val builtin: GuestPreset? = null,
-    val summary: Int? = null,
+    val summary: String = "",
+    val catalog: CatalogConfig? = null,
+    val recipe: GuestRecipe? = builtin?.configuration?.recipe,
 ) {
     fun matches(query: String) = sequenceOf(name, rootfs)
-        .plus(summary?.let { sequenceOf(tr(it)) } ?: emptySequence())
+        .plus(sequenceOf(summary))
         .plus((listOfNotNull(primary) + otherActions).asSequence().flatMap { sequenceOf(it.label, it.program, it.kind.label()) })
         .any { it.contains(query, ignoreCase = true) }
 }
@@ -102,6 +110,24 @@ private fun GuestPreset.toCatalogEntry(): PresetEntry {
     val distro = RootfsSource.entries.firstOrNull { it.id == image.distroId }?.label ?: image.distroId
     return PresetEntry(id, name, "$distro ${image.version}", launch.actions.firstOrNull { it.id == launch.primaryId },
         launch.orderedActions.filterNot { it.id == launch.primaryId }, this)
+}
+
+private fun CatalogConfig.toCatalogEntry() =
+    PresetEntry(id, name, base, null, summary = summary, catalog = this)
+
+private fun PresetEntry.withConfig(config: PreparedConfig): PresetEntry {
+    val launch = config.manifest.configuration.launch
+    return copy(primary = launch.actions.firstOrNull { it.id == launch.primaryId },
+        otherActions = launch.orderedActions.filterNot { it.id == launch.primaryId },
+        recipe = config.manifest.configuration.recipe)
+}
+
+private suspend fun <T> catalogResult(load: suspend () -> T): Result<T> = try {
+    Result.success(load())
+} catch (error: CancellationException) {
+    throw error
+} catch (error: Exception) {
+    Result.failure(error)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -119,19 +145,41 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
     var username by rememberSaveable { mutableStateOf(state.defaults.guestUsername.ifEmpty { defaultGuestUsername }) }
 
     val repository = source == PresetSource.Repository
-    val entries = if (repository) repositoryPreview.filter { it.matches(query.trim()) } else builtins
+    var refresh by rememberSaveable { mutableStateOf(0) }
+    var review by rememberSaveable { mutableStateOf(false) }
+    val index by produceState<Result<List<CatalogConfig>>?>(null, source, refresh) {
+        if (repository) {
+            value = null
+            value = catalogResult { controller.catalogConfigs() }
+        }
+    }
+    val entries = if (repository) remember(index, query) {
+        index?.getOrNull().orEmpty().map(CatalogConfig::toCatalogEntry).filter { it.matches(query.trim()) }
+    } else builtins
     val selectionId = if (repository) repositoryId else bundledId
     val selected = entries.firstOrNull { it.id == selectionId } ?: entries.firstOrNull()
     val wide = LocalConfiguration.current.screenWidthDp >= 760
     val showCompactDetail = !wide && detailOpen && selected != null
     val showingDetails = wide || showCompactDetail
+    val loadingEntry = selected?.catalog?.takeIf { showingDetails }
+    val detail by produceState<Pair<CatalogConfig, Result<PreparedConfig>>?>(null, loadingEntry, refresh) {
+        value = null
+        if (loadingEntry != null) value = loadingEntry to catalogResult { controller.catalogConfig(loadingEntry) }
+    }
+    val resolved = detail?.takeIf { it.first == loadingEntry }?.second
+    val prepared = resolved?.getOrNull()
+    if (review && prepared != null) {
+        ConfigInstallDialog(state, controller, prepared, close = { review = false }, installed = close)
+        return
+    }
     val dismiss = { if (showCompactDetail) detailOpen = false else close() }
     val browserScroll = rememberLazyListState()
     val motion = MaterialTheme.motionScheme
     val end = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     val browse: @Composable (Modifier) -> Unit = { modifier ->
         PresetBrowser(entries, selected, repository, query, { query = it }, modifier, browserScroll,
-            emptyMessage = if (!repository) controller.guestPresets.exceptionOrNull()?.localizedMessage else null) { item ->
+            loading = repository && index == null,
+            emptyMessage = (if (repository) index?.exceptionOrNull() else controller.guestPresets.exceptionOrNull())?.localizedMessage) { item ->
             if (repository) repositoryId = item.id else bundledId = item.id
             detailOpen = true
         }
@@ -140,7 +188,12 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
         selected?.let { item ->
             key(item.id) {
                 Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PresetDetails(item)
+                    PresetDetails(prepared?.let(item::withConfig) ?: item)
+                    if (item.catalog != null && prepared == null) {
+                        val error = resolved?.exceptionOrNull()
+                        if (error == null) CircularProgressIndicator(Modifier.padding(12.dp))
+                        else Text(error.localizedMessage ?: tr(R.string.config_catalog_error), Modifier.padding(8.dp))
+                    }
                     if (item.builtin != null) SettingsPanel(tr(R.string.preset_install_options)) {
                         RuntimePicker(runtime) { runtime = it }
                         InstallAccountFields(dropPrivileges, { dropPrivileges = it }, username, { username = it })
@@ -161,6 +214,9 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, tr(R.string.preset_back_to_list))
                     }
                     Text(tr(R.string.workspace_guest_preset), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    if (repository) IconButton(onClick = { refresh++ }) {
+                        Icon(Icons.Default.Refresh, tr(R.string.config_catalog_refresh))
+                    }
                     IconButton(onClick = close) { Icon(Icons.Default.Close, tr(R.string.workspace_close)) }
                 }
 
@@ -185,7 +241,12 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
                 }
 
                 val preset = selected?.builtin
-                if (showingDetails && preset != null) {
+                if (showingDetails && prepared != null) {
+                    Button(onClick = { review = true }, modifier = Modifier.align(Alignment.End),
+                        enabled = !state.running && !state.importing && state.rootfs.install == null) {
+                        Text(tr(R.string.config_review_install))
+                    }
+                } else if (showingDetails && preset != null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Button(onClick = {
                             if (controller.downloadRootfs(preset.rootfs, preset, runtime, username.takeIf { dropPrivileges }.orEmpty(),
@@ -203,7 +264,8 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PresetBrowser(entries: List<PresetEntry>, selection: PresetEntry?, repository: Boolean,
-    query: String, updateQuery: (String) -> Unit, modifier: Modifier, scroll: LazyListState, emptyMessage: String?, choose: (PresetEntry) -> Unit) {
+    query: String, updateQuery: (String) -> Unit, modifier: Modifier, scroll: LazyListState, loading: Boolean,
+    emptyMessage: String?, choose: (PresetEntry) -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (repository) {
             val colors = MaterialTheme.colorScheme
@@ -221,10 +283,9 @@ private fun PresetBrowser(entries: List<PresetEntry>, selection: PresetEntry?, r
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                 ),
             )
-            Text(tr(R.string.preset_repository_preview), Modifier.padding(horizontal = 6.dp),
-                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         }
-        if (entries.isEmpty()) Text(emptyMessage ?: tr(if (repository) R.string.preset_no_matches else R.string.preset_no_builtins),
+        if (loading) CircularProgressIndicator(Modifier.padding(12.dp))
+        else if (entries.isEmpty()) Text(emptyMessage ?: tr(if (repository) R.string.preset_no_matches else R.string.preset_no_builtins),
             Modifier.padding(8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(Modifier.selectableGroup(), state = scroll, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(entries, key = { _, item -> item.id }) { index, item ->
@@ -243,7 +304,6 @@ private fun PresetBrowser(entries: List<PresetEntry>, selection: PresetEntry?, r
 
 @Composable
 private fun PresetDetails(item: PresetEntry) {
-    val builtin = item.builtin
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxWidth(), color = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
         shape = MaterialTheme.shapes.extraLarge) {
@@ -255,7 +315,7 @@ private fun PresetDetails(item: PresetEntry) {
                     Text(item.rootfs, style = MaterialTheme.typography.bodyMedium)
                 }
             }
-            item.summary?.let { Text(tr(it), style = MaterialTheme.typography.bodyMedium) }
+            if (item.summary.isNotEmpty()) Text(item.summary, style = MaterialTheme.typography.bodyMedium)
             item.primary?.let { action ->
                 Text(tr(R.string.preset_primary_action), style = MaterialTheme.typography.labelMedium)
                 PresetActionPreview(action)
@@ -268,11 +328,11 @@ private fun PresetDetails(item: PresetEntry) {
         }
     }
 
-    val recipe = builtin?.configuration?.recipe ?: return
+    val recipe = item.recipe ?: return
     val context = LocalContext.current
     SettingsPanel(tr(R.string.preset_install_summary)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            builtin.rootfs.size?.let { size ->
+            recipe.rootfs?.size?.let { size ->
                 PresetFact(tr(R.string.preset_base_image), Formatter.formatShortFileSize(context, size))
             }
             if (recipe.packages.isNotEmpty()) PresetFact(tr(R.string.container_install_packages), recipe.packages.size.toString())
@@ -313,22 +373,3 @@ private fun PresetGlyph(kind: GuestActionKind?, modifier: Modifier) {
         }
     }
 }
-
-private val repositoryPreview = listOf(
-    PresetEntry("preview-alpine-sway", "Alpine + Sway", "Alpine",
-        GuestAction("sway", "Sway", GuestActionKind.Wayland, GuestCommand(listOf("/usr/bin/sway"))),
-        summary = R.string.preset_preview_sway),
-    PresetEntry("preview-arch-labwc", "Arch Linux ARM + labwc", "Arch Linux ARM",
-        GuestAction("labwc", "labwc", GuestActionKind.Wayland, GuestCommand(listOf("/usr/bin/labwc"))),
-        summary = R.string.preset_preview_labwc),
-    PresetEntry("preview-debian-nvim", "Debian + Neovim", "Debian",
-        GuestAction("nvim", "Neovim", GuestActionKind.Terminal, GuestCommand(listOf("/usr/bin/nvim"))),
-        summary = R.string.preset_preview_nvim),
-    PresetEntry("preview-fedora-plasma", "Fedora + KDE Plasma", "Fedora",
-        GuestAction("plasma", "KDE Plasma", GuestActionKind.Wayland, GuestCommand(listOf("/usr/bin/startplasma-wayland"))),
-        otherActions = listOf(GuestAction("konsole", "Konsole", GuestActionKind.Wayland, GuestCommand(listOf("/usr/bin/konsole")))),
-        summary = R.string.preset_preview_plasma),
-    PresetEntry("preview-ubuntu-weston", "Ubuntu + Weston", "Ubuntu",
-        GuestAction("weston", "Weston", GuestActionKind.Wayland, GuestCommand(listOf("/usr/bin/weston"))),
-        summary = R.string.preset_preview_weston),
-)

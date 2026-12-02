@@ -1,5 +1,6 @@
 package local.workspace.ui
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +36,10 @@ internal fun Containers(state: WorkspaceState, controller: WorkspaceController,
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { controller.importRootfs(it, name, importUsername, importRuntimePackages) }
     }
+    var bundle by rememberSaveable { mutableStateOf<String?>(null) }
+    val chooseBundle = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) bundle = uri.toString()
+    }
     val canCreate = !state.running && !state.importing && state.rootfs.install == null
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         SettingsPanel(tr(R.string.text_distribution)) {
@@ -48,6 +53,9 @@ internal fun Containers(state: WorkspaceState, controller: WorkspaceController,
                     Text(tr(R.string.workspace_guest_preset))
                 }
                 FilledTonalButton(onClick = { naming = true }, enabled = canCreate) { Text(tr(R.string.text_import_local_archive)) }
+                FilledTonalButton(onClick = { chooseBundle.launch(arrayOf("*/*")) }, enabled = canCreate) {
+                    Text(tr(R.string.config_import_bundle))
+                }
                 TextButton(onClick = { attaching = true }, enabled = !state.running && !state.importing) { Text(tr(R.string.text_link_existing_root_filesystem)) }
             }
             if (state.importing && state.rootfs.install == null) CircularProgressIndicator()
@@ -55,6 +63,7 @@ internal fun Containers(state: WorkspaceState, controller: WorkspaceController,
     }
     if (downloading) RootfsDownloadDialog(state, controller) { downloading = false }
     if (downloadingPreset) PresetCatalogDialog(state, controller) { downloadingPreset = false }
+    bundle?.let { ConfigBundleDialog(state, controller, Uri.parse(it)) { bundle = null } }
     if (naming) RootfsImportDialog(name, state.defaults.guestUsername, close = { naming = false }) { value, username, packages ->
         name = value
         importUsername = username

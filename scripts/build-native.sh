@@ -77,7 +77,7 @@ wayland="$stage/wayland-1.26.0"
 (
     cd "$ffi"
     CC="$compiler" AR="$toolchain/llvm-ar" RANLIB="$toolchain/llvm-ranlib" CFLAGS="-O2 -fPIC" \
-        ./configure --host="$host" --disable-shared --enable-static --disable-docs --disable-raw-api \
+        CPPFLAGS="-DNO_JAVA_RAW_API" ./configure --host="$host" --disable-shared --enable-static --disable-docs --disable-raw-api \
         --disable-multi-os-directory --prefix="$stage/ffi-installed" > "$stage/ffi-configure.log"
     make -j2 install > "$stage/ffi-make.log"
 )
@@ -154,7 +154,7 @@ cpp="$repo/app/src/main/cpp"
 "$cxx" -std=c++20 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ \
     -I"$wayland/src" -I"$stage" -I"$vterm/include" \
     "$cpp/display.cpp" "$cpp/vulkan_display.cpp" "$cpp/vulkan_ahb.cpp" "$cpp/vulkan_dmabuf.cpp" "$cpp/terminal_screen.cpp" "$cpp/terminal_graphics.cpp" "$cpp/terminal_renderer.cpp" \
-    "$cpp/wayland_host.cpp" "$cpp/wayland_ahb.cpp" "$cpp/wayland_memory.cpp" \
+    "$cpp/wayland_host.cpp" "$cpp/wayland_shm.cpp" "$cpp/wayland_ahb.cpp" "$cpp/wayland_memory.cpp" \
     "$stage/xdg-shell.o" "$stage/text-input-v3.o" "$stage/linux-dmabuf.o" "$stage"/libvterm-*.o \
     -L"$out" -lwayland-server -landroid -lnativewindow -ljnigraphics -lz -lEGL -lGLESv3 -lvulkan -ldl -llog \
     -Wl,-rpath,'$ORIGIN' -Wl,-soname,libwalden.so -o "$out/libwalden.so"

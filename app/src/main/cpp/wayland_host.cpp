@@ -7,6 +7,7 @@
 #include "text-input-v3-server.h"
 #include "wayland_ahb.h"
 #include "wayland_memory.h"
+#include "wayland_shm.h"
 #include "frame_telemetry.h"
 #include <sys/eventfd.h>
 #include <sys/mman.h>
@@ -18,6 +19,7 @@
 #include <atomic>
 #include <array>
 #include <chrono>
+#include <cerrno>
 #include <cstring>
 #include <deque>
 #include <future>
@@ -26,11 +28,7 @@
 #include <set>
 #include <string>
 #include <vector>
-#if defined(__ARM_NEON)
-#include <arm_neon.h>
-#elif defined(__SSE2__)
-#include <emmintrin.h>
-#endif
+
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -57,78 +55,6 @@ struct Input {
     std::shared_ptr<ANativeWindow> window{};
     std::shared_ptr<std::promise<void>> detached{};
     int64_t sequence = 0, frame_time = 0, vsync_id = 0, deadline = 0;
-};
-
-void copy_rgbx(uint32_t* target, const uint32_t* row, int count) {
-    for (int x = 0; x < count; ++x) {
-        uint32_t rgb = row[x];
-        target[x] = ((rgb & 0xffu) << 16) | ((rgb & 0xff0000u) >> 16) | (rgb & 0xff00u) | 0xff000000u;
-    }
-}
-
-void copy_rgbx_vector(uint32_t* target, const uint32_t* row, int count) {
-    int x = 0;
-#if defined(__ARM_NEON)
-    const auto alpha = vdupq_n_u8(255);
-    for (; x + 16 <= count; x += 16) {
-        auto channels = vld4q_u8(reinterpret_cast<const uint8_t*>(row + x));
-        std::swap(channels.val[0], channels.val[2]);
-        channels.val[3] = alpha;
-        vst4q_u8(reinterpret_cast<uint8_t*>(target + x), channels);
-    }
-#elif defined(__SSE2__)
-    const auto blue = _mm_set1_epi32(0xff);
-    const auto red = _mm_set1_epi32(0xff0000);
-    const auto green = _mm_set1_epi32(0xff00);
-    const auto alpha = _mm_set1_epi32(static_cast<int>(0xff000000u));
-    for (; x + 4 <= count; x += 4) {
-        auto pixels = _mm_loadu_si128(reinterpret_cast<const __m128i*>(row + x));
-        auto swapped = _mm_or_si128(_mm_slli_epi32(_mm_and_si128(pixels, blue), 16),
-            _mm_srli_epi32(_mm_and_si128(pixels, red), 16));
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(target + x),
-            _mm_or_si128(swapped, _mm_or_si128(_mm_and_si128(pixels, green), alpha)));
-    }
-#endif
-    copy_rgbx(target + x, row + x, count - x);
-}
-
-struct WindowTarget {
-    std::shared_ptr<ANativeWindow> window;
-    using Copy = decltype(&copy_rgbx);
-    bool vectorized = false;
-    void set(std::shared_ptr<ANativeWindow> source, int width, int height, int hz) {
-        window = std::move(source);
-        if (window) {
-            ANativeWindow_setFrameRate(window.get(), static_cast<float>(hz), ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
-            ANativeWindow_setBuffersGeometry(window.get(), width, height, WINDOW_FORMAT_RGBX_8888);
-        }
-    }
-    bool present(wl_shm_buffer* source) {
-        return vectorized ? present_with<copy_rgbx_vector>(source) : present_with<copy_rgbx>(source);
-    }
-private:
-    template <Copy copy> bool present_with(wl_shm_buffer* source) {
-        if (!window) return false;
-        ANativeWindow_Buffer output{};
-        if (ANativeWindow_lock(window.get(), &output, nullptr)) return false;
-        const int width = wl_shm_buffer_get_width(source), height = wl_shm_buffer_get_height(source);
-        const int stride = wl_shm_buffer_get_stride(source);
-        wl_shm_buffer_begin_access(source);
-        auto* from = static_cast<const uint8_t*>(wl_shm_buffer_get_data(source));
-        for (int y = 0; y < output.height; ++y) {
-            auto* target = static_cast<uint32_t*>(output.bits) + static_cast<size_t>(y) * output.stride;
-            if (y >= height) {
-                std::fill_n(target, output.width, 0xff000000u);
-                continue;
-            }
-            auto* row = reinterpret_cast<const uint32_t*>(from + static_cast<size_t>(stride) * y);
-            int copied = std::min(width, output.width);
-            copy(target, row, copied);
-            std::fill(target + copied, target + output.width, 0xff000000u);
-        }
-        wl_shm_buffer_end_access(source);
-        return ANativeWindow_unlockAndPost(window.get()) == 0;
-    }
 };
 
 class Host;
@@ -170,6 +96,8 @@ struct Surface {
     BufferRef parent;
     BufferRef pending, ready;
     bool attached = false;
+    int bufferScale = 1, bufferTransform = WL_OUTPUT_TRANSFORM_NORMAL;
+    ShmDamage pendingDamage, pendingSurfaceDamage, readyDamage;
     uint32_t configure = 0;
     bool acknowledged = false;
     wl_list pending_callbacks{}, active_callbacks{};
@@ -195,7 +123,7 @@ class Host {
 public:
     wl_display* display = wl_display_create();
     wl_event_loop* loop = display ? wl_display_get_event_loop(display) : nullptr;
-    WindowTarget target;
+    WaylandShmOutput target;
     int width, height;
     int target_width = 0, target_height = 0;
     bool headless = false;
@@ -264,17 +192,23 @@ public:
     void send_mode(wl_resource* resource);
     void enqueue(Input input) {
         std::lock_guard lock(mutex);
-        if (!events.empty() && input.type == Input::Pointer && events.back().type == Input::Pointer)
-            events.back() = input;
-        else events.push_back(input);
-        uint64_t notify = 1;
-        (void)write(signal, &notify, sizeof(notify));
+        const bool notify = events.empty();
+        if (!notify && input.type == Input::Pointer && events.back().type == Input::Pointer)
+            events.back() = std::move(input);
+        else events.push_back(std::move(input));
+        if (notify) {
+            uint64_t one = 1;
+            while (write(signal, &one, sizeof(one)) < 0 && errno == EINTR) {}
+        }
     }
     void drain() {
-        uint64_t notify;
-        (void)read(signal, &notify, sizeof(notify));
         std::deque<Input> batch;
-        { std::lock_guard lock(mutex); batch.swap(events); }
+        {
+            std::lock_guard lock(mutex);
+            uint64_t notify;
+            while (read(signal, &notify, sizeof(notify)) < 0 && errno == EINTR) {}
+            batch.swap(events);
+        }
         for (auto& event : batch) input(std::move(event));
     }
     bool owns(wl_resource* r) const {
@@ -338,7 +272,9 @@ const struct wl_surface_interface surface_methods = {
         surface->attached = true;
         surface->pending.set(buffer);
     },
-    .damage = no_region,
+    .damage = [](wl_client*, wl_resource* r, int32_t x, int32_t y, int32_t w, int32_t h) {
+        surface_of(r)->pendingSurfaceDamage.add(x, y, w, h);
+    },
     .frame = [](wl_client* client, wl_resource* r, uint32_t id) {
         auto* callback = wl_resource_create(client, &wl_callback_interface, 1, id);
         if (!callback) { wl_client_post_no_memory(client); return; }
@@ -352,9 +288,19 @@ const struct wl_surface_interface surface_methods = {
         auto* surface = surface_of(r);
         surface->host->commit(*surface);
     },
-    .set_buffer_transform = [](wl_client*, wl_resource*, int32_t) {},
-    .set_buffer_scale = [](wl_client*, wl_resource*, int32_t) {},
-    .damage_buffer = no_region,
+    .set_buffer_transform = [](wl_client*, wl_resource* r, int32_t transform) {
+        auto* surface = surface_of(r);
+        if (surface->bufferTransform != transform) surface->pendingDamage.full = true;
+        surface->bufferTransform = transform;
+    },
+    .set_buffer_scale = [](wl_client*, wl_resource* r, int32_t scale) {
+        auto* surface = surface_of(r);
+        if (surface->bufferScale != scale) surface->pendingDamage.full = true;
+        surface->bufferScale = scale;
+    },
+    .damage_buffer = [](wl_client*, wl_resource* r, int32_t x, int32_t y, int32_t w, int32_t h) {
+        surface_of(r)->pendingDamage.add(x, y, w, h);
+    },
     .offset = no_size,
     .get_release = nullptr,
 };
@@ -590,6 +536,7 @@ void Host::forget(Surface& surface) {
     }
     pointer_inside = false;
     shown = nullptr;
+    target.invalidate();
     refresh_text();
 }
 
@@ -606,6 +553,14 @@ void Host::commit(Surface& surface) {
     if (surface.toplevel && !surface.configure) configure(surface);
     wl_list_insert_list(surface.active_callbacks.prev, &surface.pending_callbacks);
     wl_list_init(&surface.pending_callbacks);
+    if (surface.bufferScale == 1 && surface.bufferTransform == WL_OUTPUT_TRANSFORM_NORMAL)
+        surface.pendingDamage.merge(surface.pendingSurfaceDamage);
+    else surface.pendingDamage.full = true;
+    if (surface.attached && surface.pendingDamage.bounds.right <= surface.pendingDamage.bounds.left)
+        surface.pendingDamage.full = true;
+    surface.readyDamage.merge(surface.pendingDamage);
+    surface.pendingDamage = {};
+    surface.pendingSurfaceDamage = {};
     if (surface.attached) {
         surface.attached = false;
         if (surface.ready.resource) {
@@ -635,16 +590,18 @@ void Host::frame(int64_t timeline) {
     if (request_vsync) ++frame_sequence;
     if (!shown) return;
     if (auto* resource = shown->ready.resource) {
-        auto started = Clock::now();
-        auto previous_submissions = submitted;
+        const bool measure = stats_seconds > 0 || telemetry;
+        const auto started = measure ? Clock::now() : Clock::time_point{};
+        const auto previous_submissions = submitted;
         bool hardware_buffer = false;
         if (auto* buffer = wl_shm_buffer_get(resource)) {
-            if (target.present(buffer) || headless) {
+            if (target.present(buffer, shown->readyDamage) || headless) {
                 ++submitted;
                 ++interval_shm;
             }
             shown->ready.release();
         } else {
+            target.invalidate();
             const auto result = ahb ? ahb->present(resource, timeline) : AhbPresentation::Rejected;
             if (result != AhbPresentation::Rejected) {
                 ++submitted;
@@ -654,10 +611,13 @@ void Host::frame(int64_t timeline) {
                 shown->ready.set(nullptr);
             } else shown->ready.release();
         }
-        const auto finished = Clock::now();
-        const auto cost = std::chrono::duration<double, std::milli>(finished - started).count();
-        interval_milliseconds += cost;
-        if (telemetry && submitted != previous_submissions) telemetry->record(finished, hardware_buffer, cost);
+        shown->readyDamage = {};
+        if (measure) {
+            const auto finished = Clock::now();
+            const auto cost = std::chrono::duration<double, std::milli>(finished - started).count();
+            if (stats_seconds > 0) interval_milliseconds += cost;
+            if (telemetry && submitted != previous_submissions) telemetry->record(finished, hardware_buffer, cost);
+        }
     }
     if (submitted && first_frame) {
         callback_env->CallVoidMethod(callback_view, first_frame);

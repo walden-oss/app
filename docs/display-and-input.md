@@ -33,19 +33,24 @@ session. Background blur uses Android's window compositor when available.
 
 ## Mesa builds
 
-Use **Settings → Linux session → Mesa driver file** to browse LFDev,
-ZenithBlue, nihui or Banners releases. Walden uses the container's
-`os-release` to match the GPU package against its distro and ABI. Archives
-are checked against release metadata when size and digest are available.
-Android Bionic packages can be downloaded for export. Linux Vulkan ICDs
-can be injected into the selected runtime. Locally imported tarballs
-are filtered for ARM64 driver content.
+**Settings → Linux session → Mesa driver file** lists portable Linux ICDs
+from ZenithBlue and Banners, plus Android packages for export. Turn on
+**Hide drivers incompatible with this device** to filter by Android ABI,
+GPU family and the GPU variants declared by the release.
 
-Chroot mounts compatible cached drivers read-only. PRoot stages a session
-copy when the Android app can open the required GPU node. If PRoot cannot
-access it, the session uses Mesa software rendering. The container still
-provides the EGL vendor and Zink stack. Select its existing driver to use an
-in-place Mesa or AHB configuration.
+Open a container's driver settings to browse LFDev packages for that
+container. Walden selects the distro, version and ABI from the root
+filesystem. **Show all drivers** exposes the distro and version selectors.
+Swipe a cached package to reveal its remove action.
+
+PanVK kbase uses `/dev/mali0` and Turnip KGSL uses `/dev/kgsl-3d0`.
+Chroot mounts the staged driver read-only. PRoot uses software rendering
+if Android denies access to the required GPU device. Walden uses the
+guest Vulkan loader when installed and stages a compatible ARM64 loader
+for the session when it is missing. The fallback loaders are built from
+Debian and Alpine packages. Driver injection leaves the root filesystem
+untouched. Select the container's existing driver for an in-place Mesa
+or AHB configuration.
 
 ## Input
 

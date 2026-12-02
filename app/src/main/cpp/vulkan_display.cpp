@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #define VK_USE_PLATFORM_ANDROID_KHR
 #include "renderers.h"
+#include <jni.h>
 #include <vulkan/vulkan.h>
 #include <algorithm>
 #include <array>
@@ -234,4 +235,29 @@ public:
 std::unique_ptr<Renderer> vulkan_renderer(ANativeWindow* window, int width, int height, int images)
 {
     return std::make_unique<VulkanRenderer>(window, width, height, images);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_local_workspace_driver_DriverGpuProbe_renderer(JNIEnv* env, jobject)
+{
+    VkInstanceCreateInfo create{};
+    create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    VkInstance instance = VK_NULL_HANDLE;
+    if (vkCreateInstance(&create, nullptr, &instance) != VK_SUCCESS) return nullptr;
+    uint32_t count = 0;
+    jstring result = nullptr;
+    if (vkEnumeratePhysicalDevices(instance, &count, nullptr) == VK_SUCCESS && count && count <= 32) {
+        std::vector<VkPhysicalDevice> devices(count);
+        if (vkEnumeratePhysicalDevices(instance, &count, devices.data()) == VK_SUCCESS) {
+            for (auto device : devices) {
+                VkPhysicalDeviceProperties properties{};
+                vkGetPhysicalDeviceProperties(device, &properties);
+                if (properties.vendorID == 0x13b5 || properties.vendorID == 0x5143 || !result)
+                    result = env->NewStringUTF(properties.deviceName);
+                if (properties.vendorID == 0x13b5 || properties.vendorID == 0x5143) break;
+            }
+        }
+    }
+    vkDestroyInstance(instance, nullptr);
+    return result;
 }

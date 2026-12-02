@@ -12,6 +12,7 @@ import local.workspace.preset.GuestConfiguration
 import local.workspace.preset.GuestAction
 import local.workspace.preset.GuestActionKind
 import local.workspace.preset.PresetInstaller
+import local.workspace.driver.DriverDevice
 import local.workspace.driver.MesaDepot
 import local.workspace.driver.MesaGpu
 import local.workspace.driver.MesaInstall
@@ -119,6 +120,8 @@ internal data class RootfsState(
 
 internal data class DriverState(
     val installed: List<MesaInstall> = emptyList(),
+    val device: DriverDevice? = null,
+    val removing: Boolean = false,
     val catalogs: Map<MesaSource, DriverCatalog> = emptyMap(),
     val progress: String? = null,
     val error: String? = null,
@@ -402,11 +405,16 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         runCatching {
             val distributions = store.distributions()
             val selected = store.selected(distributions)
+            val installedDrivers = depot.installed()
+            val defaultDriver = store.settings().mesaPackage
+            installedDrivers.firstOrNull { it.distributionSpecific && it.id == defaultDriver }?.let { legacy ->
+                store.scopeCachedDriver(legacy.id, distributions.filter(legacy::supports))
+            }
             val defaults = store.settings()
             val checkpoint = runCatching { store.pendingRootfs() }.getOrNull()
             state.value = WorkspaceState(store.settings(selected), distributions, selected, shizuku = state.value.shizuku,
                 shizukuAuthorized = state.value.shizukuAuthorized, logs = store.lastLog(),
-                drivers = DriverState(installed = depot.installed()), defaults = defaults,
+                drivers = DriverState(installed = installedDrivers), defaults = defaults,
                 logHistory = store.logs(), appearance = store.appearance(), fonts = fonts.installed(),
                 probeSettings = store.probeSettings(defaults), prootBinaries = prootBinaries.state(), qemu = qemu.state(),
                 rootfs = RootfsState(install = checkpoint?.plan, installStep = checkpoint?.step,
@@ -440,8 +448,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     }
     fun shizuku() = access.connect()
 
-    fun detectRootfs() {
-        val distribution = state.value.selected ?: return
+    fun detectRootfs(target: Distribution? = state.value.selected) {
+        val distribution = target ?: return
         val external = distribution.external ?: return
         detection?.cancel()
         detection = scope.launch {
@@ -455,6 +463,14 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 current.copy(distributions = current.distributions.map { if (it.id == updated.id) updated else it },
                     selected = if (current.selected?.id == updated.id) updated else current.selected)
             }
+        }
+    }
+
+    fun detectDriverDevice() {
+        if (state.value.drivers.device != null) return
+        scope.launch(Dispatchers.IO) {
+            val device = DriverDevice.detect
+            state.update { it.copy(drivers = it.drivers.copy(device = device)) }
         }
     }
 
@@ -472,7 +488,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             repeat(count) {
                 val page = catalog.nextPage ?: return@repeat
                 val batch = runInterruptible(Dispatchers.IO) { depot.releases(source, page) }
-                catalog = DriverCatalog((catalog.releases + batch.releases).distinctBy { it.digest },
+                catalog = DriverCatalog((catalog.releases + batch.releases).distinctBy { it.file.url },
                     nextPage = if (batch.more) page + 1 else null)
                 publishCatalog(source, catalog)
             }
@@ -502,11 +518,27 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         savedDriver(result)
     }
 
-    fun importDriver(uri: Uri, target: String, gpu: MesaGpu) = driverWork(tr(R.string.text_verify_local_driver)) {
+    fun importDriver(uri: Uri, target: String, gpu: MesaGpu, architecture: GuestArchitecture) = driverWork(tr(R.string.text_verify_local_driver)) {
         val result = runInterruptible(Dispatchers.IO) {
-            requireNotNull(context.contentResolver.openInputStream(uri)).use { depot.import(it, target, gpu) }
+            requireNotNull(context.contentResolver.openInputStream(uri)).use { depot.import(it, target, gpu, architecture) }
         }
         savedDriver(result)
+    }
+
+    fun removeDriver(install: MesaInstall) {
+        if (state.value.running || state.value.importing) return
+        driverWork(tr(R.string.driver_removing)) {
+            state.update { it.copy(drivers = it.drivers.copy(removing = true)) }
+            try {
+                runInterruptible(Dispatchers.IO) {
+                    store.forgetDriver(install.id)
+                    depot.remove(install.id)
+                }
+            } finally {
+                state.update { it.copy(drivers = it.drivers.copy(installed = depot.installed(), removing = false)) }
+                reloadSettings()
+            }
+        }
     }
 
     fun exportDriver(uri: Uri, install: MesaInstall) {
@@ -909,14 +941,16 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun prepareDesktop(presetIndex: Int? = null, action: GuestAction? = null): DesktopSession? {
         val distribution = state.value.selected ?: return null
-        if (session?.isActive == true || state.value.importing) return null
+        if (session?.isActive == true || state.value.importing || state.value.drivers.removing) return null
         val settings = state.value.settings
         return runCatching {
             require(presetIndex != null || (action?.kind == GuestActionKind.Wayland && action in distribution.configuration.launch.actions))
             val preset = presetIndex?.let { ProbePreset(settings.retainedProbeProfiles[it]) }
             val driver = settings.mesaPackage.takeIf { preset == null && it.isNotEmpty() }?.let {
                 val installed = requireNotNull(depot.find(it)) { tr(R.string.text_cached_mesa_driver_is_unavailable_download_it_again_or_choose_a_g) }
-                installed.takeIf { it.supports(distribution.release) }.also { matching ->
+                installed.takeIf {
+                    it.supports(distribution) && (state.value.drivers.device?.let(it::accepts) != false)
+                }.also { matching ->
                     if (matching == null) message(tr(R.string.driver_guest_incompatible))
                 }
             }
@@ -1019,9 +1053,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     var updater: Job? = null
                     val process = try {
                         val needsSoftware = mode.rootless && desktop != null &&
-                            (desktop.useAhb || desktop.gpuDevice?.let {
-                                !File(it).let { device -> device.canRead() && device.canWrite() }
-                            } == true)
+                            (desktop.useAhb || !desktop.gpuAccessible())
                         if (needsSoftware) {
                             launchIssue("graphics", "Mesa", tr(R.string.text_proot_is_using_mesa_software_rendering))
                         } else desktop?.driver?.let {

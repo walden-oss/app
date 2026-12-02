@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -34,15 +33,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
-import local.workspace.driver.MesaDepot
+import local.workspace.driver.DriverDevice
+import local.workspace.driver.needsPayloadUpdate
 import local.workspace.driver.MesaGpu
 import local.workspace.driver.MesaInstall
 import local.workspace.driver.MesaSource
 import local.workspace.model.Settings
+import local.workspace.model.GuestArchitecture
 import local.workspace.model.Distribution
 
 private fun distributionName(id: String) = when (id) {
@@ -77,109 +79,134 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
     settings: Settings, distribution: Distribution?, save: (Settings) -> Unit,
 ) {
     val drivers = state.drivers
+    val device = drivers.device ?: DriverDevice(GuestArchitecture.host)
     val forContainer = distribution != null
     val selected = settings.mesaPackage
     val ready = drivers.progress == null
-    var source by remember { mutableStateOf(MesaSource.LFDev) }
-    var gpu by remember(source) { mutableStateOf(source.family ?: MesaGpu.PanVk) }
-    val catalog = drivers.catalogs[source]
-    val detected = (distribution ?: state.selected)?.release?.target
-    var manualDistro by remember(source, gpu, state.selected?.id) { mutableStateOf<String?>(null) }
-    var manualTarget by remember(source, gpu, state.selected?.id) { mutableStateOf<String?>(null) }
-    val family = catalog?.releases.orEmpty().filter { it.gpu == gpu }
-    val targets = if (source == MesaSource.LFDev)
-        (family.map { it.target } + state.distributions.mapNotNull { it.release?.target })
-            .filter(MesaDepot::validTarget).distinct().sorted()
-    else family.map { it.target }.distinct().sortedDescending()
+    var showAll by rememberSaveable(distribution?.id) { mutableStateOf(false) }
+    val compatibleOnly = if (forContainer) !showAll else settings.driverCompatibleOnly
+    val sources = MesaSource.entries.filter { candidate ->
+        (forContainer || !candidate.distributionSpecific) &&
+            (!forContainer || candidate != MesaSource.Nihui) &&
+            (!compatibleOnly || candidate.families.any { device.accepts(it, GuestArchitecture.ARM64) })
+    }
+    var sourceId by rememberSaveable(distribution?.id) { mutableStateOf("") }
+    val source = MesaSource.identify(sourceId)?.takeIf { it in sources } ?: sources.firstOrNull()
+    val families = source?.families.orEmpty().filter { !compatibleOnly || device.accepts(it, GuestArchitecture.ARM64) }
+    var gpuChoice by remember(source) { mutableStateOf<MesaGpu?>(null) }
+    val gpu = gpuChoice?.takeIf { it in families } ?: device.family?.takeIf { it in families } ?: families.firstOrNull()
+    val catalog = source?.let(drivers.catalogs::get)
+    val detected = distribution?.release?.target
+    var manualDistro by remember(source, gpu, distribution?.id) { mutableStateOf<String?>(null) }
+    var manualTarget by remember(source, gpu, distribution?.id) { mutableStateOf<String?>(null) }
+    var manualVariant by remember(source, gpu) { mutableStateOf<String?>(null) }
+    var manualAbi by remember(source, gpu) { mutableStateOf<GuestArchitecture?>(null) }
+    val releases = remember(catalog, gpu, compatibleOnly, device, distribution) {
+        catalog?.releases.orEmpty().filter {
+            val exportOnly = it.target == MesaInstall.androidTarget || it.target == MesaInstall.bannerlatorTarget
+            it.gpu == gpu && (!forContainer || !exportOnly) && (!compatibleOnly || (
+                it.accepts(device) && (!forContainer ||
+                    ((distribution?.architecture ?: GuestArchitecture.host) == it.architecture &&
+                        if (it.source.distributionSpecific) detected == it.target
+                        else distribution?.release?.id != "alpine"))))
+        }
+    }
+    val targets = releases.map { it.target }.distinct()
     val groups = targets.groupBy { it.substringBefore('_') }
     val distro = manualDistro?.takeIf(groups::containsKey) ?: detected?.substringBefore('_')?.takeIf(groups::containsKey)
         ?: groups.keys.firstOrNull()
-    val variants = groups[distro].orEmpty()
-    val newestTag = family.firstOrNull { it.target in variants }?.tag
-    val newestTargets = family.filter { it.tag == newestTag && it.target in variants }.map { it.target }
-    val newestVersion = newestTargets.filter { it.substringAfter('_').matches(numericVariant) }.maxByOrNull {
-        it.substringAfter('_').split('.').joinToString(".") { component -> component.padStart(6, '0') }
-    }
-    val target = manualTarget?.takeIf { it in targets } ?: if (source == MesaSource.LFDev)
-        detected?.takeIf { it in variants } ?: state.distributions.firstNotNullOfOrNull { it.release?.target?.takeIf(variants::contains) }
-            ?: newestVersion ?: newestTargets.firstOrNull() ?: variants.firstOrNull()
-    else targets.firstOrNull()
-    var visible by remember(source, gpu, target) { mutableIntStateOf(8) }
+    val versions = if (source?.distributionSpecific == true) groups[distro].orEmpty() else targets
+    val target = manualTarget?.takeIf { it in versions } ?: detected?.takeIf { it in versions } ?: versions.firstOrNull()
+    val forTarget = releases.filter { it.target == target }
+    val variants = forTarget.mapNotNull { it.match.variant.takeIf(String::isNotEmpty) }.distinct()
+    val variant = manualVariant?.takeIf { it in variants }
+    val architectures = forTarget.map { it.architecture }.distinct()
+    val architecture = manualAbi?.takeIf { it in architectures }
+    val relevant = forTarget.filter { (variant == null || it.match.variant == variant) &&
+        (architecture == null || it.architecture == architecture) }
+    var visible by remember(source, gpu, target, variant, architecture, compatibleOnly) { mutableIntStateOf(8) }
+    val importTarget = target ?: detected
+    val importArchitecture = architecture ?: distribution?.architecture ?: GuestArchitecture.host
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
-        if (file != null && target != null) controller.importDriver(file, target, gpu)
+        if (file != null && importTarget != null && gpu != null) controller.importDriver(file, importTarget, gpu, importArchitecture)
     }
     var exporting by remember { mutableStateOf<MesaInstall?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) exporting?.let { controller.exportDriver(uri, it) }
         exporting = null
     }
-    LaunchedEffect(source, ready) {
-        if (!forContainer && catalog == null && ready) controller.refreshDrivers(source)
+    fun exportDriver(item: MesaInstall) {
+        if (item.downloadFile == null) return
+        exporting = item
+        export.launch(item.originalName.ifEmpty { item.gpu.library })
     }
-    LaunchedEffect(state.selected?.id) {
-        if (!forContainer && state.selected?.release == null) controller.detectRootfs()
+    LaunchedEffect(Unit) { controller.detectDriverDevice() }
+    LaunchedEffect(source, ready) {
+        if (source != null && catalog == null && ready) controller.refreshDrivers(source)
+    }
+    LaunchedEffect(distribution?.id, detected) {
+        if (distribution != null && detected == null) controller.detectRootfs(distribution)
     }
 
     SettingsPanel(tr(R.string.text_graphics_driver)) {
-        val items = listOf(null) + drivers.installed.filter { it.supports(distribution?.release) || selected == it.id }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            items.forEachIndexed { index, item ->
-                val id = item?.id.orEmpty()
-                SegmentedListItem(
-                    onClick = { save(settings.copy(mesaPackage = id)) },
-                    enabled = item == null || item.supports(distribution?.release),
-                    shapes = ListItemDefaults.segmentedShapes(index, items.size),
-                    content = { Text(item?.label ?: tr(R.string.text_existing_guest_driver)) },
-                    supportingContent = if (item != null) ({ Text(targetLabel(item.target)) })
-                    else settings.panvkIcd.takeIf(String::isNotEmpty)?.let { { Text(it) } },
-                    trailingContent = if (id == selected) { { Icon(Icons.Default.Check, tr(R.string.text_active)) } } else null,
-                )
-            }
+        if (forContainer) ToggleRow(tr(R.string.driver_show_all), "", showAll) { showAll = it }
+        else ToggleRow(tr(R.string.driver_hide_incompatible), "", settings.driverCompatibleOnly) {
+            save(settings.copy(driverCompatibleOnly = it))
         }
+        val cached = drivers.installed.filter { item ->
+            !item.androidDownload && (forContainer || !item.distributionSpecific) &&
+                (!compatibleOnly || (item.supports(distribution) && item.accepts(device)))
+        }
+        InstalledDriverRows(cached, selected, ready && !state.running && !state.importing,
+            canSelect = { it.supports(distribution) && it.accepts(device) },
+            fallback = tr(R.string.text_existing_guest_driver), fallbackDetail = settings.panvkIcd,
+            select = { save(settings.copy(mesaPackage = it?.id.orEmpty())) }, remove = controller::removeDriver)
         if (selected.isNotEmpty() && drivers.installed.none { it.id == selected })
             Text(tr(R.string.text_selected_driver_is_missing_from_the_cache), color = MaterialTheme.colorScheme.error)
     }
 
-    if (forContainer) return
-
     SettingsPanel(tr(R.string.text_driver_releases), action = {
-        IconButton(onClick = { controller.refreshDrivers(source) }, enabled = ready) {
+        IconButton(onClick = { source?.let(controller::refreshDrivers) }, enabled = ready && source != null) {
             Icon(Icons.Default.Refresh, tr(R.string.text_check_for_updates))
         }
     }) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            CatalogSelect(tr(R.string.driver_source), source, MesaSource.entries, { it.label }) { source = it }
-            if (source.family == null)
-                CatalogSelect(tr(R.string.driver_gpu), gpu, MesaGpu.entries, { it.label }) { gpu = it }
-            else
-                CatalogSelect(tr(R.string.driver_abi), target, targets, ::targetLabel) { manualTarget = it }
-        }
-        if (source == MesaSource.LFDev) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            CatalogSelect(tr(R.string.text_distribution), distro, groups.keys.toList(), ::distributionName) {
-                manualDistro = it
-                manualTarget = null
+        if (sources.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CatalogSelect(tr(R.string.driver_source), source, sources, { it.label }) { sourceId = it.id }
+                if (families.size > 1) CatalogSelect(tr(R.string.driver_gpu), gpu, families, { it.label }) { gpuChoice = it }
+                if (source?.distributionSpecific == false && targets.size > 1)
+                    CatalogSelect(tr(R.string.driver_target), target, targets, ::targetLabel) { manualTarget = it }
+                if (variants.size > 1) CatalogSelect(tr(R.string.text_variant_or_version), variant.orEmpty(),
+                    listOf("") + variants, { it.ifEmpty { tr(R.string.driver_all_variants) } }) { manualVariant = it }
+                if (architectures.size > 1) CatalogSelect(tr(R.string.driver_abi), architecture?.nameOnLinux.orEmpty(),
+                    listOf("") + architectures.map { it.nameOnLinux }, { it.ifEmpty { tr(R.string.driver_all_variants) } }) { choice ->
+                    manualAbi = architectures.firstOrNull { it.nameOnLinux == choice }
+                }
             }
-            CatalogSelect(tr(R.string.text_variant_or_version), target, variants,
-                { it.substringAfter('_', tr(R.string.text_standard)) }) { manualTarget = it }
         }
-        val relevant = family.filter { it.target == target }
+        if (source?.distributionSpecific == true && showAll) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CatalogSelect(tr(R.string.text_distribution), distro, groups.keys.toList(), ::distributionName) {
+                    manualDistro = it
+                    manualTarget = null
+                }
+                CatalogSelect(tr(R.string.text_variant_or_version), target, versions,
+                    { it.substringAfter('_', tr(R.string.text_standard)) }) { manualTarget = it }
+            }
+        }
         val shown = relevant.take(visible)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             shown.forEachIndexed { index, release ->
-                val downloaded = drivers.installed.firstOrNull { it.id == release.digest }
+                val downloaded = drivers.installed.firstOrNull { it.id == release.digest && !it.needsPayloadUpdate(release) }
                 val pendingExport = downloaded?.takeIf { it.downloadFile != null }
                 SegmentedListItem(
                     onClick = {
-                        if (pendingExport == null) controller.downloadDriver(release)
-                        else {
-                            exporting = pendingExport
-                            export.launch(pendingExport.originalName.ifEmpty { release.file.name })
-                        }
+                        if (pendingExport == null) controller.downloadDriver(release) else exportDriver(pendingExport)
                     },
                     enabled = ready && (downloaded == null || pendingExport != null),
                     shapes = ListItemDefaults.segmentedShapes(index, shown.size),
-                    content = { Text(if (source == MesaSource.Banners) release.file.name.removeSuffix(".zip") else release.tag) },
-                    supportingContent = { Text("${release.bytes / (1024 * 1024)} MiB") },
+                    content = { Text(release.title) },
+                    supportingContent = { DriverSummary(release.target, release.architecture, release.bytes) },
                     trailingContent = {
                         Icon(if (downloaded == null) Icons.Default.Add else Icons.Default.Check,
                             when {
@@ -193,31 +220,37 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
         }
         if (relevant.size > visible || catalog?.nextPage != null) TextButton(onClick = {
             visible += 8
-            if (relevant.size < visible && catalog?.nextPage != null) controller.olderDrivers(source)
+            if (relevant.size < visible && catalog?.nextPage != null) source?.let(controller::olderDrivers)
         }, enabled = ready) { Text(tr(R.string.text_show_more_versions)) }
         if (!ready) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(checkNotNull(drivers.progress))
-        } else if (shown.isEmpty() && drivers.error == null && catalog?.error == null) Text(tr(R.string.text_no_matching_drivers))
+        } else if (shown.isEmpty() && drivers.error == null && catalog?.error == null) Text(
+            tr(if (source?.distributionSpecific == true && detected == null && !showAll)
+                R.string.driver_guest_target_unknown else R.string.text_no_matching_drivers))
         (drivers.error ?: catalog?.error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (source == MesaSource.LFDev) TextButton(onClick = { import.launch(arrayOf("*/*")) },
-            enabled = ready && target != null) { Text(tr(R.string.text_import_archive)) }
+        if (source?.distributionSpecific == true) TextButton(onClick = { import.launch(arrayOf("*/*")) },
+            enabled = ready && importTarget != null && gpu != null) { Text(tr(R.string.text_import_archive)) }
     }
-    val android = drivers.installed.filter { it.androidDownload }
-    if (android.isNotEmpty()) SettingsPanel(tr(R.string.driver_android_downloads)) {
-        for (item in android) SettingAction(item.label, item.originalName) {
-            if (item.downloadFile != null) {
-                exporting = item
-                export.launch(item.originalName.ifEmpty { item.gpu.library })
-            }
-        }
+    val android = drivers.installed.filter { it.androidDownload && (!compatibleOnly || it.accepts(device)) }
+    if (!forContainer && android.isNotEmpty()) SettingsPanel(tr(R.string.driver_android_downloads)) {
+        InstalledDriverRows(android, "", ready && !state.running && !state.importing, canSelect = { it.downloadFile != null },
+            select = { it?.let(::exportDriver) }, remove = controller::removeDriver)
+    }
+}
+
+@Composable
+internal fun DriverSummary(target: String, architecture: GuestArchitecture, bytes: Long? = null) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(targetLabel(target), style = MaterialTheme.typography.labelMedium)
+        Text(architecture.nameOnLinux, style = MaterialTheme.typography.labelMedium)
+        bytes?.let { Text(tr(R.string.driver_size_mib, it / (1024.0 * 1024)), style = MaterialTheme.typography.labelMedium) }
     }
 }
 
 private fun targetLabel(target: String) = when (target) {
     MesaInstall.androidTarget -> tr(R.string.driver_bionic_package)
+    MesaInstall.bannerlatorTarget -> tr(R.string.driver_android_wayland_package)
     MesaInstall.glibcTarget -> tr(R.string.driver_glibc_package)
     else -> target
 }
-
-private val numericVariant = Regex("[0-9]{1,6}(\\.[0-9]{1,6})*")

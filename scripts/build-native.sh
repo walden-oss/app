@@ -161,6 +161,29 @@ text_input="$protocols/unstable/text-input/text-input-unstable-v3.xml"
 mkdir -p "$3"
 python3 "$repo/scripts/generate-keymap.py" > "$3/workspace-us.xkb"
 
+# Optional guest Vulkan loaders. Keep their libc separate from Android's Bionic loader.
+if [[ $abi == arm64-v8a ]]; then
+    loaders="$3/guest-vulkan"
+    mkdir -p "$loaders/glibc" "$loaders/glibc-legacy" "$loaders/musl"
+    debian_loader=https://deb.debian.org/debian/pool/main/v/vulkan-loader
+    fetch_source "$debian_loader/libvulkan1_1.4.309.0-1_arm64.deb" vulkan-gnu.deb \
+        f5f576d8b9e5703702a9f3254c8c5d130bef17da9db4aecd46ba86cec7a08930
+    fetch_source "$debian_loader/libvulkan1_1.3.239.0-1_arm64.deb" vulkan-gnu-legacy.deb \
+        3a21d49fef3a9799a21ffd5faa5bd7a1bd35604417cd9f5cf74155afd3b5282e
+    fetch_source 'https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/vulkan-loader-1.4.347-r0.apk' vulkan-musl.apk \
+        b6fc863a1d9f2f8d035bbcf49bf320f3e7212d4f402df80c7f893a4c6e2e0bc1
+    "$toolchain/llvm-ar" p "$stage/vulkan-gnu.deb" data.tar.xz | tar -xOJf - \
+        ./usr/lib/aarch64-linux-gnu/libvulkan.so.1.4.309 > "$loaders/glibc/libvulkan.so.1"
+    "$toolchain/llvm-ar" p "$stage/vulkan-gnu-legacy.deb" data.tar.xz | tar -xOJf - \
+        ./usr/lib/aarch64-linux-gnu/libvulkan.so.1.3.239 > "$loaders/glibc-legacy/libvulkan.so.1"
+    "$toolchain/llvm-ar" p "$stage/vulkan-gnu.deb" data.tar.xz | tar -xOJf - \
+        ./usr/share/doc/libvulkan1/copyright > "$loaders/COPYRIGHT"
+    "$toolchain/llvm-ar" p "$stage/vulkan-gnu-legacy.deb" data.tar.xz | tar -xOJf - \
+        ./usr/share/doc/libvulkan1/copyright > "$loaders/COPYRIGHT-legacy"
+    tar --warning=no-unknown-keyword -xOzf "$stage/vulkan-musl.apk" usr/lib/libvulkan.so.1.4.347 \
+        > "$loaders/musl/libvulkan.so.1"
+fi
+
 curl -fsSL --retry 2 'https://files.pythonhosted.org/packages/4c/5b/ce64b8788c10a8bd313c8638b28be5dccdd5c2daf14839f23aff37e0b39d/dbus_fast-5.2.0.tar.gz' -o "$stage/dbus-fast.tar.gz"
 printf '%s  %s\n' a4a5dddc04b1ade5eb7650d791e2f6fb7c1334595593473914e78a2526ecddda "$stage/dbus-fast.tar.gz" | sha256sum -c -
 tar -xzf "$stage/dbus-fast.tar.gz" -C "$stage" dbus_fast-5.2.0/src/dbus_fast dbus_fast-5.2.0/LICENSE

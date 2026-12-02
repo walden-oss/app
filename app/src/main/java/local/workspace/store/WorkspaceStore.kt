@@ -183,6 +183,38 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
         writeSettings(Settings.decode(record).encode(), distributions)
     }
 
+    @Synchronized
+    fun scopeCachedDriver(id: String, compatible: List<Distribution>) {
+        val record = settingsRecord()
+        val defaults = Settings.decode(record)
+        if (defaults.mesaPackage != id) return
+        val entries = overrides(record)
+        for (distribution in compatible) {
+            val patch = entries.optJSONObject(distribution.id) ?: JSONObject()
+            if (!patch.has("mesaPackage")) {
+                patch.put("mesaPackage", id)
+                entries.put(distribution.id, patch)
+            }
+        }
+        writeSettings(defaults.copy(mesaPackage = "").encode(), entries)
+    }
+
+    @Synchronized
+    fun forgetDriver(id: String) {
+        val record = settingsRecord()
+        val existing = Settings.decode(record)
+        val defaults = if (existing.mesaPackage == id) existing.copy(mesaPackage = "") else existing
+        val entries = overrides(record)
+        for (key in entries.keys().asSequence().toList()) {
+            val override = entries.optJSONObject(key) ?: continue
+            if (override.optString("mesaPackage") == id) {
+                if (defaults.mesaPackage.isEmpty()) override.remove("mesaPackage") else override.put("mesaPackage", "")
+                if (override.length() == 0) entries.remove(key)
+            }
+        }
+        writeSettings(defaults.encode(), entries)
+    }
+
     private fun writeSettings(defaults: JSONObject, overrides: JSONObject) {
         defaults.put("distributionSettings", overrides)
         defaults.put("settingsOverrideVersion", 2)

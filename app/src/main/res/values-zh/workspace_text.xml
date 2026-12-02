@@ -442,4 +442,15 @@
     <string name="qemu_wrong_target">此 QEMU 可执行文件无法模拟 %1$s。</string>
     <string name="qemu_builtin_required">此架构使用内置 PRoot 和 QEMU。</string>
     <string name="qemu_missing">请在 Linux 会话设置中导入 %1$s 的 QEMU 模拟器。</string>
+    <string name="driver_invalid_elf">驱动必须为 %1$s ELF 共享库</string>
+    <string name="driver_hide_incompatible">隐藏与此设备不兼容的驱动</string>
+    <string name="driver_show_all">显示所有驱动</string>
+    <string name="driver_target">运行环境</string>
+    <string name="driver_all_variants">全部</string>
+    <string name="driver_android_wayland_package">Bannerlator Wayland</string>
+    <string name="driver_size_mib">%1$.1f MiB</string>
+    <string name="driver_guest_target_unknown">无法识别发行版或版本。开启显示所有驱动可手动查看。</string>
+    <string name="driver_remove">移除驱动</string>
+    <string name="driver_remove_message">从缓存移除 %1$s？使用它的容器将恢复使用容器内的驱动。</string>
+    <string name="driver_removing">正在移除驱动</string>
 </resources>

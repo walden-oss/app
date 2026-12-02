@@ -7,67 +7,46 @@ import android.system.Os
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.json.JSONArray
 import org.json.JSONObject
+import org.tukaani.xz.XZInputStream
 import java.io.File
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipFile
-import local.workspace.model.GuestRelease
+import local.workspace.model.Distribution
+import local.workspace.model.GuestArchitecture
 import javax.net.ssl.HttpsURLConnection
-
-internal enum class MesaGpu(val label: String, val library: String, val manifest: String) {
-    PanVk("Mali · PanVK", "libvulkan_panfrost.so", "panfrost_icd.aarch64.json"),
-    Turnip("Adreno · Turnip", "libvulkan_freedreno.so", "freedreno_icd.aarch64.json"),
-}
-
-private enum class ReleaseSeries(val prefix: String, val asset: String, val gpu: MesaGpu) {
-    PanVk("panvk", "panvk", MesaGpu.PanVk),
-    Turnip("turnip", "turnip", MesaGpu.Turnip),
-    Mesa("mesa", "mesa-for-android-container", MesaGpu.Turnip),
-}
-
-internal enum class MesaSource(val label: String, val repo: String, val family: MesaGpu?) {
-    LFDev("LFDev", "lfdevs/mesa-for-android-container", null),
-    ZenithBlue("ZenithBlue", "zenithblue-oss/panvk-kbase-android", MesaGpu.PanVk),
-    Nihui("nihui", "nihui/mesa-turnip-android-driver", MesaGpu.Turnip),
-    Banners("Banners", "The412Banner/Banners-Turnip", MesaGpu.Turnip),
-}
-
-internal enum class DriverFormat { DistributionTar, Library, Zip }
-
-internal data class DriverAsset(val name: String, val digest: String, val bytes: Long, val url: String)
-
-internal data class MesaRelease(
-    val tag: String, val file: DriverAsset, val target: String, val gpu: MesaGpu, val source: MesaSource,
-    val format: DriverFormat, val manifest: DriverAsset? = null,
-) {
-    val digest get() = file.digest
-    val bytes get() = file.bytes
-}
 
 internal data class MesaInstall(
     val id: String, val label: String, val target: String, val gpu: MesaGpu, val directory: File,
-    val originalName: String = "",
+    val originalName: String = "", val source: MesaSource? = null, val match: DriverMatch = DriverMatch(),
+    val architecture: GuestArchitecture = GuestArchitecture.ARM64, val layout: Int = 1,
 ) {
-    val androidDownload get() = target == androidTarget
+    val androidDownload get() = target == androidTarget || target == bannerlatorTarget
+    val distributionSpecific get() = !androidDownload && target != glibcTarget
     val downloadFile get() = when {
         !androidDownload -> null
         originalName.endsWith(".zip") -> File(directory, "android-driver.zip").takeIf(File::isFile)
         else -> File(directory, gpu.library).takeIf(File::isFile)
     }
 
-    fun supports(guest: GuestRelease?): Boolean = when (target) {
-        androidTarget -> false
-        glibcTarget -> guest?.id != "alpine"
-        else -> guest?.target == null || guest.target == target
+    fun accepts(device: DriverDevice) = device.accepts(gpu, architecture) && match.accepts(device)
+
+    fun supports(guest: Distribution?): Boolean {
+        if (androidDownload || (guest?.architecture != null && guest.architecture != architecture)) return false
+        if (guest == null) return !distributionSpecific
+        return if (distributionSpecific) guest.release?.target == target else guest.release?.id != "alpine"
     }
 
     companion object {
         const val guestDirectory = "/tmp/workspace-driver"
         const val androidTarget = "android_bionic"
+        const val bannerlatorTarget = "android_wayland"
         const val glibcTarget = "linux_glibc"
     }
 }
@@ -88,40 +67,14 @@ internal class MesaDepot(files: File) {
                     if (release.optBoolean("draft")) continue
                     val tag = release.getString("tag_name")
                     if (!safeName.matches(tag)) continue
+                    val notes = release.optString("body")
                     val assets = release.getJSONArray("assets")
                     val files = (0 until assets.length()).mapNotNull { index -> asset(assets.getJSONObject(index), source, tag) }
-                    for (file in files) {
-                        val row = when (source) {
-                            MesaSource.LFDev -> distroRelease(tag, file)
-                            MesaSource.ZenithBlue -> when (file.name) {
-                                "libvulkan_panfrost-glibc-aarch64.so" -> files.firstOrNull { it.name == MesaGpu.PanVk.manifest }
-                                    ?.let { MesaRelease(tag, file, MesaInstall.glibcTarget, MesaGpu.PanVk, source, DriverFormat.Library, it) }
-                                "libvulkan_panfrost-android-aarch64.so" -> MesaRelease(tag, file, MesaInstall.androidTarget,
-                                    MesaGpu.PanVk, source, DriverFormat.Library)
-                                else -> null
-                            }
-                            MesaSource.Nihui -> if (file.name == "mesa-turnip-android-$tag.zip") MesaRelease(tag, file,
-                                MesaInstall.androidTarget, MesaGpu.Turnip, source, DriverFormat.Zip) else null
-                            MesaSource.Banners -> if (file.name.startsWith("Turnip-$tag") && file.name.endsWith(".zip"))
-                                MesaRelease(tag, file, if (file.name.endsWith("-Linux.zip")) MesaInstall.glibcTarget
-                                    else MesaInstall.androidTarget, MesaGpu.Turnip, source, DriverFormat.Zip) else null
-                        }
-                        if (row != null) add(row)
-                    }
+                    addAll(source.parse(UpstreamDriverRelease(tag, notes, files)))
                 }
             }
             MesaCatalogPage(releases, records.length() == PAGE_SIZE)
         }
-
-    private fun distroRelease(tag: String, file: DriverAsset): MesaRelease? {
-        val series = ReleaseSeries.entries.firstOrNull { tag.startsWith("${it.prefix}-") } ?: return null
-        val prefix = "${series.asset}_${tag.removePrefix("${series.prefix}-")}_"
-        val suffix = "_arm64.tar.gz"
-        if (!file.name.startsWith(prefix) || !file.name.endsWith(suffix)) return null
-        val target = file.name.removePrefix(prefix).removeSuffix(suffix)
-        if (!validTarget(target)) return null
-        return MesaRelease(tag, file, target, series.gpu, MesaSource.LFDev, DriverFormat.DistributionTar)
-    }
 
     private fun asset(item: JSONObject, source: MesaSource, tag: String): DriverAsset? {
         val name = item.getString("name")
@@ -143,27 +96,62 @@ internal class MesaDepot(files: File) {
         val directory = File(root, id)
         return runCatching {
             val receipt = JSONObject(File(directory, "package.json").readText())
-            val target = receipt.getString("target")
+            val original = receipt.optString("originalName")
+            val legacy = legacySource(original, receipt.getString("label"))
+            val target = legacy?.target ?: receipt.getString("target")
             val gpu = MesaGpu.valueOf(receipt.getString("gpu"))
+            val install = MesaInstall(id, receipt.getString("label"), target, gpu, directory, original,
+                MesaSource.identify(receipt.optString("source")) ?: legacy?.source,
+                receipt.optJSONObject("match")?.let(DriverMatch::decode) ?: legacy?.match ?: DriverMatch(),
+                receipt.optString("architecture").takeIf(String::isNotEmpty)?.let(GuestArchitecture::valueOf) ?: GuestArchitecture.ARM64,
+                receipt.optInt("layout", 1))
             require(validTarget(target) && File(directory, gpu.library).isFile &&
-                (target == MesaInstall.androidTarget || File(directory, "driver.json").isFile))
-            MesaInstall(id, receipt.getString("label"), target, gpu, directory, receipt.optString("originalName"))
+                (install.androidDownload || File(directory, "driver.json").isFile))
+            install
         }.getOrNull()
     }
 
-    @Synchronized
-    fun download(release: MesaRelease, progress: (Long) -> Unit): MesaInstall {
-        find(release.digest)?.let { return it }
-        val manifest = release.manifest?.let(::downloadManifest)
-        val label = if (release.source == MesaSource.LFDev) release.tag else "${release.source.label} · ${release.tag}"
-        return open(release.file.url) { input ->
-            install(input, label, release.target, release.gpu, release.digest, release.bytes, release.format, manifest, release.file.name, progress)
+    private fun legacySource(name: String, label: String): MesaRelease? {
+        val tag = when {
+            name.startsWith("Turnip-v") -> Regex("Turnip-(v[0-9.]+-[0-9]{8}(?:-r[0-9]+)?)").find(name)?.groupValues?.get(1)
+            name.startsWith("mesa-turnip-android-") -> name.removePrefix("mesa-turnip-android-").removeSuffix(".zip")
+            name.startsWith("libvulkan_panfrost-") -> label.substringAfter(" · ")
+            else -> label
+        } ?: return null
+        val file = DriverAsset(name, "", 0, "")
+        return MesaSource.entries.firstNotNullOfOrNull {
+            it.parse(UpstreamDriverRelease(tag, "", listOf(file))).firstOrNull()
         }
     }
 
     @Synchronized
-    fun import(input: InputStream, target: String, gpu: MesaGpu): MesaInstall =
-        install(input, tr(R.string.text_local_archive), target, gpu, null, null, DriverFormat.DistributionTar, null, "") {}
+    fun remove(id: String) {
+        require(validId(id))
+        val directory = File(root, id)
+        if (!directory.exists()) return
+        val trash = Files.createTempDirectory(root.toPath(), ".removed-").toFile()
+        try {
+            Files.move(directory.toPath(), File(trash, "package").toPath(), ATOMIC_MOVE)
+        } finally {
+            trash.deleteRecursively()
+        }
+    }
+
+    @Synchronized
+    fun download(release: MesaRelease, progress: (Long) -> Unit): MesaInstall {
+        find(release.digest)?.takeUnless { it.needsPayloadUpdate(release) }?.let { return it }
+        val manifest = release.manifest?.let(::downloadManifest)
+        val label = "${release.source.label} · ${release.title}"
+        return open(release.file.url) { input ->
+            install(input, label, release.target, release.gpu, release.digest, release.bytes, release.format, manifest,
+                release.file.name, release.source, release.architecture, release.match, progress)
+        }
+    }
+
+    @Synchronized
+    fun import(input: InputStream, target: String, gpu: MesaGpu, architecture: GuestArchitecture): MesaInstall =
+        install(input, tr(R.string.text_local_archive), target, gpu, null, null, DriverFormat.DistributionTar, null,
+            "", null, architecture, DriverMatch()) {}
 
     private fun downloadManifest(asset: DriverAsset): JSONObject = open(asset.url) { input ->
         require(asset.bytes in 1..16384)
@@ -179,7 +167,8 @@ internal class MesaDepot(files: File) {
 
     private fun install(
         input: InputStream, label: String, target: String, gpu: MesaGpu, expected: String?, length: Long?,
-        format: DriverFormat, manifest: JSONObject?, originalName: String, progress: (Long) -> Unit,
+        format: DriverFormat, manifest: JSONObject?, originalName: String, source: MesaSource?,
+        architecture: GuestArchitecture, match: DriverMatch, progress: (Long) -> Unit,
     ): MesaInstall {
         require(validTarget(target)) { tr(R.string.text_invalid_distribution_abi) }
         val stage = Files.createTempDirectory(root.toPath(), ".mesa-").toFile()
@@ -202,9 +191,12 @@ internal class MesaDepot(files: File) {
             }
             val id = digest.digest().joinToString("") { "%02x".format(it) }
             require((length == null || size == length) && (expected == null || id == expected)) { tr(R.string.text_driver_sha_256_or_size_verification_failed) }
-            find(id)?.let {
-                require(it.target == target && it.gpu == gpu) { tr(R.string.text_this_archive_is_already_cached_for_a_different_distribution_or_gp) }
-                return it
+            val previous = find(id)
+            if (previous != null) {
+                require(previous.target == target && previous.gpu == gpu && previous.architecture == architecture) {
+                    tr(R.string.text_this_archive_is_already_cached_for_a_different_distribution_or_gp)
+                }
+                if (previous.layout >= 2 || !originalName.startsWith("mesa-for-android-container_")) return previous
             }
             val payload = File(stage, "payload").apply { mkdir() }
             Os.chmod(payload.path, 493)
@@ -214,12 +206,21 @@ internal class MesaDepot(files: File) {
                 DriverFormat.Library -> { Files.move(archive.toPath(), library.toPath()); manifest }
                 DriverFormat.Zip -> unpackZip(archive, library, gpu)
             }
-            validateDriver(library, gpu, icd, target)
-            if (target == MesaInstall.androidTarget && format == DriverFormat.Zip)
+            validateDriver(library, gpu, icd, target, architecture)
+            if (target in setOf(MesaInstall.androidTarget, MesaInstall.bannerlatorTarget) && format == DriverFormat.Zip)
                 Files.move(archive.toPath(), File(payload, "android-driver.zip").toPath())
             File(payload, "package.json").writeText(JSONObject().put("label", label).put("target", target)
-                .put("gpu", gpu.name).put("sha256", id).put("originalName", originalName).toString())
-            Files.move(payload.toPath(), File(root, id).toPath(), ATOMIC_MOVE)
+                .put("gpu", gpu.name).put("sha256", id).put("originalName", originalName)
+                .put("source", source?.id).put("match", match.encode()).put("architecture", architecture.name).put("layout", 2).toString())
+            val destination = File(root, id).toPath()
+            val backup = File(stage, "previous").toPath()
+            if (previous != null) Files.move(destination, backup, ATOMIC_MOVE)
+            try {
+                Files.move(payload.toPath(), destination, ATOMIC_MOVE)
+            } catch (error: Exception) {
+                if (previous != null) Files.move(backup, destination, ATOMIC_MOVE)
+                throw error
+            }
             return checkNotNull(find(id))
         } finally {
             stage.deleteRecursively()
@@ -228,28 +229,70 @@ internal class MesaDepot(files: File) {
 
     private fun unpackTar(archive: File, output: File, gpu: MesaGpu): JSONObject? {
         var icd: JSONObject? = null
+        val copied = mutableMapOf<String, File>()
+        val links = mutableMapOf<String, String>()
         val library = File(output, gpu.library)
-        TarArchiveInputStream(GZIPInputStream(archive.inputStream().buffered())).use { tar ->
-            var entries = 0
-            var expanded = 0L
-            while (true) {
-                val entry = tar.nextEntry ?: break
-                val path = entry.name.removePrefix("./")
-                expanded += entry.size
-                require(++entries <= 4096 && expanded in 0..(512L * 1024 * 1024)) { tr(R.string.text_unexpected_unpacked_driver_size) }
-                require(!path.startsWith('/') && path.split('/').none { it == ".." }) { tr(R.string.text_invalid_driver_archive_path) }
-                if (!entry.isFile || entry.isSymbolicLink || entry.isLink) continue
-                when {
-                    path.matches(Regex("usr/(lib|lib64)(/[a-z0-9_-]+)?/${Regex.escape(gpu.library)}")) -> {
-                        require(!library.exists() && entry.size in 4096..(192L * 1024 * 1024))
-                        library.outputStream().use { tar.copyTo(it) }
+        var entries = 0
+        var expanded = 0L
+        fun unpack(input: InputStream, nested: Boolean) {
+            val stream = input.buffered().apply { mark(2) }
+            val header = stream.read() to stream.read()
+            stream.reset()
+            val contents = when (header) {
+                31 to 139 -> GZIPInputStream(stream)
+                253 to 55 -> XZInputStream(stream, 128 * 1024)
+                else -> stream
+            }
+            TarArchiveInputStream(contents).use { tar ->
+                while (true) {
+                    val entry = tar.nextEntry ?: break
+                    val path = entry.name.removePrefix("./")
+                    expanded += entry.size
+                    require(++entries <= 8192 && expanded in 0..(512L * 1024 * 1024)) { tr(R.string.text_unexpected_unpacked_driver_size) }
+                    require(!path.startsWith('/') && path.split('/').none { it == ".." }) { tr(R.string.text_invalid_driver_archive_path) }
+                    if (nested && archPackage.matches(path) && entry.isFile && !entry.isSymbolicLink && !entry.isLink) {
+                        val member = object : FilterInputStream(tar) { override fun close() = Unit }
+                        unpack(member, nested = false)
+                        continue
                     }
-                    path == "usr/share/vulkan/icd.d/${gpu.manifest}" -> {
+                    if (gpu.isManifestPath(path) && entry.isFile &&
+                        !entry.isSymbolicLink && !entry.isLink) {
                         require(icd == null && entry.size in 1..16384)
                         icd = JSONObject(tar.readBytes().toString(Charsets.UTF_8))
+                        continue
                     }
+                    val relative = archiveLibrary.matchEntire(path)?.groupValues?.get(1) ?: continue
+                    val destination = when {
+                        relative == gpu.library -> library
+                        mesaLibrary.matches(relative) -> File(output, "lib/$relative")
+                        else -> continue
+                    }
+                    if (entry.isSymbolicLink || entry.isLink) {
+                        val link = Path.of(entry.linkName)
+                        if (link.isAbsolute) continue
+                        val parent = if (entry.isSymbolicLink) Path.of(path).parent else Path.of("")
+                        links[path] = parent.resolve(link).normalize().toString()
+                    } else {
+                        if (!entry.isFile) continue
+                        require(entry.size in 1..(192L * 1024 * 1024) && !destination.exists())
+                        destination.parentFile?.mkdirs()
+                        destination.outputStream().use { tar.copyTo(it) }
+                    }
+                    require(copied.put(path, destination) == null)
                 }
             }
+        }
+        archive.inputStream().use { unpack(it, nested = true) }
+        // Only materialize aliases to files we selected from the same archive.
+        for ((path, target) in links) {
+            val source = copied.getValue(path).toPath()
+            val destination = copied[target]?.toPath() ?: continue
+            Files.createDirectories(source.parent)
+            Files.createSymbolicLink(source, source.parent.relativize(destination))
+        }
+        for ((path, _) in links) {
+            val alias = copied.getValue(path)
+            if (!alias.isFile) Files.deleteIfExists(alias.toPath())
         }
         return icd
     }
@@ -282,17 +325,18 @@ internal class MesaDepot(files: File) {
         }
     }
 
-    private fun validateDriver(library: File, gpu: MesaGpu, icd: JSONObject?, target: String) {
+    private fun validateDriver(library: File, gpu: MesaGpu, icd: JSONObject?, target: String, architecture: GuestArchitecture) {
         require(library.isFile) { tr(R.string.text_archive_is_missing_1, gpu.library) }
-        val elf = library.inputStream().use { it.readNBytes(20) }
-        require(elf.size == 20 && elf[0] == 0x7f.toByte() && elf.copyOfRange(1, 7)
-            .contentEquals(byteArrayOf(69, 76, 70, 2, 1, 1)) && elf[16] == 3.toByte() &&
-            elf[17] == 0.toByte() && elf[18] == 183.toByte() && elf[19] == 0.toByte()) { tr(R.string.text_driver_must_be_an_arm64_elf_shared_library) }
+        val elf = library.inputStream().use { it.readNBytes(64) }
+        require(GuestArchitecture.identify(elf) == architecture && elf[16] == 3.toByte() && elf[17] == 0.toByte()) {
+            tr(R.string.driver_invalid_elf, architecture.nameOnLinux)
+        }
         library.setReadable(true, false)
-        if (target == MesaInstall.androidTarget) return
+        if (target in setOf(MesaInstall.androidTarget, MesaInstall.bannerlatorTarget)) return
         val manifest = checkNotNull(icd) { tr(R.string.text_archive_is_missing_1, gpu.manifest) }
         val driver = manifest.getJSONObject("ICD")
-        require(driver.getString("library_path").substringAfterLast('/') == gpu.library) { tr(R.string.text_icd_points_to_a_different_library) }
+        require(driver.getString("library_path").substringAfterLast('/') in
+            setOf(gpu.library, gpu.library.removeSuffix(".so") + "-glibc-aarch64.so")) { tr(R.string.text_icd_points_to_a_different_library) }
         driver.put("library_path", "${MesaInstall.guestDirectory}/${gpu.library}")
         File(library.parentFile, "driver.json").apply {
             writeText(manifest.toString())
@@ -327,6 +371,9 @@ internal class MesaDepot(files: File) {
     }
 
     companion object {
+        private val archPackage = Regex("""(?:mesa|vulkan-freedreno)-[A-Za-z0-9:._-]+\.pkg\.tar\.xz""")
+        private val archiveLibrary = Regex("usr/lib(?:64)?/(?:[a-z0-9]+-linux-[a-z0-9-]+/)?(.+)")
+        private val mesaLibrary = Regex("""(?:lib(?:EGL_mesa|GLX_mesa|gbm|xml2|glapi|tva_drm_shim_wayland|gallium-[A-Za-z0-9._-]+)\.so(?:\.[0-9]+)*|dri/[A-Za-z0-9_-]+_(?:dri|drv_video)\.so|gbm/dri_gbm\.so)""")
         private const val PAGE_SIZE = 12
         private val safeName = Regex("[A-Za-z0-9._-]{1,180}")
         private const val COMPRESSED_LIMIT = 128L * 1024 * 1024
@@ -335,3 +382,6 @@ internal class MesaDepot(files: File) {
         fun validTarget(value: String) = value.matches(Regex("[a-z][a-z0-9.]{0,23}(_[a-z0-9.]{1,24})?"))
     }
 }
+
+internal fun MesaInstall.needsPayloadUpdate(release: MesaRelease) =
+    layout < 2 && release.file.name.startsWith("mesa-for-android-container_")

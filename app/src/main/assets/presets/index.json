@@ -55,6 +55,7 @@
             "dbus-daemon",
             "python3",
             "mesa-dri-drivers",
+            "vulkan-loader",
             "dejavu-sans-fonts",
             "xkeyboard-config",
             "dejavu-sans-mono-fonts"

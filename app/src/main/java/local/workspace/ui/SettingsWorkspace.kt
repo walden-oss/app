@@ -271,7 +271,9 @@ private fun SettingsDetail(
                 desktopControls = { onDetail(SettingDetail.DesktopControls) })
             SettingSection.Linux -> {
                 LinuxSettings(settings, runtime, distribution, controller,
-                    state.drivers.installed.firstOrNull { it.id == settings.mesaPackage }?.label, save,
+                    state.drivers.installed.firstOrNull {
+                        it.id == settings.mesaPackage && (distribution != null || !it.distributionSpecific)
+                    }?.label, save,
                     editConfiguration = { onDetail(SettingDetail.Configuration) }, openDrivers = { onDetail(SettingDetail.Mesa) })
                 if (distribution == null) {
                     PRootSettings(state.prootBinaries, controller)

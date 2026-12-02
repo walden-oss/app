@@ -777,7 +777,12 @@ int main(int argc, char **argv)
             options.devices = true;
             ++first;
         }
-        if (first < argc && !strncmp(argv[first], "--driver=", 9)) {
+        if (first < argc && !strcmp(argv[first], "--session-driver")) {
+            ++first;
+            int length = snprintf(driver, sizeof(driver), "%s/workspace-driver", desktop);
+            require(length > 0 && (size_t)length < sizeof(driver), "Invalid session driver directory");
+            options.driver_path = driver;
+        } else if (first < argc && !strncmp(argv[first], "--driver=", 9)) {
             const char *digest = argv[first++] + 9;
             require(strlen(digest) == 64 && strspn(digest, "0123456789abcdef") == 64, "Invalid Mesa package ID");
             snprintf(driver, sizeof(driver), "/data/data/%s/files/mesa/%s", package, digest);

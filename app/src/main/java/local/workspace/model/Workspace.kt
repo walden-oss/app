@@ -81,6 +81,7 @@ internal data class Settings(
     val desktop: DesktopPreferences = DesktopPreferences(),
     val redirectPrivilegedPorts: Boolean = false,
     val guestUsername: String = "",
+    val driverCompatibleOnly: Boolean = false,
 ) {
     val dimensions: Pair<Int, Int>?
         get() = resolution.takeUnless { it == "native" }?.split('x')?.let { it[0].toInt() to it[1].toInt() }
@@ -139,6 +140,7 @@ internal data class Settings(
         put("desktop", desktop.encode())
         put("redirectPrivilegedPorts", redirectPrivilegedPorts)
         put("guestUsername", guestUsername)
+        put("driverCompatibleOnly", driverCompatibleOnly)
     }
 
     companion object {
@@ -171,6 +173,7 @@ internal data class Settings(
                 DesktopPreferences.decode(json.optJSONObject("desktop")),
                 json.optBoolean("redirectPrivilegedPorts"),
                 json.optString("guestUsername"),
+                json.optBoolean("driverCompatibleOnly"),
             ).validate()
         }
     }

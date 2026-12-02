@@ -442,4 +442,15 @@
     <string name="qemu_wrong_target">This QEMU executable does not emulate %1$s.</string>
     <string name="qemu_builtin_required">This architecture uses the built-in PRoot with QEMU.</string>
     <string name="qemu_missing">Import a QEMU emulator for %1$s from Linux session settings.</string>
+    <string name="driver_invalid_elf">The driver must be a %1$s ELF shared library</string>
+    <string name="driver_hide_incompatible">Hide drivers incompatible with this device</string>
+    <string name="driver_show_all">Show all drivers</string>
+    <string name="driver_target">Runtime target</string>
+    <string name="driver_all_variants">All</string>
+    <string name="driver_android_wayland_package">Bannerlator Wayland</string>
+    <string name="driver_size_mib">%1$.1f MiB</string>
+    <string name="driver_guest_target_unknown">Distribution or version could not be detected. Show all drivers to browse manually.</string>
+    <string name="driver_remove">Remove driver</string>
+    <string name="driver_remove_message">Remove %1$s from the driver cache? Containers using it will return to their own drivers.</string>
+    <string name="driver_removing">Removing driver</string>
 </resources>

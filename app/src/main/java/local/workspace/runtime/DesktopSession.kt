@@ -17,6 +17,9 @@ import local.workspace.preset.GuestAction
 import java.io.File
 import java.nio.file.Files
 import android.system.Os
+import android.system.OsConstants
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import local.workspace.model.GuestArchitecture
 
 internal class DesktopSession(context: Context, val settings: Settings, distribution: Distribution,
     private val preset: ProbePreset? = null, val driver: MesaInstall? = null, rootConfirmed: Boolean = false,
@@ -32,11 +35,12 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     val ahbSocket = if (useAhb) File(storage, "ahb") else null
     val wantsMali = if (driver != null) driver.gpu == MesaGpu.PanVk else settings.panvkIcd.isNotEmpty() || preset?.mali == true
     val wantsKgsl = driver?.gpu == MesaGpu.Turnip
-    val gpuDevice = when {
-        wantsKgsl -> "/dev/kgsl-3d0"
-        wantsMali -> "/dev/mali0"
-        else -> null
-    }
+    val gpuDevice = driver?.gpu?.deviceNode ?: MesaGpu.PanVk.deviceNode.takeIf { wantsMali }
+    val hardwareIcd = driver != null || settings.panvkIcd.isNotEmpty()
+    private val stageLoader = (distribution.architecture ?: GuestArchitecture.host) == GuestArchitecture.ARM64 &&
+        GuestArchitecture.host == GuestArchitecture.ARM64
+    val needsDriverMount get() = driver != null || hardwareIcd && stageLoader
+    private val assets = context.assets
     val wantsDmaHeap = useAhb && wantsMali && settings.nestedDmaHeap
     private val external = distribution.external
     val guestUid = external?.uid ?: Process.myUid()
@@ -52,9 +56,39 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     val hasDevices = deviceBridge?.isSuccess == true
     val deviceFailure get() = deviceBridge?.exceptionOrNull()?.localizedMessage
 
-    fun stagePRootDriver(): File? = driver?.let {
-        File(storage, "workspace-driver").also { target ->
-            check(target.mkdir() && it.directory.copyRecursively(target, overwrite = true)) { tr(R.string.text_could_not_stage_the_session_driver) }
+    fun gpuAccessible(): Boolean = gpuDevice?.let { device ->
+        runCatching { Os.close(Os.open(device, OsConstants.O_RDWR or OsConstants.O_CLOEXEC, 0)) }.isSuccess
+    } ?: true
+
+    fun stageDriver(): File? {
+        if (!needsDriverMount) return null
+        val target = File(storage, "workspace-driver")
+        if (target.isDirectory) return target
+        try {
+            Files.createDirectory(target.toPath())
+            Os.chmod(target.path, 493)
+            driver?.directory?.toPath()?.let { source ->
+                // Preserve the upstream library aliases without copying each Gallium symlink's contents.
+                Files.walk(source).use { files ->
+                    files.filter { it != source }.forEach { entry ->
+                        Files.copy(entry, target.toPath().resolve(source.relativize(entry)), NOFOLLOW_LINKS)
+                    }
+                }
+            }
+            if (stageLoader) for (libc in listOf("glibc", "glibc-legacy", "musl")) {
+                val loader = File(target, "loader/$libc/libvulkan.so.1")
+                loader.parentFile?.mkdirs()
+                assets.open("guest-vulkan/$libc/libvulkan.so.1").use { input ->
+                    loader.outputStream().use { input.copyTo(it) }
+                }
+                loader.setReadable(true, false)
+            }
+            if (File(target, "lib/libEGL_mesa.so.0").isFile) File(target, "egl.json").writeText(
+                """{"file_format_version":"1.0.0","ICD":{"library_path":"${MesaInstall.guestDirectory}/lib/libEGL_mesa.so.0"}}""")
+            return target
+        } catch (error: Exception) {
+            target.deleteRecursively()
+            throw IllegalStateException(tr(R.string.text_could_not_stage_the_session_driver), error)
         }
     }
 
@@ -100,6 +134,8 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             if ((!softwareFallback && driver == null) || !acceleration) add("$name=$value")
         }
         if (driver != null && !softwareFallback) add("WORKSPACE_DRIVER_TARGET=${driver.target}")
+        if (driver != null && !softwareFallback && driver.match.minGlibc.isNotEmpty())
+            add("WORKSPACE_DRIVER_MIN_GLIBC=${driver.match.minGlibc}")
         if (hasDevices) {
             add("WORKSPACE_DEVICE_SOCKET=/tmp/workspace-host/device")
             if (settings.devices.clipboard) add("WORKSPACE_BRIDGE_OPTIONS=--clipboard")
@@ -110,8 +146,10 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             }
             add("WORKSPACE_MEDIA_OPTIONS=${mediaOptions.joinToString(" ")}")
         }
+        if (hardwareIcd && !softwareFallback) addAll(listOf("/bin/sh", "-c", PREPARE_DRIVER, "walden-driver"))
         if (action != null) {
             val launch = action.command
+            if (hardwareIcd && !softwareFallback) add("/usr/bin/env")
             add("XDG_RUNTIME_DIR=$runtime")
             add("WAYLAND_DISPLAY=${socket.name}")
             addAll(listOf("/bin/sh", "-c", START_ACTION, "workspace-action", launch.workingDirectory,
@@ -119,6 +157,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             addAll(launch.argv)
         } else {
             checkNotNull(preset)
+            if (hardwareIcd && !softwareFallback) add("/usr/bin/env")
             addAll(preset.environment().filterNot {
                 softwareFallback && it.substringBefore('=') in accelerationVariables
             })
@@ -142,6 +181,75 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     }
 
     private companion object {
+        val PREPARE_DRIVER = """
+            driver="${MesaInstall.guestDirectory}"
+            libc="${'$'}(getconf GNU_LIBC_VERSION 2>/dev/null)"
+            version="${'$'}{libc##* }"
+            if [ -z "${'$'}version" ] && [ -e /lib/ld-linux-aarch64.so.1 ]; then
+                version="${'$'}(/lib/ld-linux-aarch64.so.1 --version 2>/dev/null | head -n 1)"
+                version="${'$'}{version##* }"
+            fi
+            kernel_libc=glibc
+            if [ -z "${'$'}version" ] && [ -e /lib/ld-musl-aarch64.so.1 ]; then kernel_libc=musl; fi
+
+            version_at_least() {
+                major="${'$'}{version%%.*}"
+                minor="${'$'}{version#*.}"
+                minor="${'$'}{minor%%.*}"
+                case "${'$'}major:${'$'}minor" in *[!0-9:]*|:*|*:) return 1 ;; esac
+                [ "${'$'}major" -gt "${'$'}1" ] || { [ "${'$'}major" -eq "${'$'}1" ] && [ "${'$'}minor" -ge "${'$'}2" ]; }
+            }
+            if [ "${'$'}WORKSPACE_DRIVER_TARGET" = linux_glibc ] && [ "${'$'}kernel_libc" != glibc ]; then
+                echo "Walden: the selected Vulkan driver requires glibc" >&2
+                exit 1
+            fi
+            minimum="${'$'}WORKSPACE_DRIVER_MIN_GLIBC"
+            if [ -n "${'$'}minimum" ] && ! version_at_least "${'$'}{minimum%%.*}" "${'$'}{minimum#*.}"; then
+                echo "Walden: the selected Vulkan driver requires glibc ${'$'}minimum or newer" >&2
+                exit 1
+            fi
+
+            if [ -d "${'$'}driver/lib" ]; then
+                export LD_LIBRARY_PATH="${'$'}driver/lib${'$'}{LD_LIBRARY_PATH:+:${'$'}LD_LIBRARY_PATH}"
+                if [ -r "${'$'}driver/egl.json" ]; then
+                    export __EGL_VENDOR_LIBRARY_FILENAMES="${'$'}driver/egl.json"
+                fi
+                if [ -d "${'$'}driver/lib/dri" ]; then
+                    export LIBGL_DRIVERS_PATH="${'$'}driver/lib/dri"
+                fi
+            fi
+            has_loader() {
+                (
+                    set -f
+                    IFS=:
+                    for dir in ${'$'}LD_LIBRARY_PATH; do
+                        [ ! -r "${'$'}dir/libvulkan.so.1" ] || exit 0
+                    done
+                    exit 1
+                ) && return 0
+                for dir in /usr/lib64 /lib64 /usr/lib /lib /usr/lib/aarch64-linux-gnu /lib/aarch64-linux-gnu; do
+                    [ ! -r "${'$'}dir/libvulkan.so.1" ] || return 0
+                done
+                (ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null) | grep -q 'libvulkan\.so\.1 '
+            }
+            if ! has_loader; then
+                loader="${'$'}kernel_libc"
+                if [ "${'$'}loader" = glibc ] && ! version_at_least 2 38; then
+                    if ! version_at_least 2 34; then
+                        echo "Walden: install the guest Vulkan loader on older glibc systems" >&2
+                        exit 1
+                    fi
+                    loader=glibc-legacy
+                fi
+                if [ ! -r "${'$'}driver/loader/${'$'}loader/libvulkan.so.1" ]; then
+                    echo "Walden: libvulkan.so.1 is missing. Install the Vulkan loader for this Linux distribution." >&2
+                    exit 1
+                fi
+                export LD_LIBRARY_PATH="${'$'}{LD_LIBRARY_PATH:+${'$'}LD_LIBRARY_PATH:}${'$'}driver/loader/${'$'}loader"
+            fi
+            exec "${'$'}@"
+        """.trimIndent()
+
         val RUN_DESKTOP = """
             if [ -n "${'$'}WORKSPACE_MEDIA_OPTIONS" ] && command -v python3 >/dev/null; then
                 export PIPEWIRE_REMOTE=workspace-pipewire

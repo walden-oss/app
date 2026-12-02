@@ -20,11 +20,17 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
+
+internal data class DesktopMedia(val speaker: Boolean, val microphone: Boolean, val camera: Boolean) {
+    val enabled get() = speaker || microphone || camera
+}
 
 internal class DeviceBridge(
     private val context: Context, val directory: File, private val preferences: DevicePreferences,
-    private val guestUid: Int, private val foreground: () -> Boolean, private val speakerEnabled: () -> Boolean,
+    private val guestUid: Int, private val foreground: () -> Boolean,
 ) : AutoCloseable {
     private val audio = AndroidAudio(context)
     private val camera by lazy { AndroidCamera(context) }
@@ -35,6 +41,10 @@ internal class DeviceBridge(
     private val workers = ThreadPoolExecutor(0, 5, 10, TimeUnit.SECONDS, SynchronousQueue())
     private val busy = setOf("speaker", "microphone", "camera").associateWith { AtomicBoolean() }
     private val closed = AtomicBoolean()
+    private val mediaLock = ReentrantLock()
+    private val mediaChanged = mediaLock.newCondition()
+    private val mediaWaiter = AtomicBoolean()
+    @Volatile private var media = DesktopMedia(false, false, false)
     private val server: LocalServerSocket
 
     init {
@@ -61,6 +71,11 @@ internal class DeviceBridge(
         }
     }
 
+    fun updateMedia(value: DesktopMedia): Unit = mediaLock.withLock {
+        media = value
+        if (value.enabled) mediaChanged.signalAll()
+    }
+
     private fun serve(client: LocalSocket) {
         var accepted = false
         try {
@@ -69,6 +84,21 @@ internal class DeviceBridge(
             val input = client.inputStream
             val output = client.outputStream
             val command = line(input)
+            if (command == "wait-media" || command == "wait-microphone") {
+                check(mediaWaiter.compareAndSet(false, true)) { "Media watcher already connected" }
+                try {
+                    fun ready() = if (command == "wait-media") media.enabled
+                        else media.microphone && has(Manifest.permission.RECORD_AUDIO)
+                    mediaLock.withLock {
+                        while (!ready() && !closed.get()) mediaChanged.await()
+                        check(!closed.get()) { "Device bridge closed" }
+                    }
+                    output.write("OK\n".toByteArray())
+                } finally {
+                    mediaWaiter.set(false)
+                }
+                return
+            }
             if (command.startsWith("clipboard ")) {
                 check(preferences.clipboard && foreground()) { "Clipboard disabled or workspace is in the background" }
                 val reply = if (command == "clipboard set") {
@@ -134,9 +164,9 @@ internal class DeviceBridge(
     }
 
     private fun allowed(kind: String): Boolean = !closed.get() && foreground() && when (kind) {
-        "speaker" -> speakerEnabled()
-        "microphone" -> preferences.microphone && has(Manifest.permission.RECORD_AUDIO)
-        "camera" -> preferences.camera && has(Manifest.permission.CAMERA)
+        "speaker" -> media.speaker
+        "microphone" -> media.microphone && has(Manifest.permission.RECORD_AUDIO)
+        "camera" -> media.camera && has(Manifest.permission.CAMERA)
         else -> false
     }
 
@@ -161,6 +191,7 @@ internal class DeviceBridge(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        mediaLock.withLock { mediaChanged.signalAll() }
         runCatching { Os.shutdown(bound.fileDescriptor, OsConstants.SHUT_RDWR) }
         runCatching { server.close() }
         runCatching { bound.close() }

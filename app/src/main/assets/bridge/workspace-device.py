@@ -19,12 +19,13 @@ BRIDGE = Path("/tmp/workspace-host")
 CLIP_LIMIT = 256 * 1024
 
 
-def connect(command, payload=None):
+def connect(command, payload=None, wait=10):
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.settimeout(10)
     try:
         sock.connect(str(BRIDGE / "device"))
         sock.sendall(command.encode("ascii") + b"\n")
+        sock.settimeout(wait)
         if payload is not None:
             sock.sendall(payload)
             sock.shutdown(socket.SHUT_WR)
@@ -238,6 +239,8 @@ def forward_fifo(role, path):
                         while select.select([stream], [], [], .35)[0] and (data := stream.read(3840)):
                             sock.sendall(data)
                 else:
+                    with connect("wait-microphone", wait=None):
+                        pass
                     forward_microphone(stream)
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
                 pass
@@ -343,6 +346,7 @@ def main():
     audio.add_argument("--speaker", action="store_true")
     audio.add_argument("--microphone", action="store_true")
     audio.add_argument("--camera", action="store_true")
+    audio.add_argument("--wait", action="store_true")
     fifo = commands.add_parser("fifo")
     fifo.add_argument("role", choices=("speaker", "microphone"))
     fifo.add_argument("path")
@@ -372,6 +376,9 @@ def main():
             raise SystemExit(0)
         signal.signal(signal.SIGTERM, stop)
         if args.command == "audio":
+            if args.wait:
+                with connect("wait-media", wait=None):
+                    pass
             initialize_audio(os.environ.copy(), {"speaker": args.speaker, "microphone": args.microphone})
         else:
             if args.clipboard:

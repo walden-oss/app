@@ -6,6 +6,9 @@ import local.workspace.tr
 import android.content.Context
 import android.os.Process
 import local.workspace.bridge.DeviceBridge
+import local.workspace.bridge.DesktopMedia
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import local.workspace.driver.MesaGpu
 import local.workspace.driver.MesaInstall
 import local.workspace.driver.VulkanLoader
@@ -65,16 +68,39 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     private val external = distribution.external
     val guestUid = external?.uid ?: Process.myUid()
     val keymap = context.assets.open("workspace-us.xkb").bufferedReader().use { it.readText() }
-    @Volatile private var speakerEnabled = settings.devices.speaker.enabledFor(
-        if (requestedRuntime == RuntimeMode.Auto) RuntimeMode.Chroot else requestedRuntime)
+    private val mediaLock = Any()
+    private var speakerOverride: Boolean? = null
+    private val mediaState = MutableStateFlow(DesktopMedia(settings.devices.speaker.enabledFor(
+        if (requestedRuntime == RuntimeMode.Auto) RuntimeMode.Chroot else requestedRuntime),
+        settings.devices.microphone, settings.devices.camera))
+    val media = mediaState.asStateFlow()
+    private val liveMedia = settings.desktop.controlsEnabled && settings.display != DisplayPath.Headless
     private val deviceBridge = if (with(settings.devices) {
-        speakerEnabled || microphone || camera || clipboard || usbAuto || usbDevice.isNotEmpty()
+        liveMedia || mediaState.value.enabled || clipboard || usbAuto || usbDevice.isNotEmpty()
     }) runCatching {
-        DeviceBridge(context, File(storage, "workspace-host"), settings.devices, guestUid, foreground) { speakerEnabled }
+        DeviceBridge(context, File(storage, "workspace-host"), settings.devices, guestUid, foreground)
     }
     else null
     val hasDevices = deviceBridge?.isSuccess == true
     val deviceFailure get() = deviceBridge?.exceptionOrNull()?.localizedMessage
+
+    fun setSpeaker(enabled: Boolean) = synchronized(mediaLock) {
+        speakerOverride = enabled
+        publishMedia(mediaState.value.copy(speaker = enabled))
+    }
+
+    fun setMicrophone(enabled: Boolean) = synchronized(mediaLock) {
+        publishMedia(mediaState.value.copy(microphone = enabled))
+    }
+
+    fun setCamera(enabled: Boolean) = synchronized(mediaLock) {
+        publishMedia(mediaState.value.copy(camera = enabled))
+    }
+
+    private fun publishMedia(value: DesktopMedia) {
+        deviceBridge?.getOrNull()?.updateMedia(value)
+        mediaState.value = value
+    }
 
     fun gpuAccessible(): Boolean = gpuDevice?.let { device ->
         runCatching { Os.close(Os.open(device, OsConstants.O_RDWR or OsConstants.O_CLOEXEC, 0)) }.isSuccess
@@ -140,8 +166,9 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
 
     fun command(mode: RuntimeMode, softwareFallback: Boolean = false, rootlessUid: Int = 0): List<String> = buildList {
         val software = softwareFallback || mode == RuntimeMode.Chroot && !settings.chrootDevices.gpu
-        val playAudio = settings.devices.speaker.enabledFor(mode)
-        speakerEnabled = playAudio
+        val media = synchronized(mediaLock) {
+            mediaState.value.copy(speaker = speakerOverride ?: settings.devices.speaker.enabledFor(mode)).also(::publishMedia)
+        }
         val runtime = "/run/user/" + if (mode == RuntimeMode.Chroot) guestUid else rootlessUid
         add("/usr/bin/env")
         if (preset != null) add("HOME=${external?.home ?: settings.guestHome}")
@@ -185,9 +212,10 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             add("WORKSPACE_DEVICE_SOCKET=/tmp/workspace-host/device")
             if (settings.devices.clipboard) add("WORKSPACE_BRIDGE_OPTIONS=--clipboard")
             val mediaOptions = buildList {
-                if (playAudio) add("--speaker")
-                if (settings.devices.microphone) add("--microphone")
-                if (settings.devices.camera) add("--camera")
+                if (media.speaker || liveMedia) add("--speaker")
+                if (media.microphone || liveMedia) add("--microphone")
+                if (media.camera) add("--camera")
+                if (liveMedia) add("--wait")
             }
             add("WORKSPACE_MEDIA_OPTIONS=${mediaOptions.joinToString(" ")}")
         }
@@ -210,6 +238,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             add("XDG_RUNTIME_DIR=$runtime")
             add("WAYLAND_DISPLAY=${socket.name}")
             if (preset.dbus) addAll(listOf("/usr/bin/dbus-run-session", "--"))
+            if (hasDevices) addAll(listOf("/bin/sh", "-c", RUN_DESKTOP, "walden-devices"))
             require(preset.program.startsWith('/') && !preset.program.any(Char::isISOControl)) { tr(R.string.text_guest_programs_must_use_absolute_paths) }
             add(preset.program)
             if (preset.niriConfig.isNotEmpty()) addAll(listOf("--config", preset.niriConfig))

@@ -327,6 +327,7 @@
     <string name="terminal_renderer_canvas">Android Canvas</string>
     <string name="terminal_renderer_gles">OpenGL ES</string>
     <string name="desktop_follow_window">Follow window resolution</string>
+    <string name="desktop_window_resolution">Window resolution</string>
     <string name="desktop_present_fit">Fit</string>
     <string name="desktop_present_fill">Fill</string>
     <string name="desktop_present_pixels">1:1 pixels</string>

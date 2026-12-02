@@ -355,8 +355,12 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
     val presets = (listOf(100, 90, 80, 75, 67, 60, 50, 40, 33) + settings.desktop.renderScale)
         .distinct().sortedBy { if (it == 100) Int.MIN_VALUE else -it }.distinctBy(geometry::scaled)
     SettingsPanel(tr(R.string.text_desktop_output)) {
-        DisplayPreview(geometry.resolve(settings), settings.refreshHz, settings.followsWindow ||
-            settings.dimensions == null && settings.desktop.renderScale == 100)
+        val resolutionLabel = when {
+            settings.followsWindow -> R.string.desktop_window_resolution
+            settings.dimensions == null && settings.desktop.renderScale == 100 -> R.string.text_native_resolution
+            else -> R.string.text_guest_resolution
+        }
+        DisplayPreview(geometry.resolve(settings), settings.refreshHz, tr(resolutionLabel))
         Text(tr(R.string.text_guest_resolution), style = MaterialTheme.typography.titleSmall)
         if (settings.display != DisplayPath.Headless) {
             ToggleRow(tr(R.string.desktop_follow_window), "", settings.followsWindow) {
@@ -514,7 +518,7 @@ internal fun ResolutionEditor(settings: Settings, geometry: DesktopGeometry, clo
 }
 
 @Composable
-private fun DisplayPreview(size: Pair<Int, Int>, refreshHz: Int, native: Boolean) {
+private fun DisplayPreview(size: Pair<Int, Int>, refreshHz: Int, resolutionLabel: String) {
     val (width, height) = size
     val ratio = width.toFloat() / height
     val palette = MaterialTheme.colorScheme
@@ -529,8 +533,7 @@ private fun DisplayPreview(size: Pair<Int, Int>, refreshHz: Int, native: Boolean
                 Text(size.dimensionLabel(), style = MaterialTheme.typography.titleLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("$refreshHz Hz", style = MaterialTheme.typography.labelMedium)
-                    Text(if (native) tr(R.string.text_native_resolution) else tr(R.string.text_guest_resolution),
-                        style = MaterialTheme.typography.labelMedium)
+                    Text(resolutionLabel, style = MaterialTheme.typography.labelMedium)
                 }
             }
             BoxWithConstraints(Modifier.weight(1f).height(112.dp), contentAlignment = Alignment.Center) {

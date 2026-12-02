@@ -34,6 +34,7 @@ internal fun <T> ChoiceGroup(
     modifier: Modifier = Modifier.fillMaxWidth(),
     widthWeight: (T) -> Float = { 1f },
     accessibleLabel: ((T) -> String)? = null,
+    selectWhenActive: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
     content: @Composable (T) -> Unit,
 ) {
@@ -48,7 +49,7 @@ internal fun <T> ChoiceGroup(
             options.forEachIndexed { index, option ->
                 val active = option == selected
                 val weight = animateFloatAsState(widthWeight(option), motion.fastSpatialSpec(), label = "Button width")
-                ToggleButton(checked = active, onCheckedChange = { if (it) onSelect(option) },
+                ToggleButton(checked = active, onCheckedChange = { if (it || selectWhenActive) onSelect(option) },
                     modifier = Modifier.weight(weight.value.coerceAtLeast(.01f)).heightIn(min = 48.dp)
                         .then(anchors.item(index)).semantics {
                             role = Role.RadioButton

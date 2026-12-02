@@ -101,7 +101,7 @@ internal fun RuntimePicker(
                             mode == effective -> (groupWidth - gaps - iconButton * (modes.size - 1)).value
                             else -> iconButton.value
                         }
-                    }, accessibleLabel = { it.label },
+                    }, accessibleLabel = { it.label }, selectWhenActive = selected == null,
                     contentPadding = PaddingValues(horizontal = 7.dp, vertical = 6.dp)) { mode ->
                     val icon = when (mode) {
                         RuntimeMode.Auto -> R.drawable.ic_runtime_hybrid

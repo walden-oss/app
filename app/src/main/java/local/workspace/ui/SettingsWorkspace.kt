@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -285,6 +286,7 @@ private fun SectionMenu(sections: List<SettingSection>, selected: SettingSection
                 val contentColor by animateColorAsState(
                     if (active) colors.onPrimaryContainer else colors.onSurface,
                     motion.fastEffectsSpec(), label = "Scope content")
+                val arrow by animateFloatAsState(if (active) 0f else 1f, motion.fastEffectsSpec(), label = "Scope arrow")
                 Surface(onClick = { select(section) }, modifier = Modifier.fillMaxWidth().then(anchors.item(index))
                     .semantics { this.selected = active }, shape = RoundedCornerShape(corner),
                     color = Color.Transparent, contentColor = contentColor) {
@@ -298,7 +300,7 @@ private fun SectionMenu(sections: List<SettingSection>, selected: SettingSection
                         }
                         Spacer(Modifier.width(4.dp))
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-                            Modifier.size(16.dp).alpha(if (active) 0f else 1f))
+                            Modifier.size(16.dp).alpha(arrow))
                     }
                 }
             }

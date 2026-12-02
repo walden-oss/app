@@ -177,6 +177,7 @@ public:
     bool caps = false, pointer_inside = false;
     bool button_down = false;
     Clock::time_point next_frame{};
+    bool frame_scheduled = false;
     size_t submitted = 0, interval_shm = 0, interval_ahb = 0, interval_skipped = 0;
     JNIEnv* callback_env = nullptr;
     jobject callback_view = nullptr;
@@ -245,8 +246,10 @@ public:
     void create_device(wl_client* client, wl_resource* seat, uint32_t id,
         const wl_interface& interface, const void* methods, Input::Type kind);
     void schedule() {
+        if (frame_scheduled) return;
+        // Mailbox clients can commit faster than the timer resolution. Keep the first deadline.
         auto remaining = std::chrono::ceil<std::chrono::milliseconds>(next_frame - Clock::now()).count();
-        wl_event_source_timer_update(frame_source, std::max<int64_t>(1, remaining));
+        frame_scheduled = wl_event_source_timer_update(frame_source, std::max<int64_t>(1, remaining)) == 0;
     }
 private:
     std::chrono::nanoseconds frame_interval;
@@ -576,6 +579,7 @@ void Host::commit(Surface& surface) {
 }
 
 void Host::frame() {
+    frame_scheduled = false;
     if (!shown) return;
     if (auto* resource = shown->ready.resource) {
         auto started = Clock::now();

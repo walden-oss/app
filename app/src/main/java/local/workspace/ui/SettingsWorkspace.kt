@@ -10,6 +10,13 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +28,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,13 +64,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -70,11 +81,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import kotlin.math.roundToInt
@@ -122,6 +137,7 @@ internal enum class SettingDetail(private val titleId: Int) {
     val title get() = tr(titleId)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SettingsWorkspace(
     state: WorkspaceState,
@@ -144,47 +160,60 @@ internal fun SettingsWorkspace(
     }
     val active = section?.takeIf(sections::contains) ?: if (twoPane) sections.first() else null
     val inset = if (twoPane) 24.dp else 16.dp
-    Column(Modifier.width(if (detail == SettingDetail.Keyboard) 1350.dp else 1130.dp)
-        .fillMaxSize().padding(start = inset, end = inset, top = 12.dp)) {
-        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp),
-            verticalAlignment = Alignment.Top) {
-            if (twoPane && detail != SettingDetail.Keyboard) {
-                SectionMenu(sections, active, onSection, Modifier.width(220.dp).verticalScroll(rememberScrollState()))
-            }
-            key(distribution?.id, active, detail) {
-                LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
-                    item {
-                        CompositionLocalProvider(LocalSettingsSwitchIcons provides (distribution == null)) {
-                            when {
-                                detail == SettingDetail.Keyboard -> KeyboardEditor(settings, save)
-                                detail == SettingDetail.TerminalShortcuts -> TerminalShortcutEditor(state.appearance.terminalShortcuts) {
-                                    controller.saveAppearance(state.appearance.copy(terminalShortcuts = it))
+    val stateHolder = rememberSaveableStateHolder()
+    val motion = MaterialTheme.motionScheme
+    val end = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    val form: @Composable (SettingSection?) -> Unit = { scope ->
+        val key = detail?.name ?: scope?.name ?: "overview"
+        stateHolder.SaveableStateProvider(key) {
+            LazyColumn(Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
+                item {
+                    CompositionLocalProvider(LocalSettingsSwitchIcons provides (distribution == null)) {
+                        when {
+                            detail == SettingDetail.Keyboard -> KeyboardEditor(settings, save)
+                            detail == SettingDetail.TerminalShortcuts -> TerminalShortcutEditor(state.appearance.terminalShortcuts) {
+                                controller.saveAppearance(state.appearance.copy(terminalShortcuts = it))
+                            }
+                            detail == SettingDetail.DesktopControls ->
+                                DesktopOverlaySettings(controller, state.appearance.desktopOverlays, settings.desktop,
+                                    { save(settings.copy(desktop = it)) }) { onDetail(SettingDetail.DesktopShortcuts) }
+                            detail == SettingDetail.DesktopShortcuts ->
+                                TerminalShortcutEditor(state.appearance.desktopOverlays.shortcuts, defaultDesktopShortcuts, terminal = false) {
+                                    val appearance = controller.state.value.appearance
+                                    controller.saveAppearance(appearance.copy(desktopOverlays = appearance.desktopOverlays.copy(shortcuts = it)))
                                 }
-                                detail == SettingDetail.DesktopControls ->
-                                    DesktopOverlaySettings(controller, state.appearance.desktopOverlays, settings.desktop,
-                                        { save(settings.copy(desktop = it)) }) { onDetail(SettingDetail.DesktopShortcuts) }
-                                detail == SettingDetail.DesktopShortcuts ->
-                                    TerminalShortcutEditor(state.appearance.desktopOverlays.shortcuts, defaultDesktopShortcuts, terminal = false) {
-                                        val appearance = controller.state.value.appearance
-                                        controller.saveAppearance(appearance.copy(desktopOverlays = appearance.desktopOverlays.copy(shortcuts = it)))
-                                    }
-                                detail == SettingDetail.Mesa -> DriverSettings(state, controller, settings, distribution, save)
-                                detail == SettingDetail.Configuration && distribution != null -> ContainerConfigurationEditor(distribution, state, controller)
-                                active != null -> SettingsDetail(state, controller, settings, runtime, distribution, active,
-                                    homeViewportHeight, save, onDetail)
-                                else -> SectionMenu(sections, null, onSection, Modifier.fillMaxWidth())
-                            }
+                            detail == SettingDetail.Mesa -> DriverSettings(state, controller, settings, distribution, save)
+                            detail == SettingDetail.Configuration && distribution != null -> ContainerConfigurationEditor(distribution, state, controller)
+                            scope != null -> SettingsDetail(state, controller, settings, runtime, distribution, scope,
+                                homeViewportHeight, save, onDetail)
+                            else -> SectionMenu(sections, null, onSection, Modifier.fillMaxWidth())
                         }
-                        if (distribution != null && detail == null &&
-                            (active == null || active == SettingSection.Linux)) {
-                            FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (distribution.external == null) ContainerReset(distribution, state, controller)
-                                ContainerDeleteButton(distribution, state, controller)
-                            }
+                    }
+                    if (distribution != null && detail == null &&
+                        (scope == null || scope == SettingSection.Linux)) {
+                        FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (distribution.external == null) ContainerReset(distribution, state, controller)
+                            ContainerDeleteButton(distribution, state, controller)
                         }
                     }
                 }
             }
+        }
+    }
+    Row(Modifier.width(if (detail == SettingDetail.Keyboard) 1350.dp else 1130.dp)
+        .fillMaxSize().padding(start = inset, end = inset, top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
+        if (twoPane && detail != SettingDetail.Keyboard) {
+            SectionMenu(sections, active, onSection, Modifier.width(220.dp).verticalScroll(rememberScrollState()))
+        }
+        if (twoPane && detail == null) {
+            AnimatedContent(active, Modifier.weight(1f).fillMaxHeight().clipToBounds(), transitionSpec = {
+                val direction = if ((targetState?.ordinal ?: 0) >= (initialState?.ordinal ?: 0)) end else -end
+                workspacePageMotion(motion, direction, travel = .08f)
+            }, label = "Settings scope", content = { form(it) })
+        } else {
+            Box(Modifier.weight(1f)) { form(active) }
         }
     }
 }
@@ -245,22 +274,37 @@ private fun ContainerReset(distribution: Distribution, state: WorkspaceState, co
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SectionMenu(sections: List<SettingSection>, selected: SettingSection?, select: (SettingSection) -> Unit, modifier: Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (section in sections) {
-            val active = selected == section
-            Surface(onClick = { select(section) }, shape = RoundedCornerShape(17.dp),
-                color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface) {
-                Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingGlyph(section, Modifier.size(23.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(section.title, style = MaterialTheme.typography.titleSmall)
-                        Text(section.summary, style = MaterialTheme.typography.labelSmall)
+    val anchors = remember(sections) { SelectionAnchors() }
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val corner = 17.dp
+    Box(modifier.then(anchors.group())) {
+        SlidingSelection(anchors, sections.indexOf(selected), sections.size, colors.primaryContainer,
+            corner, itemColor = colors.surfaceContainerLow)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((index, section) in sections.withIndex()) {
+                val active = selected == section
+                val contentColor by animateColorAsState(
+                    if (active) colors.onPrimaryContainer else colors.onSurface,
+                    motion.fastEffectsSpec(), label = "Scope content")
+                Surface(onClick = { select(section) }, modifier = Modifier.fillMaxWidth().then(anchors.item(index))
+                    .semantics { this.selected = active }, shape = RoundedCornerShape(corner),
+                    color = Color.Transparent, contentColor = contentColor) {
+                    Row(Modifier.fillMaxWidth().padding(start = 13.dp, top = 13.dp, end = 8.dp, bottom = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        SettingGlyph(section, Modifier.size(23.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(section.title, style = MaterialTheme.typography.titleSmall)
+                            Text(section.summary, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+                            Modifier.size(16.dp).alpha(if (active) 0f else 1f))
                     }
-                    if (!active) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, Modifier.size(16.dp))
                 }
             }
         }

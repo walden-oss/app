@@ -2,8 +2,9 @@
 
 Open a container’s settings, select **Linux session**, then open
 **Container configuration**. The Launch tab previews the workspace buttons.
-Add a terminal or Wayland action, set a primary action, and drag actions to
-reorder them. The two shell buttons can be enabled independently. A saved
+Use **+ → App launcher** to add the application picker to this container.
+**Custom command** opens the terminal or Wayland command editor. Tap an
+action to rename it, open its menu to make it primary, or drag to reorder. The two shell buttons can be enabled independently. A saved
 action is used the next time it starts.
 
 Managed containers can also have an installation recipe. It runs during
@@ -59,10 +60,30 @@ Commands use an `argv` array with an absolute executable path.
 `/bin/sh` in `setup`.
 
 The `launch` object holds ordered `actions`, an optional `primaryId`,
-`showUserShell` and `showAdminShell`. Each action has an `id`, `label`,
-`kind` (`terminal` or `wayland`) and command fields. A Wayland action can
+`showUserShell` and `showAdminShell`. Each action has an `id`, `label` and `kind`.
+The `terminal` and `wayland` kinds take command fields. A Wayland action can
 request a session bus with `dbusSession`, which defaults to `true`.
 `requiresFiles` lists paths for the readiness check.
+
+A `launcher` action opens the native application picker. Choose its ID
+when authoring a manifest. The container editor generates one automatically.
+This example can go directly in `launch.actions`.
+
+```json
+{ "id": "my-apps", "label": "Applications", "kind": "launcher" }
+```
+
+The picker reads the guest user's XDG application directories and icon
+themes. User entries override system entries with the same desktop-file ID.
+It lists graphical entries with an available executable and expands
+desktop-entry field codes when building the argument list. Linked Chroot
+containers use their configured guest account to read the tree.
+
+Type an app name, desktop ID or keyword. The arrow keys select a result,
+Enter opens it and Escape closes the picker. The layout buttons switch
+between list and grid. On Android launchers that support pinning, long-press
+an entry to add a home-screen shortcut. A shortcut resolves its container,
+action and desktop entry again when opened.
 
 A desktop shell such as Noctalia can be installed by the recipe and
 started from a compositor’s configuration. Walden controls the display

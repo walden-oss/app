@@ -7,6 +7,18 @@ submits the same buffer and returns it after consumption. Acquire fences
 can be transferred on supported paths. The optional nested heap exposes
 only the whitelisted `/dev/dma_heap/system` character device in Chroot.
 
+Applications opened from the native picker connect directly to Walden's
+Wayland socket. Each xdg toplevel gets a resizable Android document task.
+The window uses the guest title and application icon in Recents. On devices
+with freeform or split-screen support, resize and arrange these windows with
+Android's window controls. Menus and other popup surfaces follow their
+parent window. Android Back dismisses a menu or requests that the guest
+close its window.
+
+A foreground service owns the Wayland servers and guest processes while
+their document tasks are open. The session notification can stop the
+running Linux applications together.
+
 Resolution choices preserve the native aspect ratio and show their pixel
 dimensions. **Display behavior** has icon buttons for automatic rotation,
 landscape and portrait. The preview and session use the same orientation.

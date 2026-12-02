@@ -238,7 +238,7 @@ std::unique_ptr<Renderer> vulkan_renderer(ANativeWindow* window, int width, int 
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_local_workspace_driver_DriverGpuProbe_renderer(JNIEnv* env, jobject)
+Java_com_w57736e_walden_driver_DriverGpuProbe_renderer(JNIEnv* env, jobject)
 {
     VkInstanceCreateInfo create{};
     create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;

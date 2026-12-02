@@ -416,7 +416,7 @@ jint argb(const VTermScreen *screen, VTermColor color) {
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_local_workspace_terminal_TerminalBuffer_create(JNIEnv *, jobject) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_create(JNIEnv *, jobject) {
     auto *state = new Terminal;
     vterm_set_utf8(state->term, 1);
     vterm_screen_enable_altscreen(state->screen, 1);
@@ -440,14 +440,14 @@ Java_local_workspace_terminal_TerminalBuffer_create(JNIEnv *, jobject) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_terminal_TerminalBuffer_destroy(JNIEnv *, jobject, jlong value) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_destroy(JNIEnv *, jobject, jlong value) {
     auto *state = handle(value);
     vterm_free(state->term);
     delete state;
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_local_workspace_terminal_TerminalBuffer_feedBytes(JNIEnv *env, jobject, jlong value, jbyteArray data, jint offset, jint size) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_feedBytes(JNIEnv *env, jobject, jlong value, jbyteArray data, jint offset, jint size) {
     auto *state = handle(value);
     if (size <= 0 || offset < 0 || offset > env->GetArrayLength(data) - size) return nullptr;
     state->input.resize(size);
@@ -459,7 +459,7 @@ Java_local_workspace_terminal_TerminalBuffer_feedBytes(JNIEnv *env, jobject, jlo
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_terminal_TerminalBuffer_applyPalette(JNIEnv *env, jobject, jlong value, jintArray colors) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_applyPalette(JNIEnv *env, jobject, jlong value, jintArray colors) {
     jint entries[19];
     if (env->GetArrayLength(colors) != std::size(entries)) return;
     env->GetIntArrayRegion(colors, 0, std::size(entries), entries);
@@ -487,13 +487,13 @@ Java_local_workspace_terminal_TerminalBuffer_applyPalette(JNIEnv *env, jobject, 
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_local_workspace_terminal_TerminalBuffer_feedState(JNIEnv *, jobject, jlong value) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_feedState(JNIEnv *, jobject, jlong value) {
     const auto &state = *handle(value);
     return state.progress | ((state.clipboardWrite || state.pendingClipboard) ? 0x1000 : 0);
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_local_workspace_terminal_TerminalBuffer_resolveViewportBackground(JNIEnv *, jobject, jlong value, jboolean infer) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_resolveViewportBackground(JNIEnv *, jobject, jlong value, jboolean infer) {
     const auto &terminal = *handle(value);
     if (terminal.dynamic_colors[1]) return static_cast<jint>(terminal.colors[1]);
     if (!infer || !terminal.alternate_screen) return 0;
@@ -526,12 +526,12 @@ Java_local_workspace_terminal_TerminalBuffer_resolveViewportBackground(JNIEnv *,
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_local_workspace_terminal_TerminalBuffer_keyboardFlags(JNIEnv *, jobject, jlong value) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_keyboardFlags(JNIEnv *, jobject, jlong value) {
     return handle(value)->keyboard().flags;
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_local_workspace_terminal_TerminalBuffer_encodeKey(JNIEnv *env, jobject, jlong value, jint key, jint cp, jint modifiers) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_encodeKey(JNIEnv *env, jobject, jlong value, jint key, jint cp, jint modifiers) {
     auto *state = handle(value);
     if (key) vterm_keyboard_key(state->term, static_cast<VTermKey>(key), static_cast<VTermModifier>(modifiers));
     else if (cp > 0) vterm_keyboard_unichar(state->term, cp, static_cast<VTermModifier>(modifiers));
@@ -539,7 +539,7 @@ Java_local_workspace_terminal_TerminalBuffer_encodeKey(JNIEnv *env, jobject, jlo
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_local_workspace_terminal_TerminalBuffer_encodeClick(JNIEnv *env, jobject, jlong value, jint row, jint column, jint modifiers) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_encodeClick(JNIEnv *env, jobject, jlong value, jint row, jint column, jint modifiers) {
     auto *state = handle(value);
     const auto mod = static_cast<VTermModifier>(modifiers);
     vterm_mouse_move(state->term, row, column, mod);
@@ -549,7 +549,7 @@ Java_local_workspace_terminal_TerminalBuffer_encodeClick(JNIEnv *env, jobject, j
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_terminal_TerminalBuffer_resizeScreen(JNIEnv *, jobject, jlong value, jint rows, jint columns) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_resizeScreen(JNIEnv *, jobject, jlong value, jint rows, jint columns) {
     auto &state = *handle(value);
     vterm_set_size(state.term, rows, columns);
     state.dirtyRows.assign(rows, true);
@@ -656,7 +656,7 @@ jbyteArray bytes(JNIEnv *env, std::string_view content) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_terminal_TerminalBuffer_render(JNIEnv *env, jobject, jlong value, jint offset, jintArray destination) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_render(JNIEnv *env, jobject, jlong value, jint offset, jintArray destination) {
     auto &state = *handle(value);
     auto frame = snapshot(state, offset);
     const auto size = env->GetArrayLength(destination);
@@ -665,7 +665,7 @@ Java_local_workspace_terminal_TerminalBuffer_render(JNIEnv *env, jobject, jlong 
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_local_workspace_terminal_TerminalBuffer_renderCanvas(JNIEnv *env, jobject, jlong value, jint offset,
+Java_com_w57736e_walden_terminal_TerminalBuffer_renderCanvas(JNIEnv *env, jobject, jlong value, jint offset,
     jintArray header, jintArray destination, jintArray damage, jboolean reset) {
     auto &state = *handle(value);
     auto frame = snapshot(state, offset);
@@ -692,12 +692,12 @@ Java_local_workspace_terminal_TerminalBuffer_renderCanvas(JNIEnv *env, jobject, 
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_terminal_TerminalBuffer_releaseCanvas(JNIEnv *, jobject, jlong value) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_releaseCanvas(JNIEnv *, jobject, jlong value) {
     handle(value)->canvas.reset();
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_local_workspace_terminal_TerminalBuffer_canvasPlacements(JNIEnv *env, jobject, jlong value, jint offset,
+Java_com_w57736e_walden_terminal_TerminalBuffer_canvasPlacements(JNIEnv *env, jobject, jlong value, jint offset,
     jfloat cellWidth, jfloat cellHeight, jintArray destination) {
     auto &state = *handle(value);
     auto frame = snapshot(state, offset);
@@ -721,7 +721,7 @@ Java_local_workspace_terminal_TerminalBuffer_canvasPlacements(JNIEnv *env, jobje
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_local_workspace_terminal_TerminalBuffer_copyCanvasBitmap(JNIEnv *env, jobject, jlong value, jint offset,
+Java_com_w57736e_walden_terminal_TerminalBuffer_copyCanvasBitmap(JNIEnv *env, jobject, jlong value, jint offset,
     jint version, jobject bitmap) {
     auto frame = snapshot(*handle(value), offset);
     const auto match = std::find_if(frame->images.begin(), frame->images.end(), [version](const auto &item) {
@@ -754,7 +754,7 @@ Java_local_workspace_terminal_TerminalBuffer_copyCanvasBitmap(JNIEnv *env, jobje
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_terminal_TerminalBuffer_publishFrame(JNIEnv *env, jobject, jlong value, jlong renderer, jint offset,
+Java_com_w57736e_walden_terminal_TerminalBuffer_publishFrame(JNIEnv *env, jobject, jlong value, jlong renderer, jint offset,
     jintArray header, jfloatArray geometry, jint width, jint height, jint focus, jint generation, jboolean cursor, jboolean ring) {
     auto frame = snapshot(*handle(value), offset);
     float coords[9];
@@ -767,14 +767,14 @@ Java_local_workspace_terminal_TerminalBuffer_publishFrame(JNIEnv *env, jobject, 
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_terminal_TerminalBuffer_setCellGeometry(JNIEnv *, jobject, jlong value, jint width, jint height) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_setCellGeometry(JNIEnv *, jobject, jlong value, jint width, jint height) {
     auto &state = *handle(value);
     state.cellWidth = std::max(1, width);
     state.cellHeight = std::max(1, height);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_local_workspace_terminal_TerminalBuffer_takeClipboardWrite(JNIEnv *env, jobject, jlong value) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_takeClipboardWrite(JNIEnv *env, jobject, jlong value) {
     auto &state = *handle(value);
     if (!state.clipboardWrite) return nullptr;
     state.clipboardWrite = false;
@@ -784,7 +784,7 @@ Java_local_workspace_terminal_TerminalBuffer_takeClipboardWrite(JNIEnv *env, job
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_local_workspace_terminal_TerminalBuffer_takeClipboardQuery(JNIEnv *, jobject, jlong value) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_takeClipboardQuery(JNIEnv *, jobject, jlong value) {
     auto &state = *handle(value);
     const int mask = state.pendingClipboard;
     state.pendingClipboard = static_cast<VTermSelectionMask>(0);
@@ -792,7 +792,7 @@ Java_local_workspace_terminal_TerminalBuffer_takeClipboardQuery(JNIEnv *, jobjec
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_local_workspace_terminal_TerminalBuffer_clipboardResponse(JNIEnv *env, jobject, jlong value, jint mask, jbyteArray input) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_clipboardResponse(JNIEnv *env, jobject, jlong value, jint mask, jbyteArray input) {
     auto &state = *handle(value);
     const size_t length = env->GetArrayLength(input);
     if (length > clipboard_limit) return nullptr;
@@ -804,7 +804,7 @@ Java_local_workspace_terminal_TerminalBuffer_clipboardResponse(JNIEnv *env, jobj
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_local_workspace_terminal_TerminalBuffer_hyperlink(JNIEnv *env, jobject, jlong value, jint offset, jint row, jint column) {
+Java_com_w57736e_walden_terminal_TerminalBuffer_hyperlink(JNIEnv *env, jobject, jlong value, jint offset, jint row, jint column) {
     const auto &state = *handle(value);
     auto frame = snapshot(*handle(value), offset);
     const int rows = frame->header[3], columns = frame->header[4];

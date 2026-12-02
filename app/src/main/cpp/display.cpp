@@ -183,7 +183,7 @@ public:
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_local_workspace_display_NativeDisplay_run(JNIEnv* env, jobject, jobject surface, jint path,
+Java_com_w57736e_walden_display_NativeDisplay_run(JNIEnv* env, jobject, jobject surface, jint path,
                                                 jint width, jint height, jint hz, jint cap,
                                                 jint count, jboolean acquire, jint seconds, jint statistics,
                                                 jobject callback, jlong token)
@@ -245,13 +245,13 @@ Java_local_workspace_display_NativeDisplay_run(JNIEnv* env, jobject, jobject sur
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_local_workspace_display_NativeDisplay_begin(JNIEnv*, jobject)
+Java_com_w57736e_walden_display_NativeDisplay_begin(JNIEnv*, jobject)
 {
     return ++epoch;
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_display_NativeDisplay_stop(JNIEnv*, jobject, jlong token)
+Java_com_w57736e_walden_display_NativeDisplay_stop(JNIEnv*, jobject, jlong token)
 {
     epoch.compare_exchange_strong(token, token + 1);
 }

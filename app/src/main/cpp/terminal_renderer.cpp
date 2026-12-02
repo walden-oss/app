@@ -633,7 +633,7 @@ void submit(JNIEnv *, jlong handle, std::shared_ptr<const Frame> frame, const Vi
 using namespace walden::terminal;
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_local_workspace_terminal_TerminalGpuSurface_attach(JNIEnv *env, jobject, jobject surface, jobject font, jint w, jint h) {
+Java_com_w57736e_walden_terminal_TerminalGpuSurface_attach(JNIEnv *env, jobject, jobject surface, jobject font, jint w, jint h) {
     auto host = std::make_unique<Renderer>();
     host->window = ANativeWindow_fromSurface(env, surface);
     if (!host->window) return 0;
@@ -646,7 +646,7 @@ Java_local_workspace_terminal_TerminalGpuSurface_attach(JNIEnv *env, jobject, jo
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_terminal_TerminalGpuSurface_resize(JNIEnv *, jobject, jlong value, jint w, jint h) {
+Java_com_w57736e_walden_terminal_TerminalGpuSurface_resize(JNIEnv *, jobject, jlong value, jint w, jint h) {
     auto *host = rendererAt(value);
     std::lock_guard lock(host->mutex);
     if (host->width == w && host->height == h) return;
@@ -659,12 +659,12 @@ Java_local_workspace_terminal_TerminalGpuSurface_resize(JNIEnv *, jobject, jlong
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_local_workspace_terminal_TerminalGpuSurface_readyAt(JNIEnv *, jobject, jlong value) {
+Java_com_w57736e_walden_terminal_TerminalGpuSurface_readyAt(JNIEnv *, jobject, jlong value) {
     return rendererAt(value)->readyAt.load(std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_terminal_TerminalGpuSurface_detach(JNIEnv *, jobject, jlong value) {
+Java_com_w57736e_walden_terminal_TerminalGpuSurface_detach(JNIEnv *, jobject, jlong value) {
     std::unique_ptr<Renderer> host(rendererAt(value));
     {
         std::lock_guard lock(host->mutex);

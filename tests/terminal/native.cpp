@@ -83,10 +83,10 @@ static void runChecks(Terminal &term) {
 }
 
 static void checkAlternateScreenResize() {
-    const auto id = Java_local_workspace_terminal_TerminalBuffer_create(nullptr, nullptr);
+    const auto id = Java_com_w57736e_walden_terminal_TerminalBuffer_create(nullptr, nullptr);
     auto &term = *handle(id);
     const auto resize = [id](int rows, int cols) {
-        Java_local_workspace_terminal_TerminalBuffer_resizeScreen(nullptr, nullptr, id, rows, cols);
+        Java_com_w57736e_walden_terminal_TerminalBuffer_resizeScreen(nullptr, nullptr, id, rows, cols);
     };
     resize(4, 8);
     feed(term, "\033[44mM\033[0m\033[?1049h\033[48;2;132;175;82m\033[2J");
@@ -117,13 +117,13 @@ static void checkAlternateScreenResize() {
     for (const auto &row : term.history)
         assert(row.cells[0].chars[0] == 'M');
 
-    Java_local_workspace_terminal_TerminalBuffer_destroy(nullptr, nullptr, id);
+    Java_com_w57736e_walden_terminal_TerminalBuffer_destroy(nullptr, nullptr, id);
 }
 
 static void checkScrollbackReuse() {
-    const auto id = Java_local_workspace_terminal_TerminalBuffer_create(nullptr, nullptr);
+    const auto id = Java_com_w57736e_walden_terminal_TerminalBuffer_create(nullptr, nullptr);
     auto &term = *handle(id);
-    Java_local_workspace_terminal_TerminalBuffer_resizeScreen(nullptr, nullptr, id, 4, 12);
+    Java_com_w57736e_walden_terminal_TerminalBuffer_resizeScreen(nullptr, nullptr, id, 4, 12);
     for (int i = 0; i < 12; ++i) feed(term, "history\r\n");
     auto before = snapshot(term, 4);
     auto after = snapshot(term, 3);
@@ -133,13 +133,13 @@ static void checkScrollbackReuse() {
     ++term.paletteRevision;
     ++term.revision;
     assert(snapshot(term, 3)->rows[0] != after->rows[0]);
-    Java_local_workspace_terminal_TerminalBuffer_destroy(nullptr, nullptr, id);
+    Java_com_w57736e_walden_terminal_TerminalBuffer_destroy(nullptr, nullptr, id);
 }
 
 static void benchmark(Terminal &term) {
     using Clock = std::chrono::steady_clock;
     constexpr int rows = 80, columns = 240, frames = 600;
-    Java_local_workspace_terminal_TerminalBuffer_resizeScreen(nullptr, nullptr, reinterpret_cast<intptr_t>(&term), rows, columns);
+    Java_com_w57736e_walden_terminal_TerminalBuffer_resizeScreen(nullptr, nullptr, reinterpret_cast<intptr_t>(&term), rows, columns);
     std::vector<long long> full, dirty;
     int checksum = 0;
     std::vector<Cell> previous(rows * columns);
@@ -170,10 +170,10 @@ static void benchmark(Terminal &term) {
 int main() {
     checkAlternateScreenResize();
     checkScrollbackReuse();
-    const auto id = Java_local_workspace_terminal_TerminalBuffer_create(nullptr, nullptr);
+    const auto id = Java_com_w57736e_walden_terminal_TerminalBuffer_create(nullptr, nullptr);
     auto &term = *handle(id);
     runChecks(term);
     benchmark(term);
-    Java_local_workspace_terminal_TerminalBuffer_destroy(nullptr, nullptr, id);
+    Java_com_w57736e_walden_terminal_TerminalBuffer_destroy(nullptr, nullptr, id);
     std::cout << "Native terminal protocol checks passed\n";
 }

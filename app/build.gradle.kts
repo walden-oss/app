@@ -16,7 +16,7 @@ abstract class BuildWorkspaceNative : Exec() {
 }
 
 android {
-    namespace = "local.workspace"
+    namespace = "com.w57736e.walden"
     compileSdk = 37
     ndkVersion = ndkRevision
 

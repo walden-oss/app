@@ -189,7 +189,7 @@ jobject active_owner = nullptr;
 using namespace walden::wayland;
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobject surface, jstring socket_path,
+Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jobject surface, jstring socket_path,
     jstring ahb_path, jint width, jint height, jint view_width, jint view_height, jint hz, jint cap, jint buffers,
     jboolean acquire, jboolean fullscreen,
     jstring keymap, jint stats_seconds, jint guest_uid, jint graphics_options)
@@ -270,7 +270,7 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_display_DesktopSurface_vsync(JNIEnv* env, jobject self, jlong sequence, jlong frame_time,
+Java_com_w57736e_walden_display_DesktopSurface_vsync(JNIEnv* env, jobject self, jlong sequence, jlong frame_time,
     jlong vsync_id, jlong deadline) {
     std::lock_guard lock(active_mutex);
     if (active && env->IsSameObject(self, active_owner)) {
@@ -284,7 +284,7 @@ Java_local_workspace_display_DesktopSurface_vsync(JNIEnv* env, jobject self, jlo
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_display_DesktopSurface_collectFrameStats(JNIEnv* env, jobject self,
+Java_com_w57736e_walden_display_DesktopSurface_collectFrameStats(JNIEnv* env, jobject self,
     jboolean enabled, jboolean track_low) {
     std::lock_guard lock(active_mutex);
     if (active && env->IsSameObject(self, active_owner))
@@ -292,7 +292,7 @@ Java_local_workspace_display_DesktopSurface_collectFrameStats(JNIEnv* env, jobje
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_display_DesktopSurface_updateOutput(JNIEnv* env, jobject self, jobject surface,
+Java_com_w57736e_walden_display_DesktopSurface_updateOutput(JNIEnv* env, jobject self, jobject surface,
     jint width, jint height, jint view_width, jint view_height)
 {
     std::future<void> cleared;
@@ -312,7 +312,7 @@ Java_local_workspace_display_DesktopSurface_updateOutput(JNIEnv* env, jobject se
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_local_workspace_display_DesktopSurface_event(JNIEnv* env, jobject self, jint type, jint action, jint code,
+Java_com_w57736e_walden_display_DesktopSurface_event(JNIEnv* env, jobject self, jint type, jint action, jint code,
     jdouble x, jdouble y)
 {
     std::lock_guard lock(active_mutex);
@@ -321,7 +321,7 @@ Java_local_workspace_display_DesktopSurface_event(JNIEnv* env, jobject self, jin
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_local_workspace_display_DesktopSurface_editText(JNIEnv* env, jobject self, jbyteArray utf8, jboolean preedit) {
+Java_com_w57736e_walden_display_DesktopSurface_editText(JNIEnv* env, jobject self, jbyteArray utf8, jboolean preedit) {
     std::lock_guard lock(active_mutex);
     if (!active || !env->IsSameObject(self, active_owner) || !active->accepts_text) return JNI_FALSE;
     const auto length = env->GetArrayLength(utf8);

@@ -16,9 +16,32 @@ require 'guest identity' id
 require 'root filesystem accounting' df -P /
 require 'process executable' test -L /proc/self/exe
 require 'directory descriptors' test -d /dev/fd
+require 'full character device' test -c /dev/full
+if printf 'test' 2>/dev/null >/dev/full; then
+    printf '%s\n' '/dev/full accepted a write' >&2
+    exit 1
+fi
 require 'no Android mounts' sh -c 'test ! -e /dev/block && test ! -e /system && test ! -e /vendor'
 require 'no host filesystem mount' test ! -e /host-rootfs
 require 'no Termux executable directory' test ! -e /data/data/com.termux/files/usr/bin
+
+# Set this to the expected device set when checking the Chroot allowlist.
+case ${WALDEN_EXPECT_DMA_HEAP:-} in
+    off) require 'DMA heap hidden' test ! -e /dev/dma_heap ;;
+    system|uncached)
+        require 'system DMA heap' test -c /dev/dma_heap/system
+        if [ "$WALDEN_EXPECT_DMA_HEAP" = uncached ]; then
+            require 'uncached DMA heap' test -c /dev/dma_heap/system-uncached
+        else
+            require 'uncached DMA heap hidden' test ! -e /dev/dma_heap/system-uncached
+        fi
+        for node in /dev/dma_heap/*; do
+            case $node in /dev/dma_heap/system|/dev/dma_heap/system-uncached) ;; *) exit 1 ;; esac
+        done
+        ;;
+    '') ;;
+    *) printf '%s\n' 'Invalid WALDEN_EXPECT_DMA_HEAP value' >&2; exit 1 ;;
+esac
 
 name=$(mktemp -d /var/tmp/walden-fhs.XXXXXX)
 trap 'rm -rf "$name"' EXIT HUP INT TERM

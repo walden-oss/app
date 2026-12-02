@@ -78,7 +78,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -103,7 +102,6 @@ import local.workspace.model.Distribution
 import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
 import local.workspace.model.TouchMode
-import local.workspace.model.DesktopOrientation
 import local.workspace.model.DesktopPresentation
 import local.workspace.model.PointerAxes
 import local.workspace.model.StatisticsPreferences
@@ -436,15 +434,8 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
             save(settings.copy(desktop = settings.desktop.copy(pictureInPicture = it)))
         }
         Text(tr(R.string.text_screen_orientation), style = MaterialTheme.typography.titleSmall)
-        ChoiceGroup(DesktopOrientation.entries, settings.desktop.orientation, {
+        OrientationChoices(settings.desktop.orientation) {
             save(settings.copy(desktop = settings.desktop.copy(orientation = it)))
-        }) { orientation ->
-            val glyph = when (orientation) {
-                DesktopOrientation.Auto -> R.drawable.ic_orientation_auto
-                DesktopOrientation.Landscape -> R.drawable.ic_orientation_landscape
-                DesktopOrientation.Portrait -> R.drawable.ic_orientation_portrait
-            }
-            Icon(painterResource(glyph), orientation.label, Modifier.size(22.dp))
         }
         SettingAction(tr(R.string.text_buffers_and_display_mode),
             if (settings.frameCapHz == 0) tr(R.string.text_follow_refresh_rate) else tr(R.string.text_cap_1_hz, settings.frameCapHz),
@@ -581,14 +572,7 @@ private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: 
         SettingAction(tr(R.string.terminal_shortcuts_title), tr(R.string.terminal_shortcuts_summary), onClick = terminalShortcuts)
     }
     SettingsPanel(tr(R.string.text_touch_mode)) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val choose: (TouchMode) -> Unit = { save(settings.copy(touch = it)) }
-            if (maxWidth < 420.dp) {
-                CatalogSelect("", settings.touch, TouchMode.entries, { it.label }, choose)
-            } else {
-                ChoiceGroup(TouchMode.entries, settings.touch, choose) { Text(it.label) }
-            }
-        }
+        TouchChoices(settings.touch, { save(settings.copy(touch = it)) })
         Text(when (settings.touch) {
             TouchMode.Direct -> tr(R.string.text_send_multitouch_events_directly_to_the_linux_desktop)
             TouchMode.Pointer -> tr(R.string.text_touch_sets_the_pointer_position_tap_to_click_hold_to_drag_and_scr)

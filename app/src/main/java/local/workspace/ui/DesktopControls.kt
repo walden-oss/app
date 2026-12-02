@@ -1,5 +1,9 @@
 package local.workspace.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -42,9 +46,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FilledTonalToggleButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,20 +64,25 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
 import local.workspace.R
 import local.workspace.display.DesktopInputPort
+import local.workspace.model.DesktopOrientation
 import local.workspace.model.DesktopPreferences
 import local.workspace.model.StatisticsMetric
 import local.workspace.model.OverlayPlacement
 import local.workspace.model.StatisticsPreferences
 import local.workspace.model.TerminalShortcutPreferences
+import local.workspace.model.TouchMode
+import local.workspace.runtime.DesktopSession
 import local.workspace.terminal.TerminalTouchKeys
 import local.workspace.terminal.barHeight
 import local.workspace.terminal.keyHeight
@@ -108,6 +120,11 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
     toggleShortcuts: () -> Unit,
     statistics: StatisticsPreferences,
     setStatistics: (StatisticsPreferences) -> Unit,
+    session: DesktopSession,
+    orientation: DesktopOrientation,
+    setOrientation: (DesktopOrientation) -> Unit,
+    touch: TouchMode,
+    setTouch: (TouchMode) -> Unit,
     close: () -> Unit,
     initialInsets: WindowInsets? = null,
 ) {
@@ -160,12 +177,18 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
                             expand(false)
                             input.toggleIme?.invoke(true)
                         }, modifier = Modifier.weight(1f), contentPadding = padding) {
-                            Text(tr(R.string.workspace_soft_keyboard), style = MaterialTheme.typography.labelMedium)
+                            SidebarButtonLabel(DesktopGlyph.Keyboard, tr(R.string.workspace_soft_keyboard))
                         }
                         FilledTonalToggleButton(checked = showShortcuts, onCheckedChange = { toggleShortcuts() },
                             enabled = options.toolbarEnabled, modifier = Modifier.weight(1f), contentPadding = padding) {
-                            Text(tr(R.string.desktop_virtual_keyboard), style = MaterialTheme.typography.labelMedium)
+                            SidebarButtonLabel(DesktopGlyph.Shortcuts, tr(R.string.desktop_shortcuts_action))
                         }
+                    }
+                    Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ControlGroupLabel(tr(R.string.text_screen_orientation), orientation.label)
+                        OrientationChoices(orientation, setOrientation)
+                        TouchChoices(touch, setTouch, compact = true)
+                        DesktopMediaToggles(session)
                     }
                     DesktopSidebarToggle(tr(R.string.stats_overlay), statistics.enabled, { enabled ->
                         editStats = false
@@ -194,6 +217,68 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SidebarButtonLabel(glyph: DesktopGlyph, label: String) {
+    DesktopIcon(glyph, Modifier.size(17.dp))
+    Text(label, Modifier.padding(start = 5.dp), style = MaterialTheme.typography.labelMedium,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun DesktopMediaToggles(session: DesktopSession) {
+    val context = LocalContext.current
+    val media by session.media.collectAsState()
+    fun has(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    var microphoneAllowed by remember { mutableStateOf(has(Manifest.permission.RECORD_AUDIO)) }
+    var cameraAllowed by remember { mutableStateOf(has(Manifest.permission.CAMERA)) }
+    var denied by remember { mutableStateOf<Int?>(null) }
+    val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        microphoneAllowed = granted
+        session.setMicrophone(granted)
+        denied = if (granted) null else R.string.text_microphone_permission_denied
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        cameraAllowed = granted
+        session.setCamera(granted)
+        denied = if (granted) null else R.string.text_camera_permission_denied
+    }
+    ControlGroupLabel(tr(R.string.text_audio_and_camera))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        MediaIconToggle(DesktopGlyph.Speaker, tr(R.string.text_speakers), media.speaker, session.hasDevices) {
+            session.setSpeaker(it)
+        }
+        MediaIconToggle(DesktopGlyph.Microphone, tr(R.string.text_microphone), media.microphone && microphoneAllowed,
+            session.hasDevices) { enabled ->
+            denied = null
+            if (enabled && !has(Manifest.permission.RECORD_AUDIO)) microphone.launch(Manifest.permission.RECORD_AUDIO)
+            else {
+                microphoneAllowed = has(Manifest.permission.RECORD_AUDIO)
+                session.setMicrophone(enabled)
+            }
+        }
+        MediaIconToggle(DesktopGlyph.Camera, tr(R.string.text_camera), media.camera && cameraAllowed,
+            session.hasDevices) { enabled ->
+            denied = null
+            if (enabled && !has(Manifest.permission.CAMERA)) camera.launch(Manifest.permission.CAMERA)
+            else {
+                cameraAllowed = has(Manifest.permission.CAMERA)
+                session.setCamera(enabled)
+            }
+        }
+    }
+    denied?.let { Text(tr(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MediaIconToggle(glyph: DesktopGlyph, label: String, checked: Boolean, enabled: Boolean,
+    change: (Boolean) -> Unit) {
+    FilledTonalIconToggleButton(checked, change, modifier = Modifier.size(48.dp).semantics { contentDescription = label },
+        enabled = enabled, shapes = IconButtonDefaults.toggleableShapes()) {
+        DesktopIcon(glyph, Modifier.size(20.dp))
     }
 }
 

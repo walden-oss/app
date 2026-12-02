@@ -322,7 +322,7 @@
     <string name="workspace_check_chroot">Chroot 隔离</string>
     <string name="workspace_check_chroot_detail">通过系统 root 管理器授权，并确认启动器已进入隔离环境。</string>
     <string name="workspace_check_probe_exit">预检以状态码 %1$d 退出。</string>
-    <string name="desktop_virtual_keyboard">虚拟键盘</string>
+    <string name="desktop_shortcuts_action">快捷键</string>
     <string name="desktop_snap_to_edge">吸附屏幕边缘</string>
     <string name="terminal_avoid_cutout">全屏终端文字避开屏幕开孔</string>
     <string name="linux_runtime_packages">依赖软件包</string>

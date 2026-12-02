@@ -101,10 +101,7 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, aut
         }
     }
     SettingsPanel(tr(R.string.text_audio_and_camera)) {
-        Text(tr(R.string.text_speakers), style = MaterialTheme.typography.titleSmall)
-        ChoiceGroup(SpeakerMode.entries, preferences.speaker, { save(preferences.copy(speaker = it)) }) {
-            Text(it.label)
-        }
+        SpeakerChoices(preferences.speaker) { save(preferences.copy(speaker = it)) }
         if (preferences.speaker == SpeakerMode.Auto) {
             Text(tr(R.string.text_auto_enables_playback_in_chroot_proot_can_be_enabled_manually),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

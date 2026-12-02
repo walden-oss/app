@@ -323,7 +323,7 @@
     <string name="workspace_check_chroot">Chroot isolation</string>
     <string name="workspace_check_chroot_detail">Waits for the system root manager and verifies that the launcher entered the isolated guest.</string>
     <string name="workspace_check_probe_exit">Preflight exited with status %1$d.</string>
-    <string name="desktop_virtual_keyboard">Virtual keyboard</string>
+    <string name="desktop_shortcuts_action">Shortcuts</string>
     <string name="desktop_snap_to_edge">Snap to screen edges</string>
     <string name="terminal_avoid_cutout">Keep fullscreen text clear of the display cutout</string>
     <string name="linux_runtime_packages">Runtime packages</string>

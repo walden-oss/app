@@ -124,6 +124,7 @@ import local.workspace.model.DesktopOverlayMemory
 import local.workspace.model.DisplayPath
 import local.workspace.model.Distribution
 import local.workspace.model.StatisticsMetric
+import local.workspace.model.StatisticsPreferences
 import local.workspace.model.TerminalShortcutPreferences
 import local.workspace.model.corner
 import local.workspace.model.placement
@@ -227,12 +228,14 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             }
         }
         val visibleOutput = current.settings.display != DisplayPath.Headless
+        var orientation by remember(current) { mutableStateOf(options.orientation) }
+        var touch by remember(current) { mutableStateOf(current.settings.touch) }
         val readings = remember(current) { mutableStateOf<FrameSample?>(null) }
         var stats by remember(current) { mutableStateOf(options.statistics.copy(
             enabled = overlays.statisticsVisible ?: options.statistics.enabled,
             placementOverride = overlays.statistics ?: options.statistics.placementOverride,
         )) }
-        val changeStats: (local.workspace.model.StatisticsPreferences) -> Unit = { next ->
+        val changeStats: (StatisticsPreferences) -> Unit = { next ->
             if (stats.enabled != next.enabled) readings.value = null
             updateOverlays(overlays.copy(
                 statisticsVisible = if (stats.enabled != next.enabled) next.enabled else overlays.statisticsVisible,
@@ -251,7 +254,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             }
         }
         val activity = LocalContext.current as? ComponentActivity
-        val dimensions = desktopGeometry(current.settings).resolve(current.settings)
+        val dimensions = desktopGeometry(current.settings, orientation).resolve(current.settings)
         var inPictureInPicture by remember(activity) { mutableStateOf(activity?.isInPictureInPictureMode == true) }
         DisposableEffect(activity, current, dimensions) {
             val listener = androidx.core.util.Consumer<androidx.core.app.PictureInPictureModeChangedInfo> {
@@ -303,7 +306,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         }
         val collectStats = stats.enabled && visibleOutput && !inPictureInPicture
         Box(Modifier.fillMaxSize()) {
-            DesktopOutput(current, input, { expandControls(!controlsOpen) }, collectStats = collectStats,
+            DesktopOutput(current, input, { expandControls(!controlsOpen) }, orientation, touch, collectStats = collectStats,
                 trackLow = StatisticsMetric.Low in stats,
                 onStats = { readings.value = FrameSample.append(readings.value, it, StatisticsMetric.Graph in stats) }, onReady = {
                 controller.startDesktop(current)
@@ -346,7 +349,8 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                             showDesktopShortcuts, {
                                 updateOverlays(overlays.copy(shortcutsVisible = !showDesktopShortcuts))
                                 if (showDesktopShortcuts) input.clearModifiers()
-                            }, stats, changeStats, close, initialInsets = safeStart.takeIf { overlays.handle == null })
+                            }, stats, changeStats, current, orientation, { orientation = it }, touch, { touch = it }, close,
+                            initialInsets = safeStart.takeIf { overlays.handle == null })
                     }
                 }
             }

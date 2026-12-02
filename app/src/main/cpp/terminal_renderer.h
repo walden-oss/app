@@ -16,6 +16,8 @@ struct Frame {
     std::array<int, frameHeader> header;
     std::vector<std::shared_ptr<const std::vector<Cell>>> rows;
     std::vector<Placement> images;
+    std::vector<uint64_t> historyIds;
+    uint64_t paletteRevision = 0;
 };
 
 struct Viewport {

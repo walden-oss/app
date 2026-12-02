@@ -124,6 +124,21 @@ struct ImageTexture {
     GLuint texture;
 };
 
+using GlyphBatches = std::array<std::array<std::vector<Vertex>, 2>, maxAtlasPages>;
+
+struct GridStyle {
+    float left, top, cellWidth, lineHeight, stroke;
+    int background, foreground, cursorColor;
+    bool operator==(const GridStyle &) const = default;
+};
+
+struct CachedRow {
+    std::shared_ptr<const std::vector<Cell>> cells;
+    int cursor = -1, cursorShape = 0;
+    std::vector<Vertex> solids, lines;
+    GlyphBatches glyphs;
+};
+
 class Painter {
 public:
     explicit Painter(JNIEnv *env, jobject rasterizer) : env(env), rasterizer(rasterizer) {}
@@ -150,7 +165,9 @@ private:
     std::unordered_map<const Image *, ImageTexture> textures;
     std::vector<Vertex> solids;
     std::vector<Vertex> lines;
-    std::array<std::array<std::vector<Vertex>, 2>, maxAtlasPages> glyphBatches;
+    GlyphBatches glyphBatches;
+    GridStyle gridStyle{};
+    std::vector<CachedRow> rowGeometry;
 };
 
 bool Painter::init() {
@@ -227,6 +244,7 @@ void Painter::resetGlyphs() {
     for (auto &atlas : atlases) glDeleteTextures(1, &atlas.texture);
     glyphs.clear();
     atlases.clear();
+    rowGeometry.clear();
     fullAtlas = false;
 }
 
@@ -368,38 +386,58 @@ void Painter::grid(const Frame &frame, const Viewport &view, int width, int heig
     glScissor(left, bottom, std::max(0, std::min(width, static_cast<int>(std::ceil(view.right))) - left),
         std::max(0, height - std::max(0, static_cast<int>(view.top)) - bottom));
     drawImages(frame, view, -1);
+    const GridStyle style{view.left, view.top, view.cellWidth, view.lineHeight, view.stroke, h[8], h[7], h[9]};
+    const bool restyle = style != gridStyle;
+    gridStyle = style;
+    rowGeometry.resize(rows);
+    const auto append = [](auto& batch, const auto& row) { batch.insert(batch.end(), row.begin(), row.end()); };
     for (int row = 0; row < rows; ++row) {
-        const float y = view.top + row * view.lineHeight;
-        for (int column = 0; column < columns; ++column) {
-            const auto &c = cell(row, column);
-            if (column && c[0] == -1 && cell(row, column - 1)[9] > 1) continue;
-            const float x = view.left + column * view.cellWidth;
-            const float span = view.cellWidth * std::clamp(c[9], 1, 2);
-            const bool cursor = view.cursor && h[0] == row && cursorColumn == column;
-            const bool block = cursor && h[5] == 1;
-            const auto bg = color(c[7]);
-            const auto fg = block ? bg : color(c[6]);
-            const auto background = block ? static_cast<uint32_t>(h[9]) : bg;
-            if (background != static_cast<uint32_t>(h[8]))
-                quad(solids, {x, y, span, view.lineHeight}, {}, background);
-            if (c[0] > 32 && !(c[8] & 16)) {
-                const auto marks = glyph(c);
-                if (marks.page >= 0)
-                    quad(glyphBatches[marks.page][marks.colored], {x, y, span, view.lineHeight}, marks.coords, fg);
-            }
-            if (!(c[8] & 16)) {
-                const float stroke = std::max(1.f, view.stroke * .5f);
-                const int style = c[8] >> 5 & 7;
-                if (style || c[11])
-                    underline(lines, style ? style : 1, x, y, span, view.lineHeight, stroke, c[10] > 1 || c[10] < 0 ? color(c[10]) : fg);
-                if (c[8] & 8) quad(lines, {x, y + view.lineHeight * .49f, span, stroke}, {}, fg);
-            }
-            if (cursor && !block) {
-                const Rect shape = h[5] == 2 ? Rect{x, y + view.lineHeight - view.stroke, span, view.stroke}
-                    : Rect{x, y, view.stroke, view.lineHeight};
-                quad(lines, shape, {}, h[9]);
+        auto& cached = rowGeometry[row];
+        const int rowCursor = view.cursor && h[0] == row ? cursorColumn : -1;
+        const int shape = rowCursor < 0 ? 0 : h[5];
+        if (restyle || cached.cells != frame.rows[row] || cached.cursor != rowCursor || cached.cursorShape != shape) {
+            cached.cells = frame.rows[row];
+            cached.cursor = rowCursor;
+            cached.cursorShape = shape;
+            cached.solids.clear();
+            cached.lines.clear();
+            for (auto& page : cached.glyphs) for (auto& batch : page) batch.clear();
+            const float y = view.top + row * view.lineHeight;
+            for (int column = 0; column < columns; ++column) {
+                const auto &c = cell(row, column);
+                if (column && c[0] == -1 && cell(row, column - 1)[9] > 1) continue;
+                const float x = view.left + column * view.cellWidth;
+                const float span = view.cellWidth * std::clamp(c[9], 1, 2);
+                const bool cursor = rowCursor == column;
+                const bool block = cursor && h[5] == 1;
+                const auto bg = color(c[7]);
+                const auto fg = block ? bg : color(c[6]);
+                const auto background = block ? static_cast<uint32_t>(h[9]) : bg;
+                if (background != static_cast<uint32_t>(h[8]))
+                    quad(cached.solids, {x, y, span, view.lineHeight}, {}, background);
+                if (c[0] > 32 && !(c[8] & 16)) {
+                    const auto marks = glyph(c);
+                    if (marks.page >= 0)
+                        quad(cached.glyphs[marks.page][marks.colored], {x, y, span, view.lineHeight}, marks.coords, fg);
+                }
+                if (!(c[8] & 16)) {
+                    const float stroke = std::max(1.f, view.stroke * .5f);
+                    const int style = c[8] >> 5 & 7;
+                    if (style || c[11])
+                        underline(lines, style ? style : 1, x, y, span, view.lineHeight, stroke, c[10] > 1 || c[10] < 0 ? color(c[10]) : fg);
+                    if (c[8] & 8) quad(cached.lines, {x, y + view.lineHeight * .49f, span, stroke}, {}, fg);
+                }
+                if (cursor && !block) {
+                    const Rect shape = h[5] == 2 ? Rect{x, y + view.lineHeight - view.stroke, span, view.stroke}
+                        : Rect{x, y, view.stroke, view.lineHeight};
+                    quad(cached.lines, shape, {}, h[9]);
+                }
             }
         }
+        append(solids, cached.solids);
+        append(lines, cached.lines);
+        for (size_t page = 0; page < atlases.size(); ++page)
+            for (size_t kind = 0; kind < 2; ++kind) append(glyphBatches[page][kind], cached.glyphs[page][kind]);
     }
     drawBatch(0, 0, solids);
     drawImages(frame, view, 0);

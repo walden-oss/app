@@ -41,10 +41,16 @@ struct CanvasReadState {
     std::vector<jint> placements;
 };
 
+struct HistoryLine {
+    uint64_t id;
+    std::vector<VTermScreenCell> cells;
+};
+
 struct Terminal {
     VTerm *term = vterm_new(rows, columns);
     VTermScreen *screen = vterm_obtain_screen(term);
-    std::deque<std::vector<VTermScreenCell>> history;
+    std::deque<HistoryLine> history;
+    uint64_t nextHistoryId = 0, paletteRevision = 0;
     std::string output;
     std::vector<jbyte> input;
     KeyboardMode primary_keyboard;
@@ -89,7 +95,7 @@ int push_line(int cols, const VTermScreenCell *cells, void *user) {
     ++terminal.line_serial;
     if (history.size() == history_limit) history.pop_front();
     terminal.graphics.prune(terminal.line_serial - static_cast<int>(history.size()));
-    history.emplace_back(cells, cells + cols);
+    history.emplace_back(HistoryLine{++terminal.nextHistoryId, {cells, cells + cols}});
     return 1;
 }
 
@@ -98,7 +104,7 @@ int pop_line(int cols, VTermScreenCell *cells, void *user) {
     auto &history = terminal.history;
     if (history.empty()) return 0;
     --terminal.line_serial;
-    auto &line = history.back();
+    auto &line = history.back().cells;
     int count = std::min(cols, static_cast<int>(line.size()));
     std::copy_n(line.begin(), count, cells);
     for (int col = count; col < cols; ++col) {
@@ -463,6 +469,7 @@ Java_local_workspace_terminal_TerminalBuffer_applyPalette(JNIEnv *env, jobject, 
         if (!terminal.dynamic_colors[index]) terminal.colors[index] = entries[index];
     }
     ++terminal.revision;
+    ++terminal.paletteRevision;
     std::fill(terminal.dirtyRows.begin(), terminal.dirtyRows.end(), true);
     auto *state = vterm_obtain_state(terminal.term);
     auto rgb = [](uint32_t color) {
@@ -580,6 +587,13 @@ std::shared_ptr<const Frame> snapshot(Terminal &state, int offset) {
         static_cast<int>(state.colors[2]), state.alternate_screen, state.line_serial};
     frame->rows.resize(rows);
     state.liveRows.resize(rows);
+    const auto& previous = state.published;
+    const int position = state.line_serial - offset;
+    const bool reuseHistory = previous && previous->header[4] == columns &&
+        previous->paletteRevision == state.paletteRevision;
+    const int previousPosition = reuseHistory ? previous->header[11] - state.publishedOffset : 0;
+    if (offset > 0) frame->historyIds.resize(rows);
+    frame->paletteRevision = state.paletteRevision;
     for (int row = 0; row < rows; ++row) {
         const int absolute = history + row - offset;
 
@@ -597,7 +611,15 @@ std::shared_ptr<const Frame> snapshot(Terminal &state, int offset) {
             }
             frame->rows[row] = state.liveRows[live];
         } else {
-            const auto &line = state.history[absolute];
+            const auto &historyLine = state.history[absolute];
+            frame->historyIds[row] = historyLine.id;
+            const int previousRow = position + row - previousPosition;
+            if (reuseHistory && previousRow >= 0 && previousRow < static_cast<int>(previous->historyIds.size()) &&
+                previous->historyIds[previousRow] == historyLine.id) {
+                frame->rows[row] = previous->rows[previousRow];
+                continue;
+            }
+            const auto& line = historyLine.cells;
             VTermScreenCell empty{};
             empty.fg.type = VTERM_COLOR_DEFAULT_FG;
             empty.bg.type = VTERM_COLOR_DEFAULT_BG;

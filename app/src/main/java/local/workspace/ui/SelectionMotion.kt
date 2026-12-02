@@ -18,6 +18,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import kotlin.math.abs
 import kotlin.math.floor
 
 /** The anchors are measured in the scrolling group's coordinates, independent of its viewport. */
@@ -51,22 +52,28 @@ internal fun BoxScope.SlidingSelection(
     color: Color,
     corner: Dp,
     itemColor: Color = Color.Transparent,
-    itemCorner: (Int) -> Dp = { corner },
+    itemCorner: Dp = corner,
+    replaceItemBackground: Boolean = false,
 ) {
     val motion = MaterialTheme.motionScheme
     val position = animateFloatAsState(selected.coerceAtLeast(0).toFloat(), motion.fastSpatialSpec(), label = "Selection position")
     val opacity = animateFloatAsState(if (selected >= 0) 1f else 0f, motion.fastEffectsSpec(), label = "Selection visibility")
     Canvas(Modifier.matchParentSize()) {
+        if (count == 0) return@Canvas
+        val selectedPosition = position.value.coerceIn(0f, (count - 1).toFloat())
+        val highlightAlpha = opacity.value.coerceIn(0f, 1f)
         for (index in 0 until count) {
             val item = anchors.items[index] ?: continue
-            drawRoundRect(itemColor, item.topLeft, item.size, CornerRadius(itemCorner(index).toPx()))
+            val coverage = if (replaceItemBackground) (1f - abs(index - selectedPosition)).coerceIn(0f, 1f) else 0f
+            val alpha = 1f - highlightAlpha * coverage
+            if (alpha > 0f) drawRoundRect(itemColor, item.topLeft, item.size, CornerRadius(itemCorner.toPx()), alpha = alpha)
         }
-        if (opacity.value <= 0f || count == 0) return@Canvas
-        val index = position.value.coerceIn(0f, (count - 1).toFloat())
+        if (highlightAlpha <= 0f) return@Canvas
+        val index = selectedPosition
         val first = floor(index).toInt()
         val from = anchors.items[first] ?: anchors.items[selected] ?: return@Canvas
         val to = anchors.items[first + 1] ?: from
         val bounds = lerp(from, to, index - first)
-        drawRoundRect(color, bounds.topLeft, bounds.size, CornerRadius(corner.toPx()), alpha = opacity.value)
+        drawRoundRect(color, bounds.topLeft, bounds.size, CornerRadius(corner.toPx()), alpha = highlightAlpha)
     }
 }

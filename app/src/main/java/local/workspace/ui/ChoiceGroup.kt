@@ -44,7 +44,7 @@ internal fun <T> ChoiceGroup(
     val groupCorner = 30.dp
     Box(modifier.then(anchors.group()).clip(RoundedCornerShape(groupCorner)).selectableGroup()) {
         SlidingSelection(anchors, options.indexOf(selected), options.size, colors.primaryContainer, groupCorner,
-            itemColor = colors.secondaryContainer, itemCorner = { 7.dp })
+            itemColor = colors.secondaryContainer, itemCorner = 7.dp, replaceItemBackground = true)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
             options.forEachIndexed { index, option ->
                 val active = option == selected

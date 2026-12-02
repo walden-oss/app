@@ -38,6 +38,7 @@ struct Terminal {
     VTermScreen *screen = vterm_obtain_screen(term);
     std::deque<std::vector<VTermScreenCell>> history;
     std::string output;
+    std::vector<jbyte> input;
     KeyboardMode primary_keyboard;
     KeyboardMode alternate_keyboard;
     bool alternate_screen = false;
@@ -432,13 +433,12 @@ Java_local_workspace_terminal_TerminalBuffer_destroy(JNIEnv *, jobject, jlong va
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_local_workspace_terminal_TerminalBuffer_feedBytes(JNIEnv *env, jobject, jlong value, jbyteArray data, jint size) {
+Java_local_workspace_terminal_TerminalBuffer_feedBytes(JNIEnv *env, jobject, jlong value, jbyteArray data, jint offset, jint size) {
     auto *state = handle(value);
-    jbyte *bytes = env->GetByteArrayElements(data, nullptr);
-    if (bytes) {
-        vterm_input_write(state->term, reinterpret_cast<char *>(bytes), size);
-        env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
-    }
+    if (size <= 0 || offset < 0 || offset > env->GetArrayLength(data) - size) return nullptr;
+    state->input.resize(size);
+    env->GetByteArrayRegion(data, offset, size, state->input.data());
+    vterm_input_write(state->term, reinterpret_cast<const char *>(state->input.data()), size);
     vterm_screen_flush_damage(state->screen);
     ++state->revision;
     return take_output(env, state);

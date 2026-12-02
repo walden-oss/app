@@ -1155,24 +1155,46 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                             if (terminal == null) {
                                 output.bufferedReader().useLines { lines -> lines.forEach(::append) }
                             } else {
+                                val changed = Channel<Unit>(Channel.CONFLATED)
+                                val pending = StringBuilder()
+                                fun publishTranscript() = synchronized(pending) {
+                                    if (pending.isNotEmpty()) {
+                                        val text = pending.toString()
+                                        pending.setLength(0)
+                                        state.update { it.copy(logs = (it.logs + text).takeLast(WorkspaceStore.logLimit)) }
+                                    }
+                                }
+                                val publisher = launch(Dispatchers.Default) {
+                                    for (ignored in changed) {
+                                        delay(125)
+                                        publishTranscript()
+                                    }
+                                }
                                 val bytes = object : java.io.FilterInputStream(output) {
                                     override fun read(buffer: ByteArray, offset: Int, size: Int): Int {
                                         val count = super.read(buffer, offset, size)
-                                        if (count > 0) {
-                                            if (offset == 0) terminal.feed(buffer, count)
-                                            else terminal.feed(buffer.copyOfRange(offset, offset + count), count)
-                                        }
+                                        if (count > 0) terminal.feed(buffer, count, offset)
                                         return count
                                     }
                                 }
-                                bytes.reader().use { reader ->
-                                    val chunk = CharArray(4096)
-                                    while (true) {
-                                        val count = reader.read(chunk)
-                                        if (count < 0) break
-                                        val text = chunk.concatToString(0, count)
-                                        state.update { it.copy(logs = (it.logs + text).takeLast(WorkspaceStore.logLimit)) }
+                                try {
+                                    bytes.reader().use { reader ->
+                                        val chunk = CharArray(4096)
+                                        while (true) {
+                                            val count = reader.read(chunk)
+                                            if (count < 0) break
+                                            synchronized(pending) {
+                                                pending.append(chunk, 0, count)
+                                                val excess = pending.length - WorkspaceStore.logLimit
+                                                if (excess > 0) pending.delete(0, excess)
+                                            }
+                                            changed.trySend(Unit)
+                                        }
                                     }
+                                } finally {
+                                    publisher.cancel()
+                                    changed.close()
+                                    publishTranscript()
                                 }
                             }
                         } finally {

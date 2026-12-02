@@ -20,9 +20,9 @@ internal class TerminalBuffer(
         private set
 
     @Synchronized
-    fun feed(bytes: ByteArray, length: Int) {
+    fun feed(bytes: ByteArray, length: Int, offset: Int = 0) {
         if (handle == 0L) return
-        transmit(feedBytes(handle, bytes, length))
+        transmit(feedBytes(handle, bytes, offset, length))
         val changes = feedState(handle)
         progress.value = changes and 0xfff
         clipboardPending = changes and 0x1000 != 0
@@ -223,7 +223,7 @@ internal class TerminalBuffer(
 
     private external fun create(): Long
     private external fun destroy(handle: Long)
-    private external fun feedBytes(handle: Long, bytes: ByteArray, size: Int): ByteArray?
+    private external fun feedBytes(handle: Long, bytes: ByteArray, offset: Int, size: Int): ByteArray?
     private external fun applyPalette(handle: Long, colors: IntArray)
     private external fun feedState(handle: Long): Int
     private external fun resolveViewportBackground(handle: Long, inferFromAlternateScreen: Boolean): Int

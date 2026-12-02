@@ -1,0 +1,47 @@
+package com.w57736e.walden.launcher
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.Locale
+
+class DesktopEntryTest {
+    private fun parse(exec: String, fields: String = "") = DesktopEntry.parse("example.desktop",
+        "/usr/share/applications/example.desktop", """
+            [Desktop Entry]
+            Type=Application
+            Name=Example
+            Name[zh_CN]=示例
+            Icon=example
+            Exec=$exec
+        """.trimIndent() + "\n" + fields, Locale.SIMPLIFIED_CHINESE, emptySet()) {
+            if (it == "example") "/usr/bin/example" else null
+        }
+
+    @Test fun expandsFieldCodesWithoutReparsingArguments() {
+        val app = requireNotNull(parse("""example "one argument" "" %i %c %k %% %F %U""", "Path=/home/test"))
+        assertEquals("示例", app.name)
+        assertEquals(listOf("/usr/bin/example", "one argument", "", "--icon", "example", "示例",
+            "/usr/share/applications/example.desktop", "%"), app.command.argv)
+        assertEquals("/home/test", app.command.workingDirectory)
+    }
+
+    @Test fun excludesHiddenTerminalAndUnavailablePrograms() {
+        for (field in listOf("Hidden=true", "NoDisplay=true", "Terminal=true", "TryExec=missing", "OnlyShowIn=GNOME;"))
+            assertNull(parse("example", field))
+        assertNull(parse("missing"))
+    }
+
+    @Test fun rejectsMalformedCommandsAndIgnoresDesktopActions() {
+        assertNull(parse("example \"unterminated"))
+        assertNull(parse("example %z"))
+        assertNull(parse("example", "Path=relative"))
+        assertEquals(listOf("/usr/bin/example"), parse("example", "[Desktop Action Extra]\nExec=missing")?.command?.argv)
+    }
+
+    @Test fun ranksPrefixAheadOfFuzzyMatchesAndRequiresAllWords() {
+        val app = requireNotNull(parse("example", "Keywords=writing;document;"))
+        assertTrue(requireNotNull(app.score(listOf("exam"))) < requireNotNull(app.score(listOf("xmp"))))
+        assertNotNull(app.score(listOf("xmp", "doc")))
+        assertNull(app.score(listOf("xmp", "video")))
+    }
+}

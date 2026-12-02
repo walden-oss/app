@@ -21,7 +21,7 @@ jobs:
         run: >-
           gradle --no-daemon --max-workers=1
           -Dorg.gradle.jvmargs="-Xmx1536m -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -Dfile.encoding=UTF-8"
-          -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug
+          -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:testDebugUnitTest
       - name: Check and name APKs
         run: python3 scripts/stage-apks.py debug
       - uses: ./.github/actions/upload-apks

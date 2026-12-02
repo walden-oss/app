@@ -158,6 +158,8 @@ const struct zwp_text_input_v3_interface text_methods = {
     [](wl_client*, wl_resource* r) {
         auto* editor = editor_of(r);
         ++editor->commits;
+        if (editor->host->waiting_for_editor && editor->host->owns(r))
+            wl_event_source_timer_update(editor->host->text_timer, 1);
         if (editor->pending >= 0) {
             editor->enabled = editor->pending && editor->host->owns(r);
             editor->pending = -1;

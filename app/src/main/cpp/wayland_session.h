@@ -130,10 +130,12 @@ public:
     const int signal = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     wl_event_source* input_source = nullptr;
     wl_event_source* frame_source = nullptr;
+    wl_event_source* text_timer = nullptr;
     wl_event_source* stats_source = nullptr;
     wl_event_source* telemetry_source = nullptr;
     std::mutex mutex;
-    std::deque<Input> events;
+    std::deque<Input> events, pending_edits;
+    bool waiting_for_editor = false;
     std::vector<SeatDevice*> seats;
     std::vector<wl_resource*> outputs;
     std::vector<TextInput*> editors;
@@ -175,6 +177,7 @@ public:
         memory.reset();
         if (input_source) wl_event_source_remove(input_source);
         if (frame_source) wl_event_source_remove(frame_source);
+        if (text_timer) wl_event_source_remove(text_timer);
         if (stats_source) wl_event_source_remove(stats_source);
         if (telemetry_source) wl_event_source_remove(telemetry_source);
         if (display) wl_display_destroy(display);
@@ -197,6 +200,7 @@ public:
     void set_telemetry(bool enabled, bool track_low);
     void publish_telemetry();
     void input(Input input);
+    void resume_edits();
     void change_output(Input& output);
     void send_mode(wl_resource* resource);
     void enqueue(Input input) {

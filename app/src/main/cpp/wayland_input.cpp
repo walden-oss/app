@@ -4,7 +4,27 @@
 #include "xdg-shell-server.h"
 
 namespace walden::wayland {
+void Host::resume_edits() {
+    waiting_for_editor = false;
+    std::deque<Input> batch;
+    batch.swap(pending_edits);
+    for (auto& edit : batch) input(std::move(edit));
+}
+
 void Host::input(Input event) {
+    if (waiting_for_editor && (event.type == Input::Text ||
+        (!pending_edits.empty() && (event.type == Input::Key || event.type == Input::Focus)))) {
+        if (event.type == Input::Text && !pending_edits.empty()) {
+            auto& last = pending_edits.back();
+            if (last.type == Input::Text && last.window_id == event.window_id && last.action == event.action) {
+                if (event.action == 0) last.text += event.text;
+                else last.text = std::move(event.text);
+                return;
+            }
+        }
+        pending_edits.push_back(std::move(event));
+        return;
+    }
     if (event.type == Input::Stop) { wl_display_terminate(display); return; }
     if (event.type == Input::Telemetry) { set_telemetry(event.action != 0, event.code != 0); return; }
     if (event.type == Input::Vsync) {
@@ -70,6 +90,12 @@ void Host::input(Input event) {
                 zwp_text_input_v3_send_preedit_string(r, event.text.empty() ? nullptr : event.text.c_str(), cursor, cursor);
             }
             zwp_text_input_v3_send_done(r, editor->commits);
+            if (!text_timer) text_timer = wl_event_loop_add_timer(loop, [](void* data) {
+                static_cast<Host*>(data)->resume_edits();
+                return 0;
+            }, this);
+            // Clients may update their text-input serial after applying a batch.
+            waiting_for_editor = text_timer && wl_event_source_timer_update(text_timer, 40) == 0;
         }
         return;
     }

@@ -293,4 +293,15 @@
     <string name="about_license">许可证</string>
     <string name="about_credits">致谢</string>
     <string name="about_open_failed">没有可打开此链接的浏览器。</string>
+    <string name="chroot_device_allowlist">Chroot 设备白名单</string>
+    <string name="chroot_gpu_device">GPU 直通</string>
+    <string name="chroot_gpu_device_detail">开放所选硬件驱动需要的设备。关闭后使用软件渲染。</string>
+    <string name="chroot_dma_heap">DMA heap</string>
+    <string name="chroot_dma_heap_auto">自动</string>
+    <string name="chroot_dma_heap_enabled">启用</string>
+    <string name="chroot_dma_heap_auto_detail">设备节点存在时，将 /dev/dma_heap/system 提供给硬件 GPU 会话。</string>
+    <string name="chroot_dma_heap_enabled_detail">所有 Chroot 会话（包括终端）都要求提供 /dev/dma_heap/system。</string>
+    <string name="chroot_dma_heap_disabled_detail">Chroot 会话无法访问 DMA heap。部分硬件驱动可能无法初始化。</string>
+    <string name="chroot_uncached_heap">无缓存 DMA heap</string>
+    <string name="chroot_uncached_heap_detail">共享 system heap 时，一并要求提供 /dev/dma_heap/system-uncached。</string>
 </resources>

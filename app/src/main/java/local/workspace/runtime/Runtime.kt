@@ -10,6 +10,8 @@ import android.system.Os
 import android.util.AtomicFile
 import local.workspace.model.Distribution
 import local.workspace.bridge.SystemBusBridge
+import local.workspace.model.ChrootDevices
+import local.workspace.model.DmaHeapAccess
 import local.workspace.model.ExternalRootfs
 import local.workspace.model.GuestRelease
 import local.workspace.model.GuestAccount
@@ -32,6 +34,7 @@ internal data class SessionRequest(
     val workingDirectory: String = "/",
     val account: GuestAccount? = null,
     val redirectPrivilegedPorts: Boolean = false,
+    val chrootDevices: ChrootDevices = ChrootDevices(),
 )
 
 internal interface GuestEngine {
@@ -119,14 +122,19 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
             request.desktop?.let {
                 add("--desktop=${it.storage.name}")
                 if (it.useAhb) add("--ahb")
-                if (it.wantsMali) add("--mali")
-                if (it.wantsDmaHeap) add("--dma-heap")
-                if (it.wantsKgsl) add("--kgsl")
+                if (request.chrootDevices.gpu && it.wantsMali) add("--mali")
+                if (request.chrootDevices.gpu && it.wantsKgsl) add("--kgsl")
                 if (it.hasDevices) add("--host-bridge")
-                if (it.stageDriver(mode) != null) {
+                if (request.chrootDevices.gpu && it.stageDriver(mode) != null) {
                     add("--session-driver")
                     it.driver?.let { driver -> add("--driver-package=${driver.id}") }
                 }
+            }
+            val automaticHeap = request.chrootDevices.gpu && request.desktop?.usesHardwareGpu == true
+            val heap = request.chrootDevices.dmaHeap
+            if (heap == DmaHeapAccess.Enabled || heap == DmaHeapAccess.Auto && automaticHeap) {
+                add(if (heap == DmaHeapAccess.Enabled) "--dma-heap" else "--dma-heap-auto")
+                if (request.chrootDevices.uncachedDmaHeap) add("--dma-heap-uncached")
             }
             request.systemBus?.let { add("--system-state=${it.directory.name}") }
             if (request.admin) add("--admin")
@@ -236,7 +244,6 @@ internal class RootlessEngine(
         }
         mountDevice("/dev/mali0", request.desktop?.wantsMali == true)
         mountDevice("/dev/kgsl-3d0", request.desktop?.wantsKgsl == true)
-        mountDevice("/dev/dma_heap/system", request.desktop?.wantsDmaHeap == true)
         if (!upstream) arguments += "--"
         val guest = request.systemBus?.wrap(request.command) ?: request.command
         val emulator = emulatorSource?.let(qemu::forSession)

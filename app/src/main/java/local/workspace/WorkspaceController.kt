@@ -941,7 +941,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         runCatching(access::procSnapshot).getOrDefault(emptyMap()) else emptyMap()
                     bridge?.getOrNull().use { systemBus ->
                         val request = SessionRequest(distribution, store.rootfs(distribution), systemBus = systemBus,
-                        account = account, redirectPrivilegedPorts = current.settings.redirectPrivilegedPorts)
+                        account = account, redirectPrivilegedPorts = current.settings.redirectPrivilegedPorts,
+                        chrootDevices = settings.chrootDevices)
                         val result = guestReadiness.inspect(engines.getValue(mode), request, actions)
                         val extras = listOfNotNull(
                             if (systemBus == null) systemBusCheck(null, enabled = devices.status,
@@ -1060,7 +1061,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 }
                 val request = SessionRequest(distribution, store.rootfs(distribution), command, desktop = desktop,
                     admin = admin, systemBus = systemBus, workingDirectory = workingDirectory, account = account,
-                    redirectPrivilegedPorts = settings.redirectPrivilegedPorts)
+                    redirectPrivilegedPorts = settings.redirectPrivilegedPorts, chrootDevices = settings.chrootDevices)
                 val modes = when (requested) {
                     RuntimeMode.Auto -> if (rootConfirmed) listOf(RuntimeMode.Chroot, RuntimeMode.PRoot) else listOf(RuntimeMode.PRoot)
                     else -> listOf(requested)

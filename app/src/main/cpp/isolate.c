@@ -94,7 +94,30 @@ static void mount_guest_pty(int device)
     if (symlinkat("pts/ptmx", device, "ptmx")) fail("create guest PTY multiplexer");
 }
 
-static void build_device_directory(int root, bool mali, bool kgsl, bool dma_heap)
+enum dma_heap_access { DMA_HEAP_OFF, DMA_HEAP_AUTO, DMA_HEAP_REQUIRED };
+
+static void bind_dma_heaps(int host_dev, int device, enum dma_heap_access access, bool uncached)
+{
+    int source = openat(host_dev, "dma_heap", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    struct stat st;
+    if (access == DMA_HEAP_AUTO &&
+        (source < 0 || fstatat(source, "system", &st, AT_SYMLINK_NOFOLLOW))) {
+        if (errno != ENOENT) fail("check /dev/dma_heap/system");
+        if (uncached) fail("/dev/dma_heap/system is required by the uncached heap setting");
+        if (source >= 0) close(source);
+        fputs("Walden: /dev/dma_heap/system is unavailable; skipping automatic DMA heap\n", stderr);
+        return;
+    }
+    if (source < 0) fail("open /dev/dma_heap");
+    if (mkdirat(device, "dma_heap", 0755)) fail("create DMA heap directory");
+    int target = directory_at(device, "dma_heap");
+    bind_character(source, target, "system");
+    if (uncached) bind_character(source, target, "system-uncached");
+    close(target);
+    close(source);
+}
+
+static void build_device_directory(int root, bool mali, bool kgsl, enum dma_heap_access dma_heap, bool uncached)
 {
     tmp_mount(root, "dev", MS_NOSUID | MS_NOEXEC, "mode=0755,size=1m");
     int device = directory_at(root, "dev");
@@ -109,21 +132,14 @@ static void build_device_directory(int root, bool mali, bool kgsl, bool dma_heap
         fail("create guest descriptor links");
     if (mkdirat(device, "shm", 01777)) fail("create guest shared memory directory");
     tmp_mount(device, "shm", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=1777,size=256m");
-    static const char *const names[] = {"null", "zero", "random", "urandom", "tty"};
+    static const char *const names[] = {"null", "zero", "full", "random", "urandom", "tty"};
     int host_dev = open("/dev", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (host_dev < 0) fail("open host device directory");
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
         bind_character(host_dev, device, names[i]);
     if (mali) bind_character(host_dev, device, "mali0");
     if (kgsl) bind_character(host_dev, device, "kgsl-3d0");
-    if (dma_heap) {
-        if (mkdirat(device, "dma_heap", 0755)) fail("create DMA heap directory");
-        int source = directory_at(host_dev, "dma_heap");
-        int target = directory_at(device, "dma_heap");
-        bind_character(source, target, "system");
-        close(target);
-        close(source);
-    }
+    if (dma_heap != DMA_HEAP_OFF) bind_dma_heaps(host_dev, device, dma_heap, uncached);
     close(host_dev);
     close(device);
 }
@@ -201,7 +217,8 @@ struct options {
     bool external;
     bool mali;
     bool kgsl;
-    bool dma_heap;
+    enum dma_heap_access dma_heap;
+    bool uncached_dma_heap;
     bool ahb;
     bool devices;
     bool admin;
@@ -497,7 +514,7 @@ static void launch_guest(int container, const struct options *options, int gate,
     if (mount(NULL, mounted, NULL, MS_BIND | MS_REMOUNT | MS_NODEV | MS_NOSUID, NULL))
         fail("restrict rootfs");
     if (fchdir(root)) fail("enter mounted rootfs");
-    build_device_directory(root, options->mali, options->kgsl, options->dma_heap);
+    build_device_directory(root, options->mali, options->kgsl, options->dma_heap, options->uncached_dma_heap);
     build_sys_view(root);
     tmp_mount(root, "tmp", MS_NOSUID | MS_NODEV, "mode=1777,size=256m");
     if (options->system_path || options->desktop_path)
@@ -768,8 +785,8 @@ int main(int argc, char **argv)
             options.mali = true;
             ++first;
         }
-        if (options.mali && first < argc && !strcmp(argv[first], "--dma-heap")) {
-            options.dma_heap = true;
+        if (first < argc && !strcmp(argv[first], "--dma-heap")) {
+            options.dma_heap = DMA_HEAP_REQUIRED;
             ++first;
         }
         if (first < argc && !strcmp(argv[first], "--kgsl")) {
@@ -797,6 +814,17 @@ int main(int argc, char **argv)
             snprintf(driver, sizeof(driver), "/data/data/%s/files/mesa/%s", package, digest);
             options.driver_path = driver;
         }
+    }
+    if (first < argc && !strcmp(argv[first], "--dma-heap")) {
+        options.dma_heap = DMA_HEAP_REQUIRED;
+        ++first;
+    } else if (first < argc && !strcmp(argv[first], "--dma-heap-auto")) {
+        options.dma_heap = DMA_HEAP_AUTO;
+        ++first;
+    }
+    if (options.dma_heap != DMA_HEAP_OFF && first < argc && !strcmp(argv[first], "--dma-heap-uncached")) {
+        options.uncached_dma_heap = true;
+        ++first;
     }
     if (first < argc && !strncmp(argv[first], "--system-state=", 15)) {
         const char *leaf = argv[first++] + 15;

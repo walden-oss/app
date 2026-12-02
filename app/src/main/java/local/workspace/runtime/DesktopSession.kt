@@ -10,6 +10,7 @@ import local.workspace.driver.MesaGpu
 import local.workspace.driver.MesaInstall
 import local.workspace.driver.VulkanLoader
 import local.workspace.driver.makeDriverReadable
+import local.workspace.model.DmaHeapAccess
 import local.workspace.model.DisplayPath
 import local.workspace.model.Distribution
 import local.workspace.model.ProbePreset
@@ -39,7 +40,8 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     }
     private val configuredTurnip = configuredIcd.contains("freedreno", ignoreCase = true) ||
         configuredIcd.contains("turnip", ignoreCase = true)
-    val useAhb = !requestedRuntime.rootless && settings.desktopAhb && settings.display != DisplayPath.Headless &&
+    val useAhb = !requestedRuntime.rootless && settings.chrootDevices.gpu &&
+        settings.desktopAhb && settings.display != DisplayPath.Headless &&
         (driver?.presentation?.ahb ?: (settings.panvkIcd.isNotEmpty() && !configuredTurnip))
     val socket = File(storage, if (useAhb) "piperella-wayland-0" else "wayland-0")
     val ahbSocket = if (useAhb) File(storage, "ahb") else null
@@ -52,11 +54,13 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         else -> null
     }
     val hardwareIcd = driver != null || configuredIcd.isNotEmpty()
+    val usesHardwareGpu = wantsMali || wantsKgsl
     private val stageLoader = (distribution.architecture ?: GuestArchitecture.host) == GuestArchitecture.ARM64 &&
         GuestArchitecture.host == GuestArchitecture.ARM64
     val needsDriverMount get() = driver != null || hardwareIcd && stageLoader
     private val assets = context.assets
-    val wantsDmaHeap = useAhb && wantsMali && settings.nestedDmaHeap && (driver?.presentation?.nestedHeap ?: true)
+    private val useNestedDmaHeap = useAhb && wantsMali && settings.nestedDmaHeap &&
+        settings.chrootDevices.dmaHeap != DmaHeapAccess.Disabled && (driver?.presentation?.nestedHeap ?: true)
     private val external = distribution.external
     val guestUid = external?.uid ?: Process.myUid()
     val keymap = context.assets.open("workspace-us.xkb").bufferedReader().use { it.readText() }
@@ -134,6 +138,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     }
 
     fun command(mode: RuntimeMode, softwareFallback: Boolean = false, rootlessUid: Int = 0): List<String> = buildList {
+        val software = softwareFallback || mode == RuntimeMode.Chroot && !settings.chrootDevices.gpu
         val playAudio = settings.devices.speaker.enabledFor(mode)
         speakerEnabled = playAudio
         val runtime = "/run/user/" + if (mode == RuntimeMode.Chroot) guestUid else rootlessUid
@@ -142,34 +147,34 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         add("XDG_SESSION_TYPE=wayland")
         add("QT_QPA_PLATFORM=wayland")
         val icd = driver?.let { "${MesaInstall.guestDirectory}/driver.json" } ?: configuredIcd
-        addAll(DesktopCompatibility.environment(action, preset, settings.refreshHz, icd.isNotEmpty() && !softwareFallback))
-        if (icd.isNotEmpty() && !softwareFallback) {
+        addAll(DesktopCompatibility.environment(action, preset, settings.refreshHz, icd.isNotEmpty() && !software))
+        if (icd.isNotEmpty() && !software) {
             add("VK_DRIVER_FILES=$icd")
             add("MESA_LOADER_DRIVER_OVERRIDE=zink")
             add("GALLIUM_DRIVER=zink")
-        } else if (softwareFallback || preset != null) {
+        } else if (software || preset != null) {
             add("LIBGL_ALWAYS_SOFTWARE=1")
         }
         // Cached releases provide an ICD. EGL remains the distribution's configured vendor.
-        if (settings.mesaEglVendor.isNotEmpty() && !softwareFallback)
+        if (settings.mesaEglVendor.isNotEmpty() && !software)
             add("__EGL_VENDOR_LIBRARY_FILENAMES=${settings.mesaEglVendor}")
-        if (useAhb && !softwareFallback) {
+        if (useAhb && !software) {
             add("PROBE_WSI_AHB=1")
             add("PIPERELLA_AHB_SOCKET=$runtime/ahb")
             add("PROBE_WSI_AHB_IMAGE=1")
             add("PROBE_WSI_AHB_IMAGES=${settings.buffers}")
             if (settings.acquireFence) add("PROBE_WSI_AHB_ASYNC=1")
-            if (wantsDmaHeap) {
+            if (useNestedDmaHeap) {
                 add("PROBE_WSI_AHB_NESTED=1")
                 add("PROBE_WSI_NESTED_HEAP=1")
             }
         }
         for ((name, value) in environment) {
             val acceleration = name in accelerationVariables || name.startsWith("PROBE_WSI_")
-            if ((!softwareFallback && driver == null) || !acceleration) add("$name=$value")
+            if ((!software && driver == null) || !acceleration) add("$name=$value")
         }
-        if (driver != null && !softwareFallback) add("WORKSPACE_DRIVER_TARGET=${driver.target}")
-        if (driver != null && !softwareFallback && driver.match.minGlibc.isNotEmpty())
+        if (driver != null && !software) add("WORKSPACE_DRIVER_TARGET=${driver.target}")
+        if (driver != null && !software && driver.match.minGlibc.isNotEmpty())
             add("WORKSPACE_DRIVER_MIN_GLIBC=${driver.match.minGlibc}")
         if (hasDevices) {
             add("WORKSPACE_DEVICE_SOCKET=/tmp/workspace-host/device")
@@ -181,10 +186,10 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             }
             add("WORKSPACE_MEDIA_OPTIONS=${mediaOptions.joinToString(" ")}")
         }
-        if (hardwareIcd && !softwareFallback) addAll(listOf("/bin/sh", "-c", PREPARE_DRIVER, "walden-driver"))
+        if (hardwareIcd && !software) addAll(listOf("/bin/sh", "-c", PREPARE_DRIVER, "walden-driver"))
         if (action != null) {
             val launch = action.command
-            if (hardwareIcd && !softwareFallback) add("/usr/bin/env")
+            if (hardwareIcd && !software) add("/usr/bin/env")
             add("XDG_RUNTIME_DIR=$runtime")
             add("WAYLAND_DISPLAY=${socket.name}")
             addAll(listOf("/bin/sh", "-c", START_ACTION, "workspace-action", launch.workingDirectory,
@@ -192,9 +197,9 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             addAll(launch.argv)
         } else {
             checkNotNull(preset)
-            if (hardwareIcd && !softwareFallback) add("/usr/bin/env")
+            if (hardwareIcd && !software) add("/usr/bin/env")
             addAll(preset.environment().filterNot {
-                softwareFallback && it.substringBefore('=') in accelerationVariables
+                software && it.substringBefore('=') in accelerationVariables
             })
             // Keep the Android connection and the runtime dir anchored to this session.
             add("XDG_RUNTIME_DIR=$runtime")

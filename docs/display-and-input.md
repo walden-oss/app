@@ -61,6 +61,23 @@ protocol can use **Direct AHB output** in Chroot. The driver still controls
 which transport it can negotiate. The per-session log reports whether
 frames used AHB or SHM.
 
+### Chroot device allowlist
+
+**Settings → Linux session → Chroot device allowlist** controls which GPU
+devices and DMA heaps a Chroot session can open. Containers that can use
+Chroot can override these settings individually.
+
+- **GPU passthrough** exposes the device used by the selected hardware driver.
+  Turn it off to launch desktop sessions with software rendering.
+- **DMA heap → Auto** shares `/dev/dma_heap/system` with hardware GPU sessions
+  when the host provides it, including headless workloads. **Enabled** requires
+  the node for every Chroot session, including shells. **Off** omits DMA heaps.
+- **Uncached DMA heap** also requires `/dev/dma_heap/system-uncached` whenever
+  the main heap is shared. Use it for drivers that request uncached buffers.
+
+Walden binds individual character devices into a private `/dev`. The device
+policy leaves Android permissions and verified partitions untouched.
+
 For a PanVK package without its own EGL library, Walden can use a Mesa
 26.2.7 EGL vendor library built with the [Wayland SHM patch](../scripts/mesa-egl/wayland-zink-kopper.patch).
 The patch keeps Zink's Vulkan presentation available when Wayland has no

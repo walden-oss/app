@@ -77,6 +77,7 @@ import local.workspace.display.DesktopGeometry
 import local.workspace.display.desktopGeometry
 import local.workspace.display.dimensionLabel
 import local.workspace.model.DisplayPath
+import local.workspace.model.DmaHeapAccess
 import local.workspace.model.DesktopBackAction
 import local.workspace.model.Distribution
 import local.workspace.model.RuntimeMode
@@ -603,6 +604,32 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
                 settings.redirectPrivilegedPorts) { save(settings.copy(redirectPrivilegedPorts = it)) }
         }
     }
+    if (RuntimeMode.Chroot.available && (distribution == null || !runtime.rootless)) {
+        val devices = settings.chrootDevices
+        SettingsPanel(tr(R.string.chroot_device_allowlist)) {
+            ToggleRow(tr(R.string.chroot_gpu_device), tr(R.string.chroot_gpu_device_detail), devices.gpu) {
+                save(settings.copy(chrootDevices = devices.copy(gpu = it)))
+            }
+            Text(tr(R.string.chroot_dma_heap), style = MaterialTheme.typography.titleSmall)
+            ChoiceGroup(DmaHeapAccess.entries, devices.dmaHeap, { save(settings.copy(chrootDevices = devices.copy(dmaHeap = it))) }) {
+                Text(tr(when (it) {
+                    DmaHeapAccess.Auto -> R.string.chroot_dma_heap_auto
+                    DmaHeapAccess.Enabled -> R.string.chroot_dma_heap_enabled
+                    DmaHeapAccess.Disabled -> R.string.text_off
+                }))
+            }
+            Text(tr(when (devices.dmaHeap) {
+                DmaHeapAccess.Auto -> R.string.chroot_dma_heap_auto_detail
+                DmaHeapAccess.Enabled -> R.string.chroot_dma_heap_enabled_detail
+                DmaHeapAccess.Disabled -> R.string.chroot_dma_heap_disabled_detail
+            }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (devices.dmaHeap != DmaHeapAccess.Disabled) {
+                ToggleRow(tr(R.string.chroot_uncached_heap), tr(R.string.chroot_uncached_heap_detail), devices.uncachedDmaHeap) {
+                    save(settings.copy(chrootDevices = devices.copy(uncachedDmaHeap = it)))
+                }
+            }
+        }
+    }
     SettingsPanel(tr(R.string.guest_user_session)) {
         when {
             distribution?.external != null -> Text(distribution.external.user, style = MaterialTheme.typography.titleMedium)
@@ -628,7 +655,8 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
         ToggleRow(tr(R.string.text_asynchronous_acquire_fences), tr(R.string.text_submit_frames_asynchronously_when_supported_by_the_driver), settings.acquireFence) {
             save(settings.copy(acquireFence = it))
         }
-        if (ahbAvailable && settings.desktopAhb && driverNestedHeap) ToggleRow(tr(R.string.text_nested_dma_heap), tr(R.string.text_allow_the_nested_compositor_to_use_the_specified_allocator), settings.nestedDmaHeap) {
+        if (ahbAvailable && settings.desktopAhb && driverNestedHeap && settings.chrootDevices.gpu &&
+            settings.chrootDevices.dmaHeap != DmaHeapAccess.Disabled) ToggleRow(tr(R.string.text_nested_dma_heap), tr(R.string.text_allow_the_nested_compositor_to_use_the_specified_allocator), settings.nestedDmaHeap) {
             save(settings.copy(nestedDmaHeap = it))
         }
     }

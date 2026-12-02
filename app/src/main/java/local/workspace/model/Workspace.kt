@@ -25,6 +25,26 @@ internal enum class TouchMode(private val caption: () -> String) {
     Direct({ tr(R.string.text_direct_touch) }), Pointer({ tr(R.string.text_simulated_touchscreen) }), Disabled({ tr(R.string.text_off) }), Trackpad({ tr(R.string.text_trackpad) });
     val label get() = caption()
 }
+
+internal enum class DmaHeapAccess { Auto, Enabled, Disabled }
+
+internal data class ChrootDevices(
+    val gpu: Boolean = true,
+    val dmaHeap: DmaHeapAccess = DmaHeapAccess.Auto,
+    val uncachedDmaHeap: Boolean = false,
+) {
+    fun encode() = JSONObject().put("gpu", gpu).put("dmaHeap", dmaHeap.name)
+        .put("uncachedDmaHeap", uncachedDmaHeap)
+
+    companion object {
+        fun decode(record: JSONObject?) = ChrootDevices(
+            gpu = record?.optBoolean("gpu", true) ?: true,
+            dmaHeap = DmaHeapAccess.entries.firstOrNull { it.name == record?.optString("dmaHeap") } ?: DmaHeapAccess.Auto,
+            uncachedDmaHeap = record?.optBoolean("uncachedDmaHeap") ?: false,
+        )
+    }
+}
+
 internal data class ExternalRootfs(val path: String, val user: String, val uid: Int, val home: String,
     val release: GuestRelease? = null)
 
@@ -82,6 +102,7 @@ internal data class Settings(
     val redirectPrivilegedPorts: Boolean = false,
     val guestUsername: String = "",
     val driverCompatibleOnly: Boolean = false,
+    val chrootDevices: ChrootDevices = ChrootDevices(),
 ) {
     val dimensions: Pair<Int, Int>?
         get() = resolution.takeUnless { it == "native" }?.split('x')?.let { it[0].toInt() to it[1].toInt() }
@@ -141,6 +162,7 @@ internal data class Settings(
         put("redirectPrivilegedPorts", redirectPrivilegedPorts)
         put("guestUsername", guestUsername)
         put("driverCompatibleOnly", driverCompatibleOnly)
+        put("chrootDevices", chrootDevices.encode())
     }
 
     companion object {
@@ -174,6 +196,7 @@ internal data class Settings(
                 json.optBoolean("redirectPrivilegedPorts"),
                 json.optString("guestUsername"),
                 json.optBoolean("driverCompatibleOnly"),
+                ChrootDevices.decode(json.optJSONObject("chrootDevices")),
             ).validate()
         }
     }

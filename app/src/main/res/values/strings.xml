@@ -294,4 +294,15 @@
     <string name="about_license">License</string>
     <string name="about_credits">Credits</string>
     <string name="about_open_failed">No browser could open this link.</string>
+    <string name="chroot_device_allowlist">Chroot device allowlist</string>
+    <string name="chroot_gpu_device">GPU passthrough</string>
+    <string name="chroot_gpu_device_detail">Expose the device required by the selected hardware driver. Turn off for software rendering.</string>
+    <string name="chroot_dma_heap">DMA heap</string>
+    <string name="chroot_dma_heap_auto">Auto</string>
+    <string name="chroot_dma_heap_enabled">Enabled</string>
+    <string name="chroot_dma_heap_auto_detail">Share /dev/dma_heap/system with hardware GPU sessions when available.</string>
+    <string name="chroot_dma_heap_enabled_detail">Require /dev/dma_heap/system in every Chroot session, including shells.</string>
+    <string name="chroot_dma_heap_disabled_detail">Hide DMA heaps from Chroot sessions. Some hardware drivers may fail to initialize.</string>
+    <string name="chroot_uncached_heap">Uncached DMA heap</string>
+    <string name="chroot_uncached_heap_detail">Also require /dev/dma_heap/system-uncached when sharing the system heap.</string>
 </resources>

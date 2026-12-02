@@ -98,13 +98,15 @@ int term_property(VTermProp property, VTermValue *value, void *user) {
     return 1;
 }
 
-const VTermScreenCallbacks callbacks = {
-    .movecursor = cursor,
-    .settermprop = term_property,
-    .sb_pushline = push_line,
-    .sb_popline = pop_line,
-    .sb_clear = clear_history,
-};
+constexpr auto callbacks = [] {
+    VTermScreenCallbacks handlers{};
+    handlers.movecursor = cursor;
+    handlers.settermprop = term_property;
+    handlers.sb_pushline = push_line;
+    handlers.sb_popline = pop_line;
+    handlers.sb_clear = clear_history;
+    return handlers;
+}();
 
 int color_component(std::string_view text) {
     if (text.empty() || text.size() > 4) return -1;
@@ -244,7 +246,12 @@ int keyboard_csi(const char *leader, const long args[], int count, const char *i
     }
 }
 
-const VTermStateFallbacks fallbacks = { .csi = keyboard_csi, .osc = set_osc };
+constexpr auto fallbacks = [] {
+    VTermStateFallbacks handlers{};
+    handlers.csi = keyboard_csi;
+    handlers.osc = set_osc;
+    return handlers;
+}();
 
 Terminal *handle(jlong value) {
     return reinterpret_cast<Terminal *>(static_cast<intptr_t>(value));

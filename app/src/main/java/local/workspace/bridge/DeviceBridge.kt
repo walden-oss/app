@@ -43,7 +43,7 @@ internal class DeviceBridge(
     private val closed = AtomicBoolean()
     private val mediaLock = ReentrantLock()
     private val mediaChanged = mediaLock.newCondition()
-    private val mediaWaiter = AtomicBoolean()
+    private var mediaWaiter: LocalSocket? = null
     @Volatile private var media = DesktopMedia(false, false, false)
     private val server: LocalServerSocket
 
@@ -85,18 +85,21 @@ internal class DeviceBridge(
             val output = client.outputStream
             val command = line(input)
             if (command == "wait-media" || command == "wait-microphone") {
-                check(mediaWaiter.compareAndSet(false, true)) { "Media watcher already connected" }
-                try {
-                    fun ready() = if (command == "wait-media") media.enabled
-                        else media.microphone && has(Manifest.permission.RECORD_AUDIO)
-                    mediaLock.withLock {
-                        while (!ready() && !closed.get()) mediaChanged.await()
+                fun ready() = if (command == "wait-media") media.enabled
+                    else media.microphone && has(Manifest.permission.RECORD_AUDIO)
+                mediaLock.withLock {
+                    // A guest retry can replace a watcher that was blocked before the old guest exited.
+                    mediaWaiter = client
+                    mediaChanged.signalAll()
+                    try {
+                        while (mediaWaiter === client && !ready() && !closed.get()) mediaChanged.await()
                         check(!closed.get()) { "Device bridge closed" }
+                        check(mediaWaiter === client) { "Media watcher replaced" }
+                    } finally {
+                        if (mediaWaiter === client) mediaWaiter = null
                     }
-                    output.write("OK\n".toByteArray())
-                } finally {
-                    mediaWaiter.set(false)
                 }
+                output.write("OK\n".toByteArray())
                 return
             }
             if (command.startsWith("clipboard ")) {

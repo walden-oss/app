@@ -33,6 +33,7 @@ static void document(GtkButton *button, gpointer data)
     snprintf(title, sizeof(title), "Walden document %u", ++sequence);
     ++windows;
     gtk_window_set_title(GTK_WINDOW(window), title);
+    gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget *open = gtk_button_new_with_label("Open document");
     GtkWidget *dropdown = gtk_menu_button_new();

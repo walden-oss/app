@@ -139,11 +139,11 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
     val importTarget = target ?: detected ?: MesaInstall.glibcTarget.takeIf { forContainer && source?.distributionSpecific == false }
     val importArchitecture = architecture ?: distribution?.architecture ?: GuestArchitecture.host
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
-        if (file != null && importTarget != null && gpu != null) controller.importDriver(file, importTarget, gpu, importArchitecture)
+        if (file != null && importTarget != null && gpu != null) controller.driverLibrary.importDriver(file, importTarget, gpu, importArchitecture)
     }
     var exporting by remember { mutableStateOf<MesaInstall?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) exporting?.let { controller.exportDriver(uri, it) }
+        if (uri != null) exporting?.let { controller.driverLibrary.exportDriver(uri, it) }
         exporting = null
     }
     fun exportDriver(item: MesaInstall) {
@@ -151,9 +151,9 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
         exporting = item
         export.launch(item.originalName.ifEmpty { item.gpu.library })
     }
-    LaunchedEffect(Unit) { controller.detectDriverDevice() }
+    LaunchedEffect(Unit) { controller.driverLibrary.detectDriverDevice() }
     LaunchedEffect(source, ready) {
-        if (source != null && catalog == null && ready) controller.refreshDrivers(source)
+        if (source != null && catalog == null && ready) controller.driverLibrary.refreshDrivers(source)
     }
 
     SettingsPanel(tr(R.string.text_graphics_driver)) {
@@ -163,13 +163,13 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
         InstalledDriverRows(cached, selected, ready && !state.running && !state.importing,
             canSelect = { it.supports(distribution) && it.accepts(device) },
             fallback = tr(R.string.text_existing_guest_driver), fallbackDetail = settings.panvkIcd,
-            select = { save(settings.copy(mesaPackage = it?.id.orEmpty())) }, remove = controller::removeDriver)
+            select = { save(settings.copy(mesaPackage = it?.id.orEmpty())) }, remove = controller.driverLibrary::removeDriver)
         if (selected.isNotEmpty() && drivers.installed.none { it.id == selected })
             Text(tr(R.string.text_selected_driver_is_missing_from_the_cache), color = MaterialTheme.colorScheme.error)
     }
 
     SettingsPanel(tr(R.string.text_driver_releases), action = {
-        IconButton(onClick = { visible = 8; source?.let(controller::refreshDrivers) }, enabled = ready && source != null) {
+        IconButton(onClick = { visible = 8; source?.let(controller.driverLibrary::refreshDrivers) }, enabled = ready && source != null) {
             Icon(Icons.Default.Refresh, tr(R.string.text_check_for_updates))
         }
     }) {
@@ -208,7 +208,7 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
                 val pendingExport = downloaded?.takeIf { it.downloadFile != null }
                 SegmentedListItem(
                     onClick = {
-                        if (pendingExport == null) controller.downloadDriver(release) else exportDriver(pendingExport)
+                        if (pendingExport == null) controller.driverLibrary.downloadDriver(release) else exportDriver(pendingExport)
                     },
                     enabled = ready && (downloaded == null || pendingExport != null),
                     shapes = ListItemDefaults.segmentedShapes(index, shown.size),
@@ -233,7 +233,7 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
             LaunchedEffect(atEnd, ready, shown.size, catalog?.nextPage) {
                 if (atEnd && ready) {
                     if (relevant.size > visible) visible += 8
-                    else source?.let(controller::olderDrivers)
+                    else source?.let(controller.driverLibrary::olderDrivers)
                 }
             }
         }
@@ -250,7 +250,7 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
     val android = drivers.installed.filter { it.androidDownload && (!compatibleOnly || it.accepts(device)) }
     if (!forContainer && android.isNotEmpty()) SettingsPanel(tr(R.string.driver_android_downloads)) {
         InstalledDriverRows(android, "", ready && !state.running && !state.importing, canSelect = { it.downloadFile != null },
-            select = { it?.let(::exportDriver) }, remove = controller::removeDriver)
+            select = { it?.let(::exportDriver) }, remove = controller.driverLibrary::removeDriver)
     }
 }
 

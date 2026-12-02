@@ -12,8 +12,8 @@ import local.workspace.preset.GuestActionKind
 import local.workspace.preset.PresetInstaller
 import local.workspace.preset.RuntimePackages
 import local.workspace.driver.DriverDevice
+import local.workspace.driver.DriverLibrary
 import local.workspace.driver.MesaDepot
-import local.workspace.driver.MesaGpu
 import local.workspace.driver.MesaInstall
 import local.workspace.driver.MesaRelease
 import local.workspace.driver.MesaSource
@@ -208,6 +208,11 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val noticeQueue = Channel<String>(Channel.BUFFERED)
     val notices = noticeQueue.receiveAsFlow()
     val appUpdates = AppUpdates(context, scope, ::message)
+    val driverLibrary = DriverLibrary(context, scope, depot, store.preferences,
+        readState = { state.value.drivers },
+        updateState = { change -> state.update { it.copy(drivers = change(it.drivers)) } },
+        canRemove = { !state.value.running && !state.value.importing },
+        settingsChanged = ::reloadSettings, message = ::message)
     @Volatile var mediaForeground = false
         set(value) {
             field = value
@@ -451,85 +456,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     }
     fun shizuku() = access.connect()
 
-    fun detectDriverDevice() {
-        if (state.value.drivers.device != null) return
-        scope.launch(Dispatchers.IO) {
-            val device = DriverDevice.detect
-            state.update { it.copy(drivers = it.drivers.copy(device = device)) }
-        }
-    }
-
-    fun refreshDrivers(source: MesaSource) = loadDrivers(source, refresh = true)
-
-    fun olderDrivers(source: MesaSource) = loadDrivers(source, refresh = false)
-
-    private fun loadDrivers(source: MesaSource, refresh: Boolean) = driverWork(tr(R.string.driver_check_releases)) {
-        val existing = state.value.drivers.catalogs[source] ?: DriverCatalog()
-        val first = if (refresh) 1 else existing.nextPage ?: return@driverWork
-        // Load recent versions on entry and continue paging as the user opens more results.
-        val count = if (refresh) 3 else 1
-        var catalog = if (refresh) DriverCatalog(nextPage = first) else existing
-        try {
-            repeat(count) {
-                val page = catalog.nextPage ?: return@repeat
-                val batch = runInterruptible(Dispatchers.IO) { depot.releases(source, page) }
-                catalog = DriverCatalog((catalog.releases + batch.releases).distinctBy { it.file.url },
-                    nextPage = if (batch.more) page + 1 else null)
-                publishCatalog(source, catalog)
-            }
-        } catch (error: kotlinx.coroutines.CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            val available = if (catalog.releases.isEmpty()) existing else catalog
-            publishCatalog(source, available.copy(error = error.localizedMessage ?: tr(R.string.text_driver_action_failed)))
-        }
-    }
-
-    private fun publishCatalog(source: MesaSource, catalog: DriverCatalog) {
-        state.update { it.copy(drivers = it.drivers.copy(catalogs = it.drivers.catalogs + (source to catalog))) }
-    }
-
-    fun downloadDriver(release: MesaRelease) = driverWork(tr(R.string.text_download_1, release.tag)) {
-        var reported = -1L
-        val result = runInterruptible(Dispatchers.IO) {
-            depot.download(release) { bytes ->
-                val percent = bytes * 100 / release.bytes
-                if (percent != reported) {
-                    reported = percent
-                    state.update { it.copy(drivers = it.drivers.copy(progress = tr(R.string.text_downloading_1_2, release.tag, percent))) }
-                }
-            }
-        }
-        savedDriver(result)
-    }
-
-    fun importDriver(uri: Uri, target: String, gpu: MesaGpu, architecture: GuestArchitecture) = driverWork(tr(R.string.text_verify_local_driver)) {
-        val result = runInterruptible(Dispatchers.IO) {
-            requireNotNull(context.contentResolver.openInputStream(uri)).use { depot.import(it, target, gpu, architecture) }
-        }
-        savedDriver(result)
-    }
-
-    fun removeDriver(install: MesaInstall) {
-        if (state.value.running || state.value.importing) return
-        driverWork(tr(R.string.driver_removing)) {
-            state.update { it.copy(drivers = it.drivers.copy(removing = true)) }
-            try {
-                runInterruptible(Dispatchers.IO) {
-                    store.preferences.forgetDriver(install.id)
-                    depot.remove(install.id)
-                }
-            } finally {
-                state.update { it.copy(drivers = it.drivers.copy(installed = depot.installed(), removing = false)) }
-                reloadSettings()
-            }
-        }
-    }
-
     fun installDriverRuntimePackages(distribution: Distribution) {
         if (!canStartRootfsWork() || state.value.rootfs.install != null ||
             RuntimePackages.forDistribution(distribution.release?.id) == null) return
-        driverWork(tr(R.string.workspace_install_runtime_packages)) {
+        driverLibrary.perform(tr(R.string.workspace_install_runtime_packages)) {
             state.update { it.copy(importing = true) }
             val output = newInstallTerminal()
             val log = StringBuilder()
@@ -554,38 +484,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             } finally {
                 output.close()
                 state.update { it.copy(importing = false) }
-            }
-        }
-    }
-
-    fun exportDriver(uri: Uri, install: MesaInstall) {
-        val archive = install.downloadFile ?: return
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    archive.inputStream().use { input ->
-                        requireNotNull(context.contentResolver.openOutputStream(uri)).use { output -> input.copyTo(output) }
-                    }
-                }
-            }.onSuccess { message(tr(R.string.driver_exported)) }.onFailure { message(it.localizedMessage) }
-        }
-    }
-
-    private fun savedDriver(install: MesaInstall) {
-        state.update { it.copy(drivers = it.drivers.copy(installed = depot.installed())) }
-        message(tr(R.string.text_1_cached, install.label))
-    }
-
-    private fun driverWork(label: String, work: suspend () -> Unit) {
-        if (state.value.drivers.progress != null) return
-        state.update { it.copy(drivers = it.drivers.copy(progress = label, error = null)) }
-        scope.launch {
-            try {
-                work()
-            } catch (error: Exception) {
-                state.update { it.copy(drivers = it.drivers.copy(error = error.localizedMessage ?: tr(R.string.text_driver_action_failed))) }
-            } finally {
-                state.update { it.copy(drivers = it.drivers.copy(progress = null)) }
             }
         }
     }

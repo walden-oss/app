@@ -57,6 +57,7 @@ from="$stage/dependencies/data/data/com.termux/files/usr"
 if [[ -s "$repo/scripts/proot-walden.patch" ]]; then
     patch -s -d "$source" -p1 < "$repo/scripts/proot-walden.patch"
 fi
+patch -sl -d "$source" -p1 < "$repo/scripts/proot-diagnostics.patch"
 CC="$compiler" STRIP="$toolchain/llvm-strip" OBJCOPY="$toolchain/llvm-objcopy" \
     OBJDUMP="$toolchain/llvm-objdump" CPPFLAGS="-I$from/include -DARG_MAX=131072 -DVERSION=\\\"5.1.107.102\\\"" \
     LDFLAGS="-L$from/lib -Wl,-z,max-page-size=16384" \
@@ -77,5 +78,5 @@ done
 install -m 644 "$source/COPYING" "$assets/proot-COPYING"
 mkdir -p "$stage/source"
 install -m 644 "$stage/proot.zip" "$stage/talloc-2.5.0.tar.gz" "$stage/libandroid-shmem-0.7.tar.gz" \
-    "$repo/scripts/proot-walden.patch" "$repo/scripts/build-proot.sh" "$stage/source/"
+    "$repo/scripts/proot-walden.patch" "$repo/scripts/proot-diagnostics.patch" "$repo/scripts/build-proot.sh" "$stage/source/"
 tar -czf "$assets/termux-proot-source.tar.gz" -C "$stage/source" .

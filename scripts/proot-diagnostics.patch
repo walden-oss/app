@@ -1,0 +1,373 @@
+diff --git a/src/cli/cli.c b/src/cli/cli.c
+index ffd069a..17aa4a0 100644
+--- a/src/cli/cli.c
++++ b/src/cli/cli.c
+@@ -582 +581,0 @@ void __cyg_profile_func_enter(void *this_function, void *call_site)
+-	void *const pointers[] = { this_function, call_site };
+@@ -585,0 +585 @@ void __cyg_profile_func_enter(void *this_function, void *call_site)
++	void *const pointers[] = { this_function, call_site };
+@@ -586,0 +587,3 @@ void __cyg_profile_func_enter(void *this_function, void *call_site)
++#else
++	(void) this_function;
++	(void) call_site;
+diff --git a/src/cli/proot.c b/src/cli/proot.c
+index cf65af9..a003333 100644
+--- a/src/cli/proot.c
++++ b/src/cli/proot.c
+@@ -32,0 +33 @@
++#include "path/temp.h"
+@@ -149 +150 @@ static int handle_option_q(Tracee *tracee, const Cli *cli UNUSED, const char *va
+-			char *path = talloc_strdup(talloc_autofree_context(), tracee->qemu[0]);
++			char *path = talloc_strdup(process_cleanup_context(), tracee->qemu[0]);
+diff --git a/src/execve/enter.c b/src/execve/enter.c
+index 033259b..08e6a1d 100644
+--- a/src/execve/enter.c
++++ b/src/execve/enter.c
+@@ -34,0 +35 @@
++#include "attribute.h"
+@@ -542 +543 @@ static char *extract_loader(const Tracee *tracee, bool wants_32bit_version)
+-	loader_path = talloc_strdup(talloc_autofree_context(), path);
++	loader_path = talloc_strdup(process_cleanup_context(), path);
+@@ -566 +567 @@ end:
+-static inline const char *get_loader_path(const Tracee *tracee)
++static inline const char *get_loader_path(const Tracee *tracee UNUSED)
+diff --git a/src/execve/ldso.c b/src/execve/ldso.c
+index bcce6ad..7a1b800 100644
+--- a/src/execve/ldso.c
++++ b/src/execve/ldso.c
+@@ -108 +107,0 @@ int ldso_env_passthru(const Tracee *tracee, ArrayOfXPointers *envp, ArrayOfXPoin
+-		bool is_known = false;
+@@ -130 +129 @@ int ldso_env_passthru(const Tracee *tracee, ArrayOfXPointers *envp, ArrayOfXPoin
+-			check |= true;					\
++			check;					\
+@@ -142,22 +141,22 @@ int ldso_env_passthru(const Tracee *tracee, ArrayOfXPointers *envp, ArrayOfXPoin
+-		PASSTHRU(has_seen_library_path, "LD_LIBRARY_PATH");
+-		PASSTHRU(is_known, "LD_PRELOAD");
+-		PASSTHRU(is_known, "LD_BIND_NOW");
+-		PASSTHRU(is_known, "LD_TRACE_LOADED_OBJECTS");
+-		PASSTHRU(is_known, "LD_AOUT_LIBRARY_PATH");
+-		PASSTHRU(is_known, "LD_AOUT_PRELOAD");
+-		PASSTHRU(is_known, "LD_AUDIT");
+-		PASSTHRU(is_known, "LD_BIND_NOT");
+-		PASSTHRU(is_known, "LD_DEBUG");
+-		PASSTHRU(is_known, "LD_DEBUG_OUTPUT");
+-		PASSTHRU(is_known, "LD_DYNAMIC_WEAK");
+-		PASSTHRU(is_known, "LD_HWCAP_MASK");
+-		PASSTHRU(is_known, "LD_KEEPDIR");
+-		PASSTHRU(is_known, "LD_NOWARN");
+-		PASSTHRU(is_known, "LD_ORIGIN_PATH");
+-		PASSTHRU(is_known, "LD_POINTER_GUARD");
+-		PASSTHRU(is_known, "LD_PROFILE");
+-		PASSTHRU(is_known, "LD_PROFILE_OUTPUT");
+-		PASSTHRU(is_known, "LD_SHOW_AUXV");
+-		PASSTHRU(is_known, "LD_USE_LOAD_BIAS");
+-		PASSTHRU(is_known, "LD_VERBOSE");
+-		PASSTHRU(is_known, "LD_WARN");
++		PASSTHRU(has_seen_library_path = true, "LD_LIBRARY_PATH");
++		PASSTHRU((void) 0, "LD_PRELOAD");
++		PASSTHRU((void) 0, "LD_BIND_NOW");
++		PASSTHRU((void) 0, "LD_TRACE_LOADED_OBJECTS");
++		PASSTHRU((void) 0, "LD_AOUT_LIBRARY_PATH");
++		PASSTHRU((void) 0, "LD_AOUT_PRELOAD");
++		PASSTHRU((void) 0, "LD_AUDIT");
++		PASSTHRU((void) 0, "LD_BIND_NOT");
++		PASSTHRU((void) 0, "LD_DEBUG");
++		PASSTHRU((void) 0, "LD_DEBUG_OUTPUT");
++		PASSTHRU((void) 0, "LD_DYNAMIC_WEAK");
++		PASSTHRU((void) 0, "LD_HWCAP_MASK");
++		PASSTHRU((void) 0, "LD_KEEPDIR");
++		PASSTHRU((void) 0, "LD_NOWARN");
++		PASSTHRU((void) 0, "LD_ORIGIN_PATH");
++		PASSTHRU((void) 0, "LD_POINTER_GUARD");
++		PASSTHRU((void) 0, "LD_PROFILE");
++		PASSTHRU((void) 0, "LD_PROFILE_OUTPUT");
++		PASSTHRU((void) 0, "LD_SHOW_AUXV");
++		PASSTHRU((void) 0, "LD_USE_LOAD_BIAS");
++		PASSTHRU((void) 0, "LD_VERBOSE");
++		PASSTHRU((void) 0, "LD_WARN");
+diff --git a/src/extension/ashmem_memfd/ashmem_memfd.c b/src/extension/ashmem_memfd/ashmem_memfd.c
+index 55881ac..4fd8ffb 100644
+--- a/src/extension/ashmem_memfd/ashmem_memfd.c
++++ b/src/extension/ashmem_memfd/ashmem_memfd.c
+@@ -12,0 +13 @@
++#include "attribute.h"
+@@ -173 +174 @@ static void ashmem_memfd_handle_stat_exit(Tracee *tracee, AshmemMemfdState *stat
+-int ashmem_memfd_callback(Extension *extension, ExtensionEvent event, intptr_t data1, intptr_t data2)
++int ashmem_memfd_callback(Extension *extension, ExtensionEvent event, intptr_t data1, intptr_t data2 UNUSED)
+diff --git a/src/extension/fake_id0/chroot.c b/src/extension/fake_id0/chroot.c
+index 2b065cf..a1c3d10 100644
+--- a/src/extension/fake_id0/chroot.c
++++ b/src/extension/fake_id0/chroot.c
+@@ -54 +54,2 @@ int handle_chroot_exit_end(Tracee *tracee, Config *config, bool from_sigsys) {
+-	realpath(path, path_host_absolute);
++	if (realpath(path, path_host_absolute) == NULL)
++		return -errno;
+diff --git a/src/extension/fake_id0/helper_functions.c b/src/extension/fake_id0/helper_functions.c
+index 7602b2f..046c77f 100644
+--- a/src/extension/fake_id0/helper_functions.c
++++ b/src/extension/fake_id0/helper_functions.c
+@@ -207 +207 @@ int get_permissions(char meta_path[PATH_MAX], Config *config, bool uses_real)
+-	else
++	else {
+@@ -209,0 +210 @@ int get_permissions(char meta_path[PATH_MAX], Config *config, bool uses_real)
++	}
+diff --git a/src/extension/hidden_files/hidden_files.c b/src/extension/hidden_files/hidden_files.c
+index 4df3432..ded4d64 100644
+--- a/src/extension/hidden_files/hidden_files.c
++++ b/src/extension/hidden_files/hidden_files.c
+@@ -138 +138 @@ static int handle_getdents(Tracee *tracee)
+-                visible = size >= 0 && size < sizeof(entry) && walden_proc_visible(tracee, entry);
++                visible = size >= 0 && (size_t) size < sizeof(entry) && walden_proc_visible(tracee, entry);
+diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2symlink/link2symlink.c
+index ebbb020..9f0525d 100644
+--- a/src/extension/link2symlink/link2symlink.c
++++ b/src/extension/link2symlink/link2symlink.c
+@@ -274 +274 @@ static int symlink_to_l2s(const char *target, const char *path)
+-		if (size < 0 || size >= sizeof(guest)) {
++		if (size < 0 || (size_t) size >= sizeof(guest)) {
+@@ -1836 +1836 @@ static int prepare_tmpfile(Tracee *tracee, Reg path, Reg flags)
+-		temporary_directory = create_temp_directory(talloc_autofree_context(), "walden-anonymous");
++		temporary_directory = create_temp_directory(NULL, "walden-anonymous");
+@@ -1846 +1846 @@ static int prepare_tmpfile(Tracee *tracee, Reg path, Reg flags)
+-	if (result < 0 || result >= sizeof(file))
++	if (result < 0 || (size_t) result >= sizeof(file))
+@@ -1871 +1871 @@ static int publish_tmpfile(Tracee *tracee)
+-	if (length < 0 || length >= sizeof(source) - 1)
++	if (length < 0 || (size_t) length >= sizeof(source) - 1)
+diff --git a/src/extension/port_switch/port_switch.c b/src/extension/port_switch/port_switch.c
+index abcbd15..0280566 100644
+--- a/src/extension/port_switch/port_switch.c
++++ b/src/extension/port_switch/port_switch.c
+@@ -6,0 +7 @@
++#include <stddef.h>
+@@ -173,2 +174,2 @@ void mod_port(Tracee *tracee, bool is_socketcall, bool is_bind, bool is_udp, str
+-                    write_data(tracee, socketcall_arg2[4], in, sizeof(in));
+-                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_2), socketcall_arg2, sizeof(socketcall_arg2));
++                    write_data(tracee, socketcall_arg2[4] + offsetof(struct sockaddr_in, sin_port),
++                               &in->sin_port, sizeof(in->sin_port));
+@@ -178 +179,2 @@ void mod_port(Tracee *tracee, bool is_socketcall, bool is_bind, bool is_udp, str
+-                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_5), in, sizeof(in));
++                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_5) + offsetof(struct sockaddr_in, sin_port),
++                               &in->sin_port, sizeof(in->sin_port));
+@@ -181,2 +183,2 @@ void mod_port(Tracee *tracee, bool is_socketcall, bool is_bind, bool is_udp, str
+-                    write_data(tracee, socketcall_arg2[1], in, sizeof(in));
+-                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_2), socketcall_arg2, sizeof(socketcall_arg2));
++                    write_data(tracee, socketcall_arg2[1] + offsetof(struct sockaddr_in, sin_port),
++                               &in->sin_port, sizeof(in->sin_port));
+@@ -186 +188,2 @@ void mod_port(Tracee *tracee, bool is_socketcall, bool is_bind, bool is_udp, str
+-                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_2), in, sizeof(in));
++                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_2) + offsetof(struct sockaddr_in, sin_port),
++                               &in->sin_port, sizeof(in->sin_port));
+@@ -203,2 +206,2 @@ void mod_port(Tracee *tracee, bool is_socketcall, bool is_bind, bool is_udp, str
+-                    write_data(tracee, socketcall_arg2[4], in6, sizeof(in6));
+-                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_2), socketcall_arg2, sizeof(socketcall_arg2));
++                    write_data(tracee, socketcall_arg2[4] + offsetof(struct sockaddr_in6, sin6_port),
++                               &in6->sin6_port, sizeof(in6->sin6_port));
+@@ -208 +211,2 @@ void mod_port(Tracee *tracee, bool is_socketcall, bool is_bind, bool is_udp, str
+-                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_5), in6, sizeof(in6));
++                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_5) + offsetof(struct sockaddr_in6, sin6_port),
++                               &in6->sin6_port, sizeof(in6->sin6_port));
+@@ -211,2 +215,2 @@ void mod_port(Tracee *tracee, bool is_socketcall, bool is_bind, bool is_udp, str
+-                    write_data(tracee, socketcall_arg2[1], in6, sizeof(in6));
+-                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_2), socketcall_arg2, sizeof(socketcall_arg2));
++                    write_data(tracee, socketcall_arg2[1] + offsetof(struct sockaddr_in6, sin6_port),
++                               &in6->sin6_port, sizeof(in6->sin6_port));
+@@ -216 +220,2 @@ void mod_port(Tracee *tracee, bool is_socketcall, bool is_bind, bool is_udp, str
+-                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_2), in6, sizeof(in6));
++                    write_data(tracee, peek_reg(tracee, CURRENT, SYSARG_2) + offsetof(struct sockaddr_in6, sin6_port),
++                               &in6->sin6_port, sizeof(in6->sin6_port));
+diff --git a/src/extension/sysvipc/sysvipc_shm.c b/src/extension/sysvipc/sysvipc_shm.c
+index c3c02fd..f0e9230 100644
+--- a/src/extension/sysvipc/sysvipc_shm.c
++++ b/src/extension/sysvipc/sysvipc_shm.c
+@@ -736,3 +736,3 @@ void sysvipc_shm_fill_proc(FILE *proc_file, struct SysVIpcNamespace *ipc_namespa
+-			"%10d %10d  %4o %21lu %5u %5u  "
+-			"%5lu %5u %5u %5u %5u %10llu %10llu %10llu "
+-			"%21lu %21lu\n",
++			"%10d %10d  %4o %21zu %5u %5u  "
++			"%5llu %5u %5u %5u %5u %10llu %10llu %10llu "
++			"%21zu %21zu\n",
+@@ -745 +745 @@ void sysvipc_shm_fill_proc(FILE *proc_file, struct SysVIpcNamespace *ipc_namespa
+-			shm->stats.shm_nattch,
++			(unsigned long long) shm->stats.shm_nattch,
+@@ -754 +754 @@ void sysvipc_shm_fill_proc(FILE *proc_file, struct SysVIpcNamespace *ipc_namespa
+-			0L
++			(size_t) 0
+@@ -821 +821 @@ void sysvipc_shm_helper_main() {
+-	char *path;
++	char *path = create_temp_socket_path("ps");
+@@ -823,27 +823,6 @@ void sysvipc_shm_helper_main() {
+-	struct sockaddr_un addr = {
+-		.sun_family = AF_UNIX
+-	};
+-	for (int i = 0;; i++) {
+-		path = create_temp_name(NULL, "prootshm");
+-		(void) mktemp(path);
+-
+-		if (strlen(path) > SYSVIPC_SHMHELPER_SOCKET_LEN) {
+-			close(socket_server_fd);
+-			fprintf(stderr, "proot-shm-helper: Temporary path too long\n");
+-			_exit(1);
+-		}
+-
+-		memset(addr.sun_path, 0 , sizeof(addr.sun_path));
+-		strncpy(addr.sun_path, path, sizeof(addr.sun_path));
+-
+-		if (bind(socket_server_fd, (struct sockaddr *) &addr, sizeof(addr)) == 0) {
+-			break;
+-		}
+-
+-		if (i >= 64) {
+-			perror("proot-shm-helper: bind");
+-			TALLOC_FREE(path);
+-			close(socket_server_fd);
+-			_exit(1);
+-		}
+-		TALLOC_FREE(path);
++	struct sockaddr_un addr = { .sun_family = AF_UNIX };
++	if (path == NULL || strlen(path) >= sizeof(addr.sun_path) || socket_server_fd < 0) {
++		fprintf(stderr, "proot-shm-helper: Cannot prepare temporary socket\n");
++		if (path != NULL)
++			talloc_free(talloc_parent(path));
++		_exit(1);
+@@ -851,5 +830,6 @@ void sysvipc_shm_helper_main() {
+-
+-	if (listen(socket_server_fd, 1) < 0) {
+-		perror("proot-shm-helper: listen");
+-		unlink(path);
+-		_exit(0);
++	strcpy(addr.sun_path, path);
++	if (bind(socket_server_fd, (struct sockaddr *) &addr, sizeof(addr)) < 0 ||
++	    listen(socket_server_fd, 1) < 0) {
++		perror("proot-shm-helper: socket");
++		talloc_free(talloc_parent(path));
++		_exit(1);
+@@ -959 +939 @@ void sysvipc_shm_helper_main() {
+-	unlink(path);
++	talloc_free(talloc_parent(path));
+diff --git a/src/loader/assembly-arm.h b/src/loader/assembly-arm.h
+index 6848d4d..a03c1cc 100644
+--- a/src/loader/assembly-arm.h
++++ b/src/loader/assembly-arm.h
+@@ -42 +42 @@
+-		: "memory", "sp", "r0", "pc");			\
++		: "memory", "r0");			\
+diff --git a/src/loader/assembly-arm64.h b/src/loader/assembly-arm64.h
+index 4a79db3..36f6825 100644
+--- a/src/loader/assembly-arm64.h
++++ b/src/loader/assembly-arm64.h
+@@ -42 +42 @@
+-		: "memory", "sp", "x0");			\
++		: "memory", "x0");			\
+diff --git a/src/path/glue.c b/src/path/glue.c
+index 816a339..a52de23 100644
+--- a/src/path/glue.c
++++ b/src/path/glue.c
+@@ -76 +76 @@ static void set_placeholder_destructor(const char *path)
+-	autofreed = talloc_autofree_context();
++	autofreed = process_cleanup_context();
+diff --git a/src/path/temp.c b/src/path/temp.c
+index dde2296..5d7cb0d 100644
+--- a/src/path/temp.c
++++ b/src/path/temp.c
+@@ -11,0 +12,18 @@
++#include "path/temp.h"
++
++static TALLOC_CTX *cleanup_context;
++
++static void release_process_temporary_files(void)
++{
++	TALLOC_FREE(cleanup_context);
++}
++
++TALLOC_CTX *process_cleanup_context(void)
++{
++	if (cleanup_context == NULL) {
++		cleanup_context = talloc_new(NULL);
++		if (cleanup_context != NULL && atexit(release_process_temporary_files) != 0)
++			TALLOC_FREE(cleanup_context);
++	}
++	return cleanup_context;
++}
+@@ -37 +55 @@ const char *get_temp_directory()
+-	temp_directory = talloc_strdup(talloc_autofree_context(), tmp);
++	temp_directory = talloc_strdup(process_cleanup_context(), tmp);
+@@ -273 +291 @@ char *create_temp_name(TALLOC_CTX *context, const char *prefix)
+-		context = talloc_autofree_context();
++		context = process_cleanup_context();
+@@ -374,0 +393,11 @@ error:
++
++char *create_temp_socket_path(const char *prefix)
++{
++	const char *directory = create_temp_directory(NULL, prefix);
++	if (directory == NULL)
++		return NULL;
++	char *path = talloc_asprintf(directory, "%s/s", directory);
++	if (path == NULL)
++		talloc_free((void *) directory);
++	return path;
++}
+diff --git a/src/path/temp.h b/src/path/temp.h
+index 27fca9f..f10736c 100644
+--- a/src/path/temp.h
++++ b/src/path/temp.h
+@@ -27,0 +28,2 @@
++extern TALLOC_CTX *process_cleanup_context(void);
++extern char *create_temp_socket_path(const char *prefix);
+diff --git a/src/syscall/socket.c b/src/syscall/socket.c
+index 6ada57a..35c72cd 100644
+--- a/src/syscall/socket.c
++++ b/src/syscall/socket.c
+@@ -179 +179 @@ int translate_socketcall_enter(Tracee *tracee, word_t *address, int size)
+-		shorter_host_path = create_temp_name(NULL, "proot");
++		shorter_host_path = create_temp_socket_path("p");
+@@ -183 +182,0 @@ int translate_socketcall_enter(Tracee *tracee, word_t *address, int size)
+-		(void) mktemp(shorter_host_path);
+diff --git a/src/tracee/mem.c b/src/tracee/mem.c
+index 925f4bd..7087fb5 100644
+--- a/src/tracee/mem.c
++++ b/src/tracee/mem.c
+@@ -36,0 +37 @@
++#include "attribute.h"
+@@ -199 +200 @@ static int ptrace_pokedata_or_via_stub(Tracee *tracee, word_t addr, word_t word)
+-void mem_prepare_after_execve(Tracee *tracee)
++void mem_prepare_after_execve(Tracee *tracee UNUSED)
+@@ -206 +207 @@ void mem_prepare_after_execve(Tracee *tracee)
+-void mem_prepare_before_first_execve(Tracee *tracee)
++void mem_prepare_before_first_execve(Tracee *tracee UNUSED)
+diff --git a/src/tracee/reg.c b/src/tracee/reg.c
+index c26df64..1d6eaba 100644
+--- a/src/tracee/reg.c
++++ b/src/tracee/reg.c
+@@ -34,0 +35 @@
++#include "attribute.h"
+@@ -291 +292 @@ int fetch_regs(Tracee *tracee)
+-int push_specific_regs(Tracee *tracee, bool including_sysnum)
++int push_specific_regs(Tracee *tracee, bool including_sysnum UNUSED)
+diff --git a/src/tracee/seccomp.c b/src/tracee/seccomp.c
+index b5d3c8a..dfa15a4 100644
+--- a/src/tracee/seccomp.c
++++ b/src/tracee/seccomp.c
+@@ -344,4 +344,6 @@ static int handle_seccomp_event_common(Tracee *tracee)
+-            	translate_path(tracee, path, AT_FDCWD, original, true);
+-		errno = 0;
+-		status = statfs64(path, &my_statfs64);
+-		if (errno != 0) {
++		status = translate_path(tracee, path, AT_FDCWD, original, true);
++		if (status < 0) {
++			set_result_after_seccomp(tracee, status);
++			break;
++		}
++		if (statfs64(path, &my_statfs64) < 0) {
+@@ -631 +633 @@ static int handle_seccomp_event_common(Tracee *tracee)
+-		else if (sysnum == PR_setresgid)
++		else
+@@ -638 +640 @@ static int handle_seccomp_event_common(Tracee *tracee)
+-		if (rxid != rxid_ && rxid != -1)
++		if (rxid != rxid_ && rxid != (gid_t) -1)
+@@ -640 +642 @@ static int handle_seccomp_event_common(Tracee *tracee)
+-		if (exid != exid_ && exid != -1)
++		if (exid != exid_ && exid != (gid_t) -1)
+@@ -642 +644 @@ static int handle_seccomp_event_common(Tracee *tracee)
+-		if (sxid != sxid_ && sxid != -1)
++		if (sxid != sxid_ && sxid != (gid_t) -1)

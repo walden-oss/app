@@ -77,7 +77,7 @@ wayland="$stage/wayland-1.26.0"
 (
     cd "$ffi"
     CC="$compiler" AR="$toolchain/llvm-ar" RANLIB="$toolchain/llvm-ranlib" CFLAGS="-O2 -fPIC" \
-        ./configure --host="$host" --disable-shared --enable-static --disable-docs \
+        ./configure --host="$host" --disable-shared --enable-static --disable-docs --disable-raw-api \
         --disable-multi-os-directory --prefix="$stage/ffi-installed" > "$stage/ffi-configure.log"
     make -j2 install > "$stage/ffi-make.log"
 )

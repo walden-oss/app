@@ -31,10 +31,7 @@
     <string name="terminal_shortcuts_title">终端快捷键</string>
     <string name="terminal_shortcuts_section">终端</string>
     <string name="terminal_shortcuts_summary">排列触屏键位，设置点按和长按动作</string>
-    <string name="terminal_shortcuts_visibility">快捷键条显示方式</string>
-    <string name="terminal_shortcuts_always">始终</string>
-    <string name="terminal_shortcuts_hidden">隐藏</string>
-    <string name="terminal_shortcuts_auto_hint">未连接外接字母键盘时自动显示快捷键条。</string>
+    <string name="terminal_shortcuts_visibility">显示快捷键栏</string>
     <string name="terminal_shortcuts_keys">快捷键</string>
     <string name="terminal_shortcut_add">添加快捷键</string>
     <string name="terminal_shortcut_edit">编辑快捷键</string>
@@ -67,4 +64,19 @@
     <string name="stats_blur_unavailable">当前屏幕的 Android 窗口模糊不可用。</string>
     <string name="stats_submit_only">%1$.2f ms/次提交</string>
     <string name="stats_superseded_only">替换 %1$d 帧</string>
+    <string name="shortcuts_compact">紧凑</string>
+    <string name="shortcuts_standard">标准</string>
+    <string name="shortcuts_layout">快捷键布局</string>
+    <string name="shortcuts_hide_hardware">连接硬件键盘时隐藏</string>
+    <string name="shortcut_start_row">从此键开始新一行</string>
+    <string name="desktop_shortcuts_window">浮动快捷键</string>
+    <string name="desktop_move_shortcuts">拖动快捷键浮窗</string>
+    <string name="desktop_configure_shortcuts">编辑桌面快捷键</string>
+    <string name="desktop_overlay_settings">桌面浮窗</string>
+    <string name="desktop_overlay_settings_summary">调整控制入口、快捷键浮窗位置和图标</string>
+    <string name="desktop_overlay_placement">浮窗位置</string>
+    <string name="desktop_choose_icon">选择 PNG 或 SVG</string>
+    <string name="desktop_icon_import_error">无法载入此 PNG 或 SVG。</string>
+    <string name="stats_runtime_edit">调整叠层</string>
+    <string name="shortcuts_wrap">快捷键自动换行</string>
 </resources>

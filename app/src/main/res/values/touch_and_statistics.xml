@@ -31,10 +31,7 @@
     <string name="terminal_shortcuts_title">Terminal shortcuts</string>
     <string name="terminal_shortcuts_section">Terminal</string>
     <string name="terminal_shortcuts_summary">Arrange touch keys and choose what tap and hold send</string>
-    <string name="terminal_shortcuts_visibility">Shortcut bar visibility</string>
-    <string name="terminal_shortcuts_always">Always</string>
-    <string name="terminal_shortcuts_hidden">Hidden</string>
-    <string name="terminal_shortcuts_auto_hint">Auto shows the shortcut bar when no external typing keyboard is connected.</string>
+    <string name="terminal_shortcuts_visibility">Show shortcut bar</string>
     <string name="terminal_shortcuts_keys">Keys</string>
     <string name="terminal_shortcut_add">Add shortcut</string>
     <string name="terminal_shortcut_edit">Edit shortcut</string>
@@ -67,4 +64,19 @@
     <string name="stats_blur_unavailable">Android has disabled window blur on this display.</string>
     <string name="stats_submit_only">%1$.2f ms/submit</string>
     <string name="stats_superseded_only">%1$d replaced</string>
+    <string name="shortcuts_compact">Compact</string>
+    <string name="shortcuts_standard">Standard</string>
+    <string name="shortcuts_layout">Shortcut layout</string>
+    <string name="shortcuts_hide_hardware">Hide when a hardware keyboard is connected</string>
+    <string name="shortcut_start_row">Start a new row here</string>
+    <string name="desktop_shortcuts_window">Floating shortcuts</string>
+    <string name="desktop_move_shortcuts">Drag shortcut window</string>
+    <string name="desktop_configure_shortcuts">Edit desktop shortcuts</string>
+    <string name="desktop_overlay_settings">Desktop overlays</string>
+    <string name="desktop_overlay_settings_summary">Place the controls and shortcuts, and choose an icon</string>
+    <string name="desktop_overlay_placement">Placement</string>
+    <string name="desktop_choose_icon">Choose PNG or SVG</string>
+    <string name="desktop_icon_import_error">Could not load this PNG or SVG.</string>
+    <string name="stats_runtime_edit">Adjust overlay</string>
+    <string name="shortcuts_wrap">Wrap shortcut keys</string>
 </resources>

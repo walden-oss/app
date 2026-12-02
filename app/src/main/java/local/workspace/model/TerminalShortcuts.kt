@@ -6,11 +6,10 @@ import local.workspace.tr
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal enum class TerminalToolbarMode(private val title: Int) {
-    Auto(R.string.text_auto), Always(R.string.terminal_shortcuts_always), Hidden(R.string.terminal_shortcuts_hidden);
+internal enum class ShortcutDensity(private val title: Int) {
+    Compact(R.string.shortcuts_compact), Standard(R.string.shortcuts_standard);
 
     val label get() = tr(title)
-    fun visible(keyboardConnected: Boolean) = this == Always || this == Auto && !keyboardConnected
 }
 
 internal enum class TerminalModifier(val mask: Int, val label: String) {
@@ -68,6 +67,7 @@ internal data class TerminalShortcut(
     val name: String,
     val tap: TerminalChord,
     val hold: TerminalChord? = null,
+    val startRow: Boolean = false,
 ) {
     val description: String get() {
         val resource = if (name == tap.label || name == terminalDefaults.firstOrNull { it.id == id }?.name)
@@ -76,7 +76,7 @@ internal data class TerminalShortcut(
     }
 
     fun encode(): JSONObject = JSONObject().put("id", id).put("name", name)
-        .put("tap", tap.encode()).put("hold", hold?.encode())
+        .put("tap", tap.encode()).put("hold", hold?.encode()).put("startRow", startRow)
 
     companion object {
         const val MaxName = 24
@@ -89,7 +89,8 @@ internal data class TerminalShortcut(
             val id = json.optString("id").takeIf { it.matches(Regex("[A-Za-z0-9-]{1,64}")) } ?: return null
             val name = json.optString("name").filterNot(Char::isISOControl).trim().take(MaxName)
             val tap = TerminalChord.decode(json.optJSONObject("tap")) ?: return null
-            return TerminalShortcut(id, name.ifEmpty { tap.label }, tap, TerminalChord.decode(json.optJSONObject("hold")))
+            return TerminalShortcut(id, name.ifEmpty { tap.label }, tap, TerminalChord.decode(json.optJSONObject("hold")),
+                json.optBoolean("startRow"))
         }
     }
 }
@@ -112,23 +113,32 @@ private val terminalDefaults = listOf(
 )
 
 internal data class TerminalShortcutPreferences(
-    val mode: TerminalToolbarMode = TerminalToolbarMode.Auto,
+    val enabled: Boolean = true,
+    val hideWithHardware: Boolean = true,
+    val density: ShortcutDensity = ShortcutDensity.Compact,
+    val wrap: Boolean = false,
     val keys: List<TerminalShortcut> = terminalDefaults,
 ) {
-    fun encode(): JSONObject = JSONObject().put("mode", mode.name).put("keys", JSONArray(keys.map(TerminalShortcut::encode)))
+    fun visible(keyboardConnected: Boolean) = enabled && !(hideWithHardware && keyboardConnected)
+
+    fun encode(): JSONObject = JSONObject().put("enabled", enabled).put("hideWithHardware", hideWithHardware)
+        .put("density", density.name).put("wrap", wrap).put("keys", JSONArray(keys.map(TerminalShortcut::encode)))
 
     companion object {
-        const val MaxKeys = 32
-
-        fun decode(json: JSONObject?): TerminalShortcutPreferences {
-            if (json == null) return TerminalShortcutPreferences()
-            val mode = TerminalToolbarMode.entries.firstOrNull { it.name == json.optString("mode") } ?: TerminalToolbarMode.Auto
+        fun decode(json: JSONObject?, defaults: TerminalShortcutPreferences = TerminalShortcutPreferences()): TerminalShortcutPreferences {
+            if (json == null) return defaults
             val keys = json.optJSONArray("keys")?.let { array ->
-                (0 until minOf(array.length(), MaxKeys)).mapNotNull { index ->
+                (0 until array.length()).mapNotNull { index ->
                     array.optJSONObject(index)?.let(TerminalShortcut::decode)
                 }.distinctBy(TerminalShortcut::id)
-            } ?: terminalDefaults
-            return TerminalShortcutPreferences(mode, keys)
+            } ?: defaults.keys
+            return TerminalShortcutPreferences(
+                enabled = json.optBoolean("enabled", defaults.enabled && json.optString("mode") != "Hidden"),
+                hideWithHardware = json.optBoolean("hideWithHardware", defaults.hideWithHardware),
+                density = ShortcutDensity.entries.firstOrNull { it.name == json.optString("density") } ?: defaults.density,
+                wrap = json.optBoolean("wrap", defaults.wrap),
+                keys = keys,
+            )
         }
     }
 }

@@ -2,12 +2,12 @@ package local.workspace.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -24,7 +24,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -45,12 +44,14 @@ import local.workspace.tr
 import kotlin.math.roundToInt
 
 @Composable
-internal fun StatisticsControls(options: StatisticsPreferences, update: (StatisticsPreferences) -> Unit, preview: Boolean) {
+internal fun StatisticsControls(options: StatisticsPreferences, update: (StatisticsPreferences) -> Unit) {
     var opacity by remember(options.opacity) { mutableFloatStateOf(options.opacity.toFloat()) }
     var blur by remember(options.blurDp) { mutableFloatStateOf(options.blurDp.toFloat()) }
     val onlyFps = options.metrics == setOf(StatisticsMetric.Fps)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (preview) StatisticsPreview(options.copy(opacity = opacity.roundToInt(), blurDp = blur.roundToInt()))
+        StatisticsPreview(options.copy(opacity = opacity.roundToInt(), blurDp = blur.roundToInt())) {
+            update(options.copy(position = it))
+        }
         FilterChip(onlyFps, { update(options.copy(metrics = setOf(StatisticsMetric.Fps))) },
             label = { Text(tr(R.string.stats_fps_only)) },
             leadingIcon = if (onlyFps) { { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) } } else null)
@@ -65,7 +66,7 @@ internal fun StatisticsControls(options: StatisticsPreferences, update: (Statist
                     leadingIcon = if (selected) { { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) } } else null)
             }
         }
-        CatalogSelect(tr(R.string.text_position), options.position, StatisticsPosition.entries, { it.label }) {
+        CornerButtons(options.position) {
             update(options.copy(position = it))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -102,13 +103,13 @@ private fun StatisticsSlider(modifier: Modifier, title: String, reading: String,
 }
 
 @Composable
-private fun StatisticsPreview(options: StatisticsPreferences) {
+private fun StatisticsPreview(options: StatisticsPreferences, dock: (StatisticsPosition) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val sample = remember {
         FrameSample(FrameStatistics(119.8f, 97.4f, 0, 120, 1, 0.42f, 1920, 1080, 120f),
             listOf(92f, 109f, 105f, 117f, 118f, 105f, 119f, 120f, 92f, 118f, 120f, 118f, 120f, 119.8f))
     }
-    Box(Modifier.fillMaxWidth().heightIn(min = 132.dp).clip(MaterialTheme.shapes.large)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(132.dp).clip(MaterialTheme.shapes.large).padding(5.dp)) {
         Canvas(Modifier.matchParentSize().blur(options.blurDp.dp)) {
             drawRect(Brush.linearGradient(listOf(colors.primary, colors.tertiaryContainer, colors.secondary)))
             val width = size.width / 7
@@ -121,6 +122,6 @@ private fun StatisticsPreview(options: StatisticsPreferences) {
                     CornerRadius(8.dp.toPx()))
             }
         }
-        FrameStatisticsCard(options, sample, Modifier.align(options.position.alignment).padding(8.dp))
+        CornerDock(options.position, dock) { grip -> FrameStatisticsCard(options, sample, grip) }
     }
 }

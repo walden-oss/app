@@ -83,6 +83,7 @@ dependencies {
     }
     implementation("org.msgpack:msgpack-core:0.9.11")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
+    implementation("com.caverock:androidsvg-aar:1.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("org.tukaani:xz:1.10")

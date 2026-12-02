@@ -44,6 +44,8 @@ import local.workspace.input.KeyboardLayout
 import local.workspace.input.LocalHardwareInputRouter
 import local.workspace.input.isDirectionalKey
 import local.workspace.input.PointerGestures
+import local.workspace.model.TerminalChord
+import local.workspace.model.TerminalModifier
 import kotlin.concurrent.thread
 
 private class DesktopSurface(private val onFirstFrame: () -> Unit,
@@ -79,9 +81,27 @@ internal class DesktopInputPort {
     var modifiers by mutableStateOf(emptySet<Int>())
         private set
 
-    fun toggleModifier(code: Int) {
-        modifiers = if (code in modifiers) modifiers - code else modifiers + code
+    fun applyShortcut(chord: TerminalChord) {
+        val selected = shortcutModifiers(chord)
+        if (chord.key == null) {
+            modifiers = if (modifiers.containsAll(selected)) modifiers - selected.toSet() else modifiers + selected
+        } else {
+            val key = KeyboardLayout.byAndroid[chord.key]?.code ?: return
+            tap(*(selected + key).toIntArray())
+        }
     }
+
+    fun isShortcutLatched(chord: TerminalChord) = chord.key == null && modifiers.containsAll(shortcutModifiers(chord))
+
+    private fun shortcutModifiers(chord: TerminalChord) = TerminalModifier.entries
+        .filter { chord.modifiers and it.mask != 0 }.map {
+            when (it) {
+                TerminalModifier.Ctrl -> 29
+                TerminalModifier.Alt -> 56
+                TerminalModifier.Shift -> 42
+                TerminalModifier.Super -> 125
+            }
+        }
 
     fun clearModifiers() { if (modifiers.isNotEmpty()) modifiers = emptySet() }
 

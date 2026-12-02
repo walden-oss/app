@@ -47,35 +47,48 @@ import local.workspace.model.TerminalKeyCatalog
 import local.workspace.model.TerminalModifier
 import local.workspace.model.TerminalShortcut
 import local.workspace.model.TerminalShortcutPreferences
-import local.workspace.model.TerminalToolbarMode
+import local.workspace.model.ShortcutDensity
 import local.workspace.terminal.TerminalTouchKeys
 import local.workspace.tr
 import java.util.UUID
 
 @Composable
-internal fun TerminalShortcutEditor(preferences: TerminalShortcutPreferences, save: (TerminalShortcutPreferences) -> Unit) {
+internal fun TerminalShortcutEditor(
+    preferences: TerminalShortcutPreferences,
+    defaults: TerminalShortcutPreferences = TerminalShortcutPreferences(),
+    terminal: Boolean = true,
+    save: (TerminalShortcutPreferences) -> Unit,
+) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     val keys = preferences.keys
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        SettingsPanel(tr(R.string.terminal_shortcuts_visibility)) {
-            ChoiceGroup(TerminalToolbarMode.entries, preferences.mode, { save(preferences.copy(mode = it)) }) {
+        SettingsPanel(tr(R.string.shortcuts_layout)) {
+            if (terminal) {
+                ToggleRow(tr(R.string.terminal_shortcuts_visibility), "", preferences.enabled) {
+                    save(preferences.copy(enabled = it))
+                }
+                ToggleRow(tr(R.string.shortcuts_hide_hardware), "", preferences.hideWithHardware) {
+                    save(preferences.copy(hideWithHardware = it))
+                }
+            }
+            ToggleRow(tr(R.string.shortcuts_wrap), "", preferences.wrap) {
+                save(preferences.copy(wrap = it))
+            }
+            ChoiceGroup(ShortcutDensity.entries, preferences.density, { save(preferences.copy(density = it)) }) {
                 Text(it.label, maxLines = 1)
             }
-            if (preferences.mode == TerminalToolbarMode.Auto)
-                Text(tr(R.string.terminal_shortcuts_auto_hint), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val palette = LocalTerminalPalette.current
         Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = Color(palette.background)) {
             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("~ $", Modifier.padding(start = 12.dp, top = 8.dp),
+                if (terminal) Text("~ $", Modifier.padding(start = 12.dp, top = 4.dp),
                     fontFamily = FontFamily.Monospace, color = Color(palette.foreground))
-                TerminalTouchKeys(keys, onKeyboard = null, onTap = { editing = it.id }, onHold = { editing = it.id },
-                    selectedId = editing?.takeIf(String::isNotEmpty))
+                TerminalTouchKeys(preferences, onKeyboard = null, onTap = { editing = it.id }, onHold = { editing = it.id },
+                    modifier = Modifier.heightIn(max = 200.dp), selectedId = editing?.takeIf(String::isNotEmpty))
             }
         }
         SettingsPanel(tr(R.string.terminal_shortcuts_keys), action = {
-            IconButton(onClick = { editing = "" }, enabled = keys.size < TerminalShortcutPreferences.MaxKeys) {
+            IconButton(onClick = { editing = "" }) {
                 Icon(Icons.Filled.Add, tr(R.string.terminal_shortcut_add))
             }
         }) {
@@ -107,8 +120,7 @@ internal fun TerminalShortcutEditor(preferences: TerminalShortcutPreferences, sa
                     }
                 }
             }
-            val defaults = remember { TerminalShortcutPreferences().keys }
-            if (keys != defaults) TextButton(onClick = { save(preferences.copy(keys = defaults)) }) {
+            if (keys != defaults.keys) TextButton(onClick = { save(preferences.copy(keys = defaults.keys)) }) {
                 Text(tr(R.string.text_reset_to_default))
             }
         }
@@ -142,6 +154,7 @@ private fun EditShortcutDialog(original: TerminalShortcut?, close: () -> Unit, d
     var name by rememberSaveable(id) { mutableStateOf(original?.name.orEmpty()) }
     var tap by remember(id) { mutableStateOf(original?.tap) }
     var hold by remember(id) { mutableStateOf(original?.hold) }
+    var startRow by rememberSaveable(id) { mutableStateOf(original?.startRow ?: false) }
     var gesture by rememberSaveable(id) { mutableStateOf<ShortcutGesture?>(null) }
     val colors = MaterialTheme.colorScheme
     AlertDialog(
@@ -161,6 +174,7 @@ private fun EditShortcutDialog(original: TerminalShortcut?, close: () -> Unit, d
                 SettingAction(tr(R.string.terminal_shortcut_hold), hold?.label ?: tr(R.string.terminal_shortcut_none)) {
                     gesture = ShortcutGesture.Hold
                 }
+                ToggleRow(tr(R.string.shortcut_start_row), "", startRow) { startRow = it }
                 if (original != null) Row {
                     IconButton(onClick = { up?.invoke() }, enabled = up != null) {
                         Icon(Icons.Filled.KeyboardArrowUp, tr(R.string.terminal_shortcut_move_up))
@@ -178,7 +192,7 @@ private fun EditShortcutDialog(original: TerminalShortcut?, close: () -> Unit, d
         confirmButton = {
             Button(onClick = {
                 val primary = checkNotNull(tap)
-                save(TerminalShortcut(id, name.trim().ifEmpty { primary.label }, primary, hold))
+                save(TerminalShortcut(id, name.trim().ifEmpty { primary.label }, primary, hold, startRow))
             }, enabled = tap != null) { Text(tr(R.string.text_save)) }
         },
     )

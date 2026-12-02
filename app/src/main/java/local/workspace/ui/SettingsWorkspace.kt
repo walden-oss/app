@@ -84,8 +84,8 @@ import local.workspace.model.Settings
 import local.workspace.model.TouchMode
 import local.workspace.model.DesktopOrientation
 import local.workspace.model.PointerAxes
-import local.workspace.model.ToolbarEdge
 import local.workspace.model.StatisticsPreferences
+import local.workspace.model.defaultDesktopShortcuts
 import local.workspace.input.DesktopKeyService
 
 @Serializable
@@ -105,6 +105,8 @@ internal enum class SettingSection(private val titleId: Int, private val summary
 internal enum class SettingDetail(private val titleId: Int) {
     Keyboard(R.string.text_keyboard_mapping),
     TerminalShortcuts(R.string.terminal_shortcuts_title),
+    DesktopControls(R.string.desktop_overlay_settings),
+    DesktopShortcuts(R.string.desktop_configure_shortcuts),
     Mesa(R.string.text_mesa_driver_file),
     Configuration(R.string.container_config_title);
 
@@ -148,6 +150,14 @@ internal fun SettingsWorkspace(
                             detail == SettingDetail.TerminalShortcuts -> TerminalShortcutEditor(state.appearance.terminalShortcuts) {
                                 controller.saveAppearance(state.appearance.copy(terminalShortcuts = it))
                             }
+                            detail == SettingDetail.DesktopControls ->
+                                DesktopOverlaySettings(controller, state.appearance.desktopOverlays, settings.desktop,
+                                    { save(settings.copy(desktop = it)) }) { onDetail(SettingDetail.DesktopShortcuts) }
+                            detail == SettingDetail.DesktopShortcuts ->
+                                TerminalShortcutEditor(state.appearance.desktopOverlays.shortcuts, defaultDesktopShortcuts, terminal = false) {
+                                    val appearance = controller.state.value.appearance
+                                    controller.saveAppearance(appearance.copy(desktopOverlays = appearance.desktopOverlays.copy(shortcuts = it)))
+                                }
                             detail == SettingDetail.Mesa -> DriverSettings(state, controller, settings, distribution, save)
                             detail == SettingDetail.Configuration && distribution != null -> ContainerConfigurationEditor(distribution, state, controller)
                             active != null -> SettingsDetail(state, controller, settings, runtime, distribution, active,
@@ -257,7 +267,8 @@ private fun SettingsDetail(
             SettingSection.Display -> DisplaySettings(settings, save)
             SettingSection.Input -> InputSettings(settings, save, distribution == null,
                 keyboard = { onDetail(SettingDetail.Keyboard) },
-                terminalShortcuts = { onDetail(SettingDetail.TerminalShortcuts) })
+                terminalShortcuts = { onDetail(SettingDetail.TerminalShortcuts) },
+                desktopControls = { onDetail(SettingDetail.DesktopControls) })
             SettingSection.Linux -> {
                 LinuxSettings(settings, runtime, distribution, controller,
                     state.drivers.installed.firstOrNull { it.id == settings.mesaPackage }?.label, save,
@@ -320,7 +331,7 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
             save(settings.copy(desktop = settings.desktop.copy(statistics = options)))
         SettingsPanel(tr(R.string.stats_overlay)) {
             ToggleRow(tr(R.string.stats_show_overlay), tr(R.string.stats_explanation), stats.enabled) { update(stats.copy(enabled = it)) }
-            if (stats.enabled) StatisticsControls(stats, ::update, preview = true)
+            if (stats.enabled) StatisticsControls(stats, ::update)
         }
     }
     SettingsPanel(tr(R.string.text_display_behavior)) {
@@ -460,7 +471,7 @@ private fun DisplayPreview(size: Pair<Int, Int>, refreshHz: Int, native: Boolean
 
 @Composable
 private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: Boolean,
-    keyboard: () -> Unit, terminalShortcuts: () -> Unit) {
+    keyboard: () -> Unit, terminalShortcuts: () -> Unit, desktopControls: () -> Unit) {
     val count = settings.keyMap.size + settings.androidKeyMap.size
     val input = settings.desktop
     val saveInput: (local.workspace.model.DesktopPreferences) -> Unit = { save(settings.copy(desktop = it)) }
@@ -533,16 +544,12 @@ private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: 
         }
     }
     SettingsPanel(tr(R.string.desktop_controls)) {
-        ToggleRow(tr(R.string.text_extra_keys), "", input.toolbarEnabled) { saveInput(input.copy(toolbarEnabled = it)) }
-        ToggleRow(tr(R.string.desktop_open_controls_at_start), "", input.toolbarInitiallyVisible) {
-            saveInput(input.copy(toolbarInitiallyVisible = it))
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            CatalogSelect(tr(R.string.desktop_controls_start_position), input.toolbarEdge, ToolbarEdge.entries, { it.label }) {
-                saveInput(input.copy(toolbarEdge = it))
-            }
-            CatalogSelect(tr(R.string.desktop_idle_opacity), input.handleIdleOpacity, listOf(20, 35, 50, 65, 75), { "$it%" }) {
-                saveInput(input.copy(handleIdleOpacity = it))
+        if (global) {
+            SettingAction(tr(R.string.desktop_overlay_settings), tr(R.string.desktop_overlay_settings_summary), onClick = desktopControls)
+        } else {
+            ToggleRow(tr(R.string.text_extra_keys), "", input.toolbarEnabled) { saveInput(input.copy(toolbarEnabled = it)) }
+            ToggleRow(tr(R.string.desktop_open_controls_at_start), "", input.toolbarInitiallyVisible) {
+                saveInput(input.copy(toolbarInitiallyVisible = it))
             }
         }
     }

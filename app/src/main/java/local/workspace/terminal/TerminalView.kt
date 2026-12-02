@@ -33,6 +33,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Arrangement
@@ -86,6 +87,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalDensity
@@ -97,7 +99,7 @@ import local.workspace.tr
 import local.workspace.model.Appearance
 import local.workspace.model.TerminalPalette
 import local.workspace.model.TerminalChord
-import local.workspace.model.TerminalShortcut
+import local.workspace.model.TerminalShortcutPreferences
 import local.workspace.ui.LocalTerminalTypeface
 import local.workspace.ui.LocalTerminalPalette
 import local.workspace.ui.LocalTerminalFontSize
@@ -124,8 +126,9 @@ internal fun TerminalPane(
     persistZoom: ((Int) -> Unit)? = null,
     roundCorners: Boolean = !fullscreen,
     onFocusChanged: ((Boolean) -> Unit)? = null,
-    touchKeys: List<TerminalShortcut>? = null,
+    touchKeys: TerminalShortcutPreferences? = null,
     autoKeyboard: Boolean = false,
+    contentPadding: Dp = if (fullscreen) 0.dp else terminalPaddingDp.dp,
 ) {
     val revision by terminal.revision.collectAsState()
     val focusColor = MaterialTheme.colorScheme.primary.toArgb()
@@ -145,6 +148,9 @@ internal fun TerminalPane(
     var captureChange by remember(terminal) { mutableStateOf<Boolean?>(null) }
     var lastCapture by remember(terminal) { mutableStateOf(false) }
     val showTouchKeys = touchKeys != null && terminal.interactive
+    var barHeightPx by remember(touchKeys?.density, density) {
+        mutableStateOf(with(density) { touchKeys?.density?.barHeight?.roundToPx() ?: 0 })
+    }
     var terminalView by remember(terminal) { mutableStateOf<TerminalView?>(null) }
     var touchMeta by remember(terminal) { mutableStateOf(0) }
     LaunchedEffect(captureChange) {
@@ -155,11 +161,11 @@ internal fun TerminalPane(
     }
     key(terminal) {
         Column(if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            verticalArrangement = Arrangement.spacedBy(if (fullscreen) 0.dp else 6.dp)) {
             if (showProgress) TerminalProgress(terminal, reserveSpace = fullscreen,
                 trackColor = if (fullscreen) Color.Transparent else ProgressIndicatorDefaults.linearTrackColor)
             val viewport = if (fullscreen) Modifier.weight(1f) else Modifier.height(height)
-            Box(viewport.fillMaxWidth()) {
+            BoxWithConstraints(viewport.fillMaxWidth()) {
                 AndroidView(factory = { context ->
                     TerminalView(context, terminal, zoom = { size, finished -> zoomChanged(size, finished) },
                         touchModifiers = { touchMeta = it }) {
@@ -172,13 +178,16 @@ internal fun TerminalPane(
                 }, modifier = Modifier.matchParentSize(),
                     onRelease = { if (terminalView === it) terminalView = null },
                     update = { it.update(revision, focusColor, typeface, palette, textSize, sizeSp, fullscreen, roundCorners,
-                        if (showTouchKeys) with(density) { terminalTouchKeysHeight.roundToPx() } else 0, autoKeyboard) })
+                        if (showTouchKeys) barHeightPx else 0, autoKeyboard, with(density) { contentPadding.toPx() }) })
                 if (showTouchKeys) TerminalTouchKeys(checkNotNull(touchKeys),
                     onKeyboard = { terminalView?.toggleKeyboard() },
                     onTap = { terminalView?.applyShortcut(it.tap) },
                     onHold = { it.hold?.let { chord -> terminalView?.applyShortcut(chord) } },
-                    modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f),
-                    meta = touchMeta, enabled = terminalView != null)
+                    modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f)
+                        .heightIn(max = maxOf(touchKeys.density.barHeight, maxHeight * .4f).coerceAtMost(maxHeight))
+                        .onSizeChanged { barHeightPx = it.height },
+                    active = { it.tap.key == null && touchMeta and it.tap.modifiers == it.tap.modifiers },
+                    enabled = terminalView != null)
                 if (!fullscreen && (toggleFullscreen != null || captureChange != null)) {
                     TerminalCornerAction(captureChange != null, lastCapture, toggleFullscreen,
                         Modifier.align(Alignment.TopEnd).zIndex(2f).padding(6.dp))
@@ -303,7 +312,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     private var lastAnchor: CursorAnchorInfo? = null
     private val observePosition = ViewTreeObserver.OnPreDrawListener { reportCursor(); true }
     private val outline = Path()
-    private val padding = terminalPaddingDp * resources.displayMetrics.density
+    private var padding = terminalPaddingDp * resources.displayMetrics.density
     private var fullscreen = false
     private var roundCorners = true
     private var touchKeyInset = 0
@@ -377,7 +386,8 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     }
 
     fun update(revision: Int, color: Int, typeface: Typeface, palette: TerminalPalette, textSize: Float,
-               sizeSp: Int, fullscreen: Boolean, roundCorners: Boolean, keyInset: Int, autoKeyboard: Boolean) {
+               sizeSp: Int, fullscreen: Boolean, roundCorners: Boolean, keyInset: Int, autoKeyboard: Boolean,
+               contentPadding: Float) {
         this.sizeSp = sizeSp
         this.autoKeyboard = autoKeyboard
         val viewportChanged = this.fullscreen != fullscreen
@@ -388,7 +398,9 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                 clearFocus()
             }
         }
-        if (this.roundCorners != roundCorners) {
+        val paddingChanged = padding != contentPadding
+        padding = contentPadding
+        if (this.roundCorners != roundCorners || paddingChanged) {
             this.roundCorners = roundCorners
             updateOutline(width, height)
             invalidate()
@@ -398,7 +410,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             terminal.updatePalette(palette)
             invalidate()
         }
-        if (text.typeface != typeface || text.textSize != textSize || touchKeyInset != keyInset) {
+        if (text.typeface != typeface || text.textSize != textSize || touchKeyInset != keyInset || paddingChanged) {
             text.typeface = typeface
             text.textSize = textSize
             touchKeyInset = keyInset

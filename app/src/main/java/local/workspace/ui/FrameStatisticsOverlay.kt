@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -42,11 +43,11 @@ internal val StatisticsPosition.alignment: Alignment
     }
 
 @Composable
-internal fun FrameStatisticsOverlay(options: StatisticsPreferences, readings: State<FrameSample?>,
+internal fun FrameStatisticsOverlay(options: StatisticsPreferences, readings: State<FrameSample?>, insets: WindowInsets,
     modifier: Modifier, allowBlur: Boolean) {
     val drawBlur = options.blurDp > 0 && options.opacity < 100 && allowBlur && rememberWindowBlurAvailable()
     if (drawBlur) {
-        StatisticsBlurWindow(options) {
+        StatisticsBlurWindow(options, insets) {
             FrameStatisticsCard(options, readings.value, background = false)
         }
     } else {
@@ -61,8 +62,8 @@ internal fun FrameStatisticsCard(options: StatisticsPreferences, sample: FrameSa
     val reading = sample?.reading
     val panel = if (background) Modifier.background(colors.surfaceContainerHigh.copy(alpha = options.opacity / 100f),
         RoundedCornerShape(statisticsCorner)) else Modifier
-    Column(modifier.widthIn(max = 224.dp).then(panel)
-        .padding(horizontal = 13.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(modifier.widthIn(max = 208.dp).then(panel)
+        .padding(horizontal = 8.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         when {
             options.metrics == setOf(StatisticsMetric.Fps) -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -71,7 +72,7 @@ internal fun FrameStatisticsCard(options: StatisticsPreferences, sample: FrameSa
                 }
             }
             StatisticsMetric.Fps in options || StatisticsMetric.Low in options ->
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (StatisticsMetric.Fps in options)
                         StatisticsValue(reading?.submittedFps, tr(R.string.stats_submitted_fps))
                     if (StatisticsMetric.Low in options)
@@ -81,7 +82,7 @@ internal fun FrameStatisticsCard(options: StatisticsPreferences, sample: FrameSa
         if (StatisticsMetric.Graph in options) {
             val label = tr(R.string.stats_history)
             FrameHistory(sample?.history.orEmpty(), reading?.refreshHz, colors.primary,
-                Modifier.fillMaxWidth().height(26.dp).semantics { contentDescription = label })
+                Modifier.fillMaxWidth().height(20.dp).semantics { contentDescription = label })
         }
         if (reading != null && options.metrics.any(StatisticsMetric::detail)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -122,7 +123,7 @@ private fun StatisticsValue(value: Float?, label: String) {
 
 @Composable
 private fun StatisticsNumber(value: Float?) {
-    Text(value?.let { tr(R.string.stats_decimal, it) } ?: "–", style = MaterialTheme.typography.titleLarge,
+    Text(value?.let { tr(R.string.stats_decimal, it) } ?: "–", style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Monospace, maxLines = 1)
 }
 

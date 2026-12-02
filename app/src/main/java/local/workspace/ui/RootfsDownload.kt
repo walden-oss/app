@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -240,13 +241,13 @@ private fun InstallLogCard(terminal: TerminalBuffer, height: Dp, expanded: Boole
         Surface(Modifier.width(width), shape = MaterialTheme.shapes.large, color = fill, contentColor = ink) {
             Column {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                    Modifier.fillMaxWidth().heightIn(min = 32.dp).semantics {
                         stateDescription = tr(if (expanded) R.string.install_log_expanded else R.string.install_log_collapsed)
-                    }.clickable(role = Role.Button, onClick = toggle).padding(horizontal = 12.dp),
+                    }.clickable(role = Role.Button, onClick = toggle).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.rotate(arrow))
+                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp).rotate(arrow))
                     Text(tr(R.string.install_guest_log), style = MaterialTheme.typography.titleSmall, maxLines = 1)
                 }
                 transition.AnimatedVisibility(
@@ -256,7 +257,7 @@ private fun InstallLogCard(terminal: TerminalBuffer, height: Dp, expanded: Boole
                 ) {
                     // Keep the read-only terminal grid stable while the card reveals it horizontally.
                     Box(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(fullWidth)) {
-                        TerminalPane(terminal, height, showProgress = false, roundCorners = false)
+                        TerminalPane(terminal, height, showProgress = false, roundCorners = false, contentPadding = 2.dp)
                     }
                 }
             }

@@ -5,7 +5,6 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -33,8 +32,8 @@ import local.workspace.model.StatisticsPosition
 import local.workspace.model.StatisticsPreferences
 import java.util.function.Consumer
 
-internal val statisticsCorner = 18.dp
-internal val desktopOverlayMargin = 12.dp
+internal val statisticsCorner = 11.dp
+internal val desktopOverlayMargin = 6.dp
 
 @Composable
 internal fun rememberWindowBlurAvailable(): Boolean {
@@ -50,7 +49,7 @@ internal fun rememberWindowBlurAvailable(): Boolean {
 }
 
 @Composable
-internal fun StatisticsBlurWindow(options: StatisticsPreferences, content: @Composable () -> Unit) {
+internal fun StatisticsBlurWindow(options: StatisticsPreferences, insets: WindowInsets, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val anchor = LocalView.current
     val parent = rememberCompositionContext()
@@ -60,12 +59,11 @@ internal fun StatisticsBlurWindow(options: StatisticsPreferences, content: @Comp
     val background = remember(window) { GradientDrawable() }
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
-    val safe = WindowInsets.safeDrawing
-    val onLeft = options.position == StatisticsPosition.TopLeft || options.position == StatisticsPosition.BottomLeft
-    val onTop = options.position == StatisticsPosition.TopLeft || options.position == StatisticsPosition.TopRight
+    val onLeft = options.position.onLeft
+    val onTop = options.position.onTop
     val margin = with(density) { desktopOverlayMargin.roundToPx() }
-    val x = margin + if (onLeft) safe.getLeft(density, direction) else safe.getRight(density, direction)
-    val y = margin + if (onTop) safe.getTop(density) else safe.getBottom(density)
+    val x = margin + if (onLeft) insets.getLeft(density, direction) else insets.getRight(density, direction)
+    val y = margin + if (onTop) insets.getTop(density) else insets.getBottom(density)
     val gravity = (if (onTop) Gravity.TOP else Gravity.BOTTOM) or (if (onLeft) Gravity.LEFT else Gravity.RIGHT)
     val blur = with(density) { options.blurDp.dp.roundToPx() }
     val cornerRadius = with(density) { statisticsCorner.toPx() }
@@ -98,6 +96,7 @@ internal fun StatisticsBlurWindow(options: StatisticsPreferences, content: @Comp
         params.y = y
         params.width = WindowManager.LayoutParams.WRAP_CONTENT
         params.height = WindowManager.LayoutParams.WRAP_CONTENT
+        params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         params.fitInsetsTypes = 0
         window.attributes = params
     }

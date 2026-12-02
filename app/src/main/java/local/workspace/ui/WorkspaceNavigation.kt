@@ -60,7 +60,8 @@ internal class WorkspaceNavigation(val backStack: NavBackStack<NavKey>) {
     }
 
     fun openDetail(containerId: String?, section: SettingSection, detail: SettingDetail) {
-        openSection(containerId, section)
+        val page = current as? SettingsPage
+        if (page == null || page.containerId != containerId || page.section != section) openSection(containerId, section)
         push(SettingsPage(containerId, section, detail))
     }
 

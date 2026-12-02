@@ -107,7 +107,6 @@ def initialize_audio(env, settings):
         dropins = config_dir / "pipewire.conf.d"
         dropins.mkdir()
         # The minimal guest /proc makes PipeWire classify all peers as sandboxed.
-        # This socket lives inside the session's own runtime directory.
         (dropins / "99-workspace.conf").write_text(
             "module.access.args = { access.legacy = false access.socket = { "
             "workspace-pipewire = unrestricted workspace-pipewire-manager = unrestricted } }\n")
@@ -225,7 +224,6 @@ def forward_microphone(stream):
 
 
 def forward_fifo(role, path):
-    # The FIFO is opened once. Reconnect against the same PipeWire node after pauses.
     # Opening RDWR keeps an idle pipe from blocking startup or reporting EOF.
     with os.fdopen(os.open(path, os.O_RDWR), "r+b", buffering=0) as stream:
         while True:

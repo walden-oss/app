@@ -23,12 +23,24 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
+internal data class DesktopBindings(
+    val storage: File,
+    val useAhb: Boolean,
+    val hasDevices: Boolean,
+    val wantsMali: Boolean,
+    val wantsKgsl: Boolean,
+    val driverStage: File?,
+    val driverPackageId: String?,
+) {
+    val usesHardwareGpu get() = wantsMali || wantsKgsl
+}
+
 internal data class SessionRequest(
     val distribution: Distribution,
     val rootfs: File,
     val command: List<String> = listOf("/bin/sh", "-i"),
     val procSnapshot: File? = null,
-    val desktop: DesktopSession? = null,
+    val desktop: DesktopBindings? = null,
     val admin: Boolean = false,
     val systemBus: SystemBusBridge? = null,
     val workingDirectory: String = "/",
@@ -127,9 +139,9 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
                 if (request.chrootDevices.gpu && it.wantsMali) add("--mali")
                 if (request.chrootDevices.gpu && it.wantsKgsl) add("--kgsl")
                 if (it.hasDevices) add("--host-bridge")
-                if (request.chrootDevices.gpu && it.stageDriver(mode) != null) {
+                if (it.driverStage != null) {
                     add("--session-driver")
-                    it.driver?.let { driver -> add("--driver-package=${driver.id}") }
+                    it.driverPackageId?.let { id -> add("--driver-package=$id") }
                 }
             }
             val automaticHeap = request.chrootDevices.gpu && request.desktop?.usesHardwareGpu == true
@@ -164,7 +176,7 @@ internal class RootlessEngine(
     init { require(mode.rootless) }
     override fun start(request: SessionRequest): ProcessBuilder = build(request, interactive = true)
 
-    override fun provision(request: SessionRequest, tty: Boolean): ProcessBuilder = build(request, interactive = tty)
+    override fun provision(request: SessionRequest, tty: Boolean): ProcessBuilder = build(request.copy(admin = true), interactive = tty)
 
     private fun build(request: SessionRequest, interactive: Boolean): ProcessBuilder {
         check(mode.available) { tr(R.string.workspace_runtime_arm64_only) }
@@ -244,8 +256,7 @@ internal class RootlessEngine(
             mount(SystemBusBridge.guestDirectory, it.directory)
             mount("/run/dbus", it.runtime)
         }
-        request.desktop?.takeIf(DesktopSession::gpuAccessible)
-            ?.stageDriver(mode)?.let { mount("/tmp/workspace-driver", it) }
+        request.desktop?.driverStage?.let { mount("/tmp/workspace-driver", it) }
         fun mountDevice(path: String, enabled: Boolean) {
             val device = File(path)
             if (enabled && device.canRead() && device.canWrite()) mount(path, device)

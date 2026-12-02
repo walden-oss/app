@@ -44,7 +44,7 @@ internal class RootfsArchive(private val nativeDirectory: File) {
                 }
                 expanded += entry.size
                 val destination = entryPath(root, entry.name)
-                safeParents(root, destination.parent)
+                ensureRootfsParents(root, destination.parent)
                 when {
                     entry.isDirectory -> {
                         if (!Files.exists(destination, NOFOLLOW_LINKS)) Files.createDirectory(destination)
@@ -81,7 +81,7 @@ internal class RootfsArchive(private val nativeDirectory: File) {
                 require(visited.add(target)) { tr(R.string.text_invalid_hard_link_target) }
                 target = links.getValue(target)
             }
-            safeParents(root, target.parent)
+            ensureRootfsParents(root, target.parent)
             require(Files.isRegularFile(target, NOFOLLOW_LINKS)) { tr(R.string.text_invalid_hard_link_target) }
             target
         }
@@ -117,13 +117,13 @@ internal class RootfsArchive(private val nativeDirectory: File) {
         require(!relative.isAbsolute && relative.none { it.toString() == ".." }) { tr(R.string.text_archive_entry_escapes_the_root_filesystem) }
         return root.resolve(relative).normalize().also { require(it != root && it.startsWith(root)) }
     }
+}
 
-    private fun safeParents(root: Path, destination: Path) {
-        var cursor = root
-        for (element in root.relativize(destination)) {
-            cursor = cursor.resolve(element)
-            if (!Files.exists(cursor, NOFOLLOW_LINKS)) Files.createDirectory(cursor)
-            require(Files.isDirectory(cursor, NOFOLLOW_LINKS)) { tr(R.string.text_archive_directory_traverses_a_symbolic_link) }
-        }
+internal fun ensureRootfsParents(root: Path, destination: Path) {
+    var cursor = root
+    for (element in root.relativize(destination)) {
+        cursor = cursor.resolve(element)
+        if (!Files.exists(cursor, NOFOLLOW_LINKS)) Files.createDirectory(cursor)
+        require(Files.isDirectory(cursor, NOFOLLOW_LINKS)) { tr(R.string.text_archive_directory_traverses_a_symbolic_link) }
     }
 }

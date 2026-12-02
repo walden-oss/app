@@ -415,7 +415,7 @@ internal class WorkspaceStore(files: File, nativeDirectory: File,
         if (!prepare) return GuestAccount(username, uid, uid, home)
         val homePath = root.resolve(home.drop(1))
         val createHome = !Files.exists(homePath, NOFOLLOW_LINKS)
-        safeParents(root, homePath)
+        ensureRootfsParents(root, homePath)
         if (createHome) Os.chmod(homePath.toString(), 0x1c0)
 
         val groups = readAccountTable(group)

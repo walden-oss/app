@@ -3,7 +3,6 @@ package local.workspace
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
-import android.util.AtomicFile
 import local.workspace.bridge.ShizukuAccess
 import local.workspace.bridge.SystemBusBridge
 import local.workspace.bridge.UsbAccess
@@ -35,7 +34,8 @@ import local.workspace.model.Settings
 import local.workspace.runtime.ChrootEngine
 import local.workspace.runtime.DesktopSession
 import local.workspace.runtime.GuestReadiness
-import local.workspace.runtime.GuestNotice
+import local.workspace.runtime.GuestLaunch
+import local.workspace.runtime.GuestSessionRunner
 import local.workspace.runtime.GuestOutput
 import local.workspace.runtime.LaunchReadiness
 import local.workspace.runtime.ReadinessCheck
@@ -46,10 +46,8 @@ import local.workspace.runtime.PRootSource
 import local.workspace.runtime.QemuBinaries
 import local.workspace.runtime.QemuState
 import local.workspace.runtime.RootlessEngine
-import local.workspace.runtime.SessionHandle
 import local.workspace.runtime.SessionRequest
 import local.workspace.runtime.chrootCheck
-import local.workspace.runtime.isBusStatus
 import local.workspace.runtime.systemBusCheck
 import local.workspace.store.WorkspaceStore
 import local.workspace.store.SessionLogEntry
@@ -193,14 +191,19 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     val guestPresets by lazy {
         runCatching { context.assets.open("presets/index.json").bufferedReader().use { GuestPreset.index(it.readText()) } }
     }
-    @Volatile private var rootConfirmed = false
     val state = MutableStateFlow(WorkspaceState())
     private val access = ShizukuAccess(context) { value, authorized ->
         state.update { it.copy(shizuku = value, shizukuAuthorized = authorized) }
     }
     val usb = UsbAccess(context)
-    @Volatile private var handle: SessionHandle? = null
-    private val terminalInput = Channel<Pair<SessionHandle, (SessionHandle) -> Unit>>(256)
+    private val sessionRunner = GuestSessionRunner(scope, context.cacheDir, engines, store::rootfs,
+        { distribution, username -> store.sessionAccount(distribution, username) },
+        ::createSystemBus, access::procSnapshot, { distribution, mode ->
+            launcherCheck(distribution, mode)
+        }, ::cpuCheck, transcript)
+    private var rootConfirmed: Boolean
+        get() = sessionRunner.rootConfirmed
+        set(value) { sessionRunner.rootConfirmed = value }
     private val noticeQueue = Channel<String>(Channel.BUFFERED)
     val notices = noticeQueue.receiveAsFlow()
     val appUpdates = AppUpdates(context, scope, ::message)
@@ -439,10 +442,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     init {
         scope.launch { state.map { it.settings.devices }.distinctUntilChanged().collect(usb::configure) }
-        scope.launch(Dispatchers.IO) {
-            for ((session, command) in terminalInput) if (handle === session)
-                runCatching { command(session) }
-        }
         runCatching {
             val distributions = store.distributions()
             val selected = store.selected(distributions)
@@ -1032,13 +1031,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
         val requested = distribution.runtime(desktop?.settings?.runtime ?: state.value.settings.runtime)
         val settings = desktop?.settings ?: state.value.settings
-        val devices = settings.devices
-        val syncStats = devices.syncStats
-        val terminal = if (desktop == null) TerminalBuffer(onResize = { rows, columns ->
-            handle?.let { terminalInput.trySend(it to { session -> session.resize(rows, columns) }) }
-        }) { bytes ->
-            handle?.let { terminalInput.trySend(it to { session -> session.send(bytes) }) }
-        } else null
+        val terminal = if (desktop == null) sessionRunner.terminal() else null
         val startedAt = System.currentTimeMillis()
         fun diagnostic(check: ReadinessCheck) = state.update { value ->
             val launch = value.lastLaunch
@@ -1049,8 +1042,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 value.copy(lastLaunch = launch.copy(checks = checks))
             }
         }
-        fun launchIssue(key: String, label: String, error: String) =
-            diagnostic(ReadinessCheck(key, label, false, error))
         val previous = state.value.terminal
         readinessJob?.cancel()
         transcript.reset()
@@ -1058,165 +1049,12 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             desktopResult = if (desktop != null) null else it.desktopResult,
             lastLaunch = LaunchReadiness(distribution.id, startedAt)) }
         previous?.close()
+        val plan = GuestLaunch(distribution, settings, requested, desktop, admin, terminalCommand, command)
         session = scope.launch(Dispatchers.IO) {
             var exitCode: Int? = null
-            var systemBus: SystemBusBridge? = null
             try {
-                val account = if (admin || (desktop != null && desktop.action == null)) null
-                    else store.sessionAccount(distribution, settings.guestUsername)
-                val startsRootless = requested.rootless ||
-                    (requested == RuntimeMode.Auto && !rootConfirmed)
-                val wantsBus = devices.status && (!admin || startsRootless)
-                if (wantsBus) systemBus = runCatching { createSystemBus(distribution) }
-                    .onFailure { diagnostic(systemBusCheck(null,
-                        failure = it.localizedMessage ?: tr(R.string.workspace_check_bus_bridge_failed))) }.getOrNull()
-                else diagnostic(systemBusCheck(null, enabled = false))
-                val workingDirectory = terminalCommand?.workingDirectory ?: when {
-                    account != null && desktop == null -> account.home
-                    admin -> "/root"
-                    else -> distribution.external?.home ?: "/"
-                }
-                val request = SessionRequest(distribution, store.rootfs(distribution), command, desktop = desktop,
-                    admin = admin, systemBus = systemBus, workingDirectory = workingDirectory, account = account,
-                    redirectPrivilegedPorts = settings.redirectPrivilegedPorts, chrootDevices = settings.chrootDevices)
-                val modes = when (requested) {
-                    RuntimeMode.Auto -> if (rootConfirmed) listOf(RuntimeMode.Chroot, RuntimeMode.PRoot) else listOf(RuntimeMode.PRoot)
-                    else -> listOf(requested)
-                }
-                for (mode in modes) {
-                    if (!state.value.running) break
-                    systemBus?.rootAvailable = false
-                    diagnostic(launcherCheck(distribution, mode))
-                    desktop?.deviceFailure?.let {
-                        launchIssue("desktop-device", tr(R.string.workspace_check_desktop_devices), it)
-                    }
-                    val sample = if (mode.rootless && syncStats)
-                        runCatching(access::procSnapshot).getOrDefault(emptyMap()) else emptyMap()
-                    var procError: String? = null
-                    val proc = if (sample.isEmpty()) null else runCatching {
-                        val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "ws-proc-").toFile()
-                        try {
-                            for ((name, text) in sample) File(directory, name).writeText(text)
-                            directory
-                        } catch (error: Exception) {
-                            directory.deleteRecursively()
-                            throw error
-                        }
-                    }.onFailure { procError = it.localizedMessage ?: it.javaClass.simpleName }.getOrNull()
-                    cpuCheck(mode, syncStats, if (proc == null) emptyMap() else sample)?.let {
-                        diagnostic(if (procError == null) it else it.copy(
-                            detail = tr(R.string.workspace_check_cpu_stage_failed), evidence = procError))
-                    }
-                    var updater: Job? = null
-                    val process = try {
-                        val needsSoftware = mode.rootless && desktop != null &&
-                            (desktop.useAhb || !desktop.gpuAccessible())
-                        if (needsSoftware) {
-                            launchIssue("graphics", "Mesa", tr(R.string.text_proot_is_using_mesa_software_rendering))
-                        } else desktop?.driver?.let {
-                            diagnostic(ReadinessCheck("graphics", "Mesa", true, it.label, badge = it.target))
-                        }
-                        val args = desktop?.command(mode, softwareFallback = needsSoftware, rootlessUid = account?.uid ?: 0) ?: command
-                        engines.getValue(mode).start(request.copy(procSnapshot = proc, command = args)).start()
-                    } catch (error: Exception) {
-                        if (mode == RuntimeMode.Chroot) rootConfirmed = false
-                        proc?.deleteRecursively()
-                        launchIssue("attempt-${mode.name}", mode.label, error.localizedMessage ?: tr(R.string.text_launch_failed))
-                        continue
-                    }
-                    var initialized = mode.rootless
-                    SessionHandle(process).use { current ->
-                        handle = current
-                        terminal?.sendSize()
-                        val deadline = if (mode == RuntimeMode.Chroot) launch {
-                            delay(if (requested == RuntimeMode.Auto) 12000 else 30000)
-                            launchIssue("attempt-${mode.name}", mode.label, tr(R.string.workspace_chroot_timeout))
-                            current.close()
-                        } else null
-                        try {
-                            if (!state.value.running) current.close()
-                            if (proc != null) updater = scope.launch(Dispatchers.IO) {
-                                var previous = sample
-                                while (true) {
-                                    delay(750)
-                                    val current = runCatching(access::procSnapshot).getOrDefault(emptyMap())
-                                        .filterKeys { it in sample }
-                                    for ((name, text) in current) {
-                                        if (text != previous[name]) runCatching {
-                                            val file = AtomicFile(File(proc, name))
-                                            val output = file.startWrite()
-                                            try {
-                                                output.write(text.toByteArray())
-                                                file.finishWrite(output)
-                                            } catch (error: Exception) {
-                                                file.failWrite(output)
-                                                throw error
-                                            }
-                                        }
-                                    }
-                                    previous = previous + current
-                                }
-                            }
-                            val output = GuestOutput(process.inputStream) { event ->
-                                val notice = event.notice
-                                when {
-                                    mode == RuntimeMode.Chroot && notice == GuestNotice.CHROOT_READY -> {
-                                        deadline?.cancel()
-                                        initialized = true
-                                        rootConfirmed = true
-                                        systemBus?.rootAvailable = true
-                                    }
-                                    mode == RuntimeMode.Chroot && notice == GuestNotice.CHROOT_PROC_FALLBACK ->
-                                        launchIssue("proc-fallback", tr(R.string.workspace_check_processes),
-                                            tr(R.string.workspace_check_proc_fallback))
-                                    systemBus != null && notice.isBusStatus -> diagnostic(systemBusCheck(event))
-                                }
-                            }
-                            if (terminal == null) {
-                                output.bufferedReader().useLines { lines -> lines.forEach(::append) }
-                            } else {
-                                val bytes = object : java.io.FilterInputStream(output) {
-                                    override fun read(buffer: ByteArray, offset: Int, size: Int): Int {
-                                        val count = super.read(buffer, offset, size)
-                                        if (count > 0) terminal.feed(buffer, count, offset)
-                                        return count
-                                    }
-                                }
-                                bytes.reader().use { reader ->
-                                    val chunk = CharArray(4096)
-                                    while (true) {
-                                        val count = reader.read(chunk)
-                                        if (count < 0) break
-                                        transcript.append(chunk, count)
-                                    }
-                                }
-                            }
-                        } finally {
-                            deadline?.cancel()
-                            handle = null
-                            updater?.cancel()
-                            updater?.join()
-                            proc?.deleteRecursively()
-                        }
-                    }
-                    if (mode == RuntimeMode.Chroot && !initialized) rootConfirmed = false
-                    if (!process.isAlive || process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                        val code = process.waitFor()
-                        exitCode = code
-                        val detail = tr(R.string.text_1_exited_with_status_2, mode.label, code)
-                        if (!initialized && state.value.running)
-                            launchIssue("attempt-${mode.name}", mode.label, detail)
-                        else diagnostic(ReadinessCheck("result", tr(R.string.workspace_check_session_result),
-                            if (state.value.running) code == 0 else null, detail))
-                        if (initialized || code == 0 || !state.value.running) break
-                    } else break
-                }
-            } catch (error: Exception) {
-                if (state.value.running) launchIssue("result", tr(R.string.workspace_check_session_result),
-                    error.localizedMessage ?: tr(R.string.text_launch_failed))
-            }
-            finally {
-                systemBus?.close()
+                exitCode = sessionRunner.run(plan, terminal, { state.value.running }, ::diagnostic)
+            } finally {
                 terminal?.finish()
                 archive(SessionLogEntry(startedAt, distribution.name, transcript.snapshot(), distribution.id))
                 if (state.getAndUpdate { it.copy(running = false) }.running && exitCode != 0)
@@ -1228,7 +1066,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun stop() {
         state.update { it.copy(running = false) }
-        handle?.close()
+        sessionRunner.stop()
     }
 
     fun append(line: String) = transcript.appendLine(line)
@@ -1240,7 +1078,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         stop()
         scope.cancel()
         noticeQueue.close()
-        terminalInput.close()
+        sessionRunner.close()
         state.value.terminal?.close()
         state.value.rootfs.installTerminal?.close()
         usb.close()

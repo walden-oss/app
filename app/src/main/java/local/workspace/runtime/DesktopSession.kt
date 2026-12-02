@@ -49,16 +49,15 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         (driver?.presentation?.ahb ?: (settings.panvkIcd.isNotEmpty() && !configuredTurnip))
     val socket = File(storage, if (useAhb) "piperella-wayland-0" else "wayland-0")
     val ahbSocket = if (useAhb) File(storage, "ahb") else null
-    val wantsMali = if (driver != null) driver.gpu == MesaGpu.PanVk else
+    private val wantsMali = if (driver != null) driver.gpu == MesaGpu.PanVk else
         (configuredIcd.isNotEmpty() && !configuredTurnip) || preset?.mali == true
-    val wantsKgsl = if (driver != null) driver.gpu == MesaGpu.Turnip else configuredTurnip
+    private val wantsKgsl = if (driver != null) driver.gpu == MesaGpu.Turnip else configuredTurnip
     val gpuDevice = when {
         wantsMali -> MesaGpu.PanVk.deviceNode
         wantsKgsl -> MesaGpu.Turnip.deviceNode
         else -> null
     }
     val hardwareIcd = driver != null || configuredIcd.isNotEmpty()
-    val usesHardwareGpu = wantsMali || wantsKgsl
     private val stageLoader = (distribution.architecture ?: GuestArchitecture.host) == GuestArchitecture.ARM64 &&
         GuestArchitecture.host == GuestArchitecture.ARM64
     val needsDriverMount get() = driver != null || hardwareIcd && stageLoader
@@ -106,7 +105,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         runCatching { Os.close(Os.open(device, OsConstants.O_RDWR or OsConstants.O_CLOEXEC, 0)) }.isSuccess
     } ?: true
 
-    fun stageDriver(mode: RuntimeMode): File? {
+    private fun stageDriver(mode: RuntimeMode): File? {
         if (!needsDriverMount) return null
         val direct = mode == RuntimeMode.Chroot
         val target = File(storage, if (direct) "workspace-driver" else "workspace-driver-rootless")
@@ -161,14 +160,20 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     init {
         val x11 = File(storage, ".X11-unix").apply { mkdir() }
         Os.chmod(x11.path, 0x3ff)
-
     }
 
-    fun command(mode: RuntimeMode, softwareFallback: Boolean = false, rootlessUid: Int = 0): List<String> = buildList {
+    fun launchBindings(mode: RuntimeMode, softwareFallback: Boolean): DesktopBindings {
+        val hardware = !softwareFallback && (mode.rootless || settings.chrootDevices.gpu)
+        return DesktopBindings(storage, useAhb && hardware, hasDevices, wantsMali && hardware, wantsKgsl && hardware,
+            if (hardware) stageDriver(mode) else null, driver?.id)
+    }
+
+    fun configureRuntime(mode: RuntimeMode): DesktopMedia = synchronized(mediaLock) {
+        mediaState.value.copy(speaker = speakerOverride ?: settings.devices.speaker.enabledFor(mode)).also(::publishMedia)
+    }
+
+    fun command(mode: RuntimeMode, softwareFallback: Boolean, rootlessUid: Int, media: DesktopMedia): List<String> = buildList {
         val software = softwareFallback || mode == RuntimeMode.Chroot && !settings.chrootDevices.gpu
-        val media = synchronized(mediaLock) {
-            mediaState.value.copy(speaker = speakerOverride ?: settings.devices.speaker.enabledFor(mode)).also(::publishMedia)
-        }
         val runtime = "/run/user/" + if (mode == RuntimeMode.Chroot) guestUid else rootlessUid
         add("/usr/bin/env")
         if (preset != null) add("HOME=${external?.home ?: settings.guestHome}")

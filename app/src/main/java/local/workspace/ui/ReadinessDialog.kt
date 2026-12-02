@@ -104,7 +104,8 @@ internal fun ReadinessDialog(
         title = if (detail?.key == "shizuku") null else { { Text(detail?.label ?: tr(R.string.workspace_check_details)) } },
         text = {
             AnimatedContent(detail?.key, Modifier.fillMaxWidth().clipToBounds(), transitionSpec = {
-                workspacePageMotion(motion, if (targetState == null) -end else end, travel = .12f)
+                // Let the dialog measure the incoming page at its full height while the pages slide.
+                workspacePageMotion(motion, if (targetState == null) -end else end, travel = .12f) using null
             }, label = "Readiness details") { detailKey ->
                 val entry = checks.firstOrNull { it.key == detailKey }
                 Column(

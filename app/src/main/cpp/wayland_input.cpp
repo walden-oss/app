@@ -35,6 +35,11 @@ void Host::input(Input event) {
             if (event.detached) event.detached->set_value();
             return;
         }
+        if (event.type == Input::Visibility) {
+            s->window->visible = event.action != 0;
+            if (s->window->visible && s->window->target.window) schedule();
+            return;
+        }
         if (event.type == Input::Close) {
             if (s->popup) xdg_popup_send_popup_done(s->popup);
             else if (s->toplevel) xdg_toplevel_send_close(s->toplevel);

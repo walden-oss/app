@@ -68,7 +68,9 @@ void Host::commit(Surface& surface) {
         } else surface.pending.release();
         surface.pending.set(nullptr);
     }
-    if (shown == &surface || surface.window) schedule();
+    if (surface.window) {
+        if (surface.window->visible) schedule();
+    } else if (shown == &surface) schedule();
     else finish_callbacks(surface.active_callbacks, true);
 }
 
@@ -78,7 +80,7 @@ void Host::frame(int64_t timeline) {
     if (window_changed) {
         for (auto [id, surface] : windows) {
             auto& output = surface->window->target;
-            if (output.window) render(*surface, output, timeline);
+            if (surface->window->visible && output.window) render(*surface, output, timeline);
         }
     } else if (shown) render(*shown, target, timeline);
     if (submitted && first_frame) {
@@ -362,7 +364,7 @@ Java_com_w57736e_walden_display_DesktopSurface_event(JNIEnv* env, jobject self, 
 {
     std::lock_guard lock(active_mutex);
     if (auto* active = owner(env, self); active && ((type >= Input::Stop && type <= Input::AxisStop) ||
-        type == Input::Focus || type == Input::Close)) {
+        (type >= Input::Focus && type <= Input::Visibility))) {
         Input event{static_cast<Input::Type>(type), action, code, x, y};
         event.window_id = id;
         active->enqueue(std::move(event));

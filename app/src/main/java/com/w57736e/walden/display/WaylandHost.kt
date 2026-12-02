@@ -49,5 +49,6 @@ internal class DesktopSurface(private val onFirstFrame: () -> Unit,
         const val AXIS_STOP = 7
         const val FOCUS = 12
         const val CLOSE = 13
+        const val VISIBILITY = 14
     }
 }

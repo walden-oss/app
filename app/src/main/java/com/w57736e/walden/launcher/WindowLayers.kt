@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.widget.FrameLayout
 import android.widget.PopupWindow
+import com.w57736e.walden.display.DesktopSurface
 import com.w57736e.walden.display.DesktopInputPort
 import com.w57736e.walden.display.WaylandInputView
 import com.w57736e.walden.display.WaylandWindow
@@ -29,7 +30,13 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
             toggleControls = { input.toggleIme?.invoke(true) }) {
             override val host = session.host
             override val keyboardWindowId get() = layers.lastOrNull { it.popup }?.id ?: rootId
+            override fun onWindowVisibilityChanged(visibility: Int) {
+                super.onWindowVisibilityChanged(visibility)
+                if (isAttachedToWindow) host.event(DesktopSurface.VISIBILITY, if (visibility == VISIBLE) 1 else 0,
+                    0, 0.0, 0.0, windowId)
+            }
             init {
+                setSurfaceLifecycle(SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT)
                 isFocusableInTouchMode = true
                 if (id != rootId) holder.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
                 holder.addCallback(object : SurfaceHolder.Callback {

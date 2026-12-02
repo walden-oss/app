@@ -29,7 +29,7 @@ inline uint32_t timestamp(Clock::time_point now = Clock::now()) {
 }
 
 struct Input {
-    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text, Output, Telemetry, Vsync, Focus, Close } type;
+    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text, Output, Telemetry, Vsync, Focus, Close, Visibility } type;
     int action;
     int code;
     double x;
@@ -74,7 +74,7 @@ struct BufferRef {
 struct Window {
     int id, x = 0, y = 0, width = 0, height = 0;
     int geometry_x = 0, geometry_y = 0;
-    bool published = false;
+    bool published = false, visible = true;
     std::string title, app_id;
     WaylandShmOutput target;
     std::shared_ptr<WaylandLayer> layer;

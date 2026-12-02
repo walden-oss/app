@@ -11,6 +11,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <poll.h>
+#include <sys/eventfd.h>
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -54,12 +55,22 @@ struct BufferFields {
     bool used = false;
     ~BufferFields() { if (fd >= 0) close(fd); }
 };
+struct ReleaseSignal {
+    int fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    ~ReleaseSignal() { if (fd >= 0) close(fd); }
+    void wake() const {
+        const uint64_t one = 1;
+        if (fd >= 0) (void)write(fd, &one, sizeof(one));
+    }
+};
 struct Release {
+    std::shared_ptr<ReleaseSignal> signal;
     std::atomic<int> fence{-2};
     ~Release() { if (fence >= 0) close(fence); }
     static void ready(void* context, int fd) {
         std::unique_ptr<std::shared_ptr<Release>> handle(static_cast<std::shared_ptr<Release>*>(context));
         (*handle)->fence.store(fd, std::memory_order_release);
+        (*handle)->signal->wake();
     }
     bool done() const {
         int fd = fence.load(std::memory_order_acquire);
@@ -71,8 +82,10 @@ struct Release {
 struct Commit {
     wl_listener listener{};
     wl_resource* resource;
+    wl_event_source* wait_source = nullptr;
     std::shared_ptr<Release> released = std::make_shared<Release>();
-    explicit Commit(wl_resource* source) : resource(source) {
+    Commit(wl_resource* source, const std::shared_ptr<ReleaseSignal>& signal) : resource(source) {
+        released->signal = signal;
         listener.notify = [](wl_listener* l, void*) {
             auto* self = reinterpret_cast<Commit*>(l);
             wl_list_remove(&self->listener.link);
@@ -80,7 +93,10 @@ struct Commit {
         };
         wl_resource_add_destroy_listener(source, &listener);
     }
-    ~Commit() { if (resource) wl_list_remove(&listener.link); }
+    ~Commit() {
+        if (wait_source) wl_event_source_remove(wait_source);
+        if (resource) wl_list_remove(&listener.link);
+    }
 };
 const struct wl_buffer_interface buffer_methods = {destroy};
 
@@ -111,12 +127,16 @@ struct WaylandAhb::Impl {
     wl_global* fence_protocol = nullptr;
     wl_event_source* socket_source = nullptr;
     wl_event_source* release_timer = nullptr;
+    wl_event_source* release_events = nullptr;
+    std::shared_ptr<ReleaseSignal> released = std::make_shared<ReleaseSignal>();
     int server = -1, width, height, limit;
     bool export_fence;
     uid_t guest;
     std::vector<std::unique_ptr<Connection>> connections;
     std::vector<std::shared_ptr<Allocation>> pool;
     std::vector<std::unique_ptr<Commit>> queued;
+    uint32_t layer_width = 0, layer_height = 0;
+    int destination_width = 0, destination_height = 0;
 
     struct Parameters : BufferFields { Impl* self; explicit Parameters(Impl* parent) : self(parent) {} };
 
@@ -130,6 +150,7 @@ struct WaylandAhb::Impl {
         if (fence_protocol) wl_global_destroy(fence_protocol);
         if (protocol) wl_global_destroy(protocol);
         if (release_timer) wl_event_source_remove(release_timer);
+        if (release_events) wl_event_source_remove(release_events);
         if (socket_source) wl_event_source_remove(socket_source);
         if (server >= 0) close(server);
         setTarget(nullptr, 0, 0);
@@ -147,6 +168,7 @@ struct WaylandAhb::Impl {
             ASurfaceControl_release(layer);
         }
         window = target;
+        layer_width = layer_height = 0;
         layer = target && inspect && submit ? ASurfaceControl_createFromWindow(target, "Workspace Wayland AHB") : nullptr;
     }
 
@@ -343,6 +365,15 @@ bool WaylandAhb::start(const std::string& path) {
     self.release_timer = wl_event_loop_add_timer(self.loop, [](void* data) {
         static_cast<WaylandAhb*>(data)->retire(); return 0;
     }, this);
+    if (self.released->fd >= 0) {
+        self.release_events = wl_event_loop_add_fd(self.loop, self.released->fd, WL_EVENT_READABLE,
+            [](int fd, uint32_t, void* data) {
+                uint64_t count;
+                (void)read(fd, &count, sizeof(count));
+                static_cast<WaylandAhb*>(data)->retire();
+                return 0;
+            }, this);
+    }
     return self.socket_source && self.release_timer && self.protocol_start();
 }
 
@@ -351,32 +382,55 @@ bool WaylandAhb::present(wl_resource* resource) {
     if (!self.layer || !wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_methods)) return false;
     auto* guest = static_cast<GuestBuffer*>(wl_resource_get_user_data(resource));
     const auto& desc = guest->allocation->geometry;
-    auto commit = std::make_unique<Commit>(resource);
+    auto commit = std::make_unique<Commit>(resource, self.released);
     const int fence = self.fence_protocol ? Impl::read_fence(guest->fd) : -1;
     if (self.fence_protocol && fence < 0) return false;
     auto* change = ASurfaceTransaction_create();
-    const ARect source{0, 0, static_cast<int>(desc.width), static_cast<int>(desc.height)};
-    const ARect destination{0, 0, self.width, self.height};
-    ASurfaceTransaction_setGeometry(change, self.layer, source, destination, 0);
-    ASurfaceTransaction_setBufferDataSpace(change, self.layer, ADATASPACE_SRGB);
-    ASurfaceTransaction_setBufferTransparency(change, self.layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
-    ASurfaceTransaction_setVisibility(change, self.layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+    if (self.layer_width != desc.width || self.layer_height != desc.height ||
+        self.destination_width != self.width || self.destination_height != self.height) {
+        const ARect source{0, 0, static_cast<int>(desc.width), static_cast<int>(desc.height)};
+        const ARect destination{0, 0, self.width, self.height};
+        ASurfaceTransaction_setGeometry(change, self.layer, source, destination, 0);
+        ASurfaceTransaction_setBufferDataSpace(change, self.layer, ADATASPACE_SRGB);
+        ASurfaceTransaction_setBufferTransparency(change, self.layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
+        ASurfaceTransaction_setVisibility(change, self.layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+        self.layer_width = desc.width;
+        self.layer_height = desc.height;
+        self.destination_width = self.width;
+        self.destination_height = self.height;
+    }
     self.submit(change, self.layer, guest->allocation->buffer, fence,
         new std::shared_ptr<Release>(commit->released), Release::ready);
     ASurfaceTransaction_apply(change);
     ASurfaceTransaction_delete(change);
     self.queued.push_back(std::move(commit));
-    wl_event_source_timer_update(self.release_timer, 2);
+    if (!self.release_events) wl_event_source_timer_update(self.release_timer, 2);
     return true;
 }
 
 void WaylandAhb::retire() {
     auto& self = *impl;
-    std::erase_if(self.queued, [](const auto& commit) {
-        if (!commit->released->done()) return false;
-        if (commit->resource) wl_buffer_send_release(commit->resource);
+    bool retry = !self.release_events;
+    bool sent = false;
+    std::erase_if(self.queued, [&](const auto& commit) {
+        if (!commit->released->done()) {
+            int fd = commit->released->fence.load(std::memory_order_acquire);
+            if (self.release_events && fd >= 0 && !commit->wait_source) {
+                commit->wait_source = wl_event_loop_add_fd(self.loop, fd, WL_EVENT_READABLE,
+                    [](int, uint32_t, void* data) {
+                        static_cast<WaylandAhb*>(data)->retire();
+                        return 0;
+                    }, this);
+                retry |= !commit->wait_source;
+            }
+            return false;
+        }
+        if (commit->resource) {
+            wl_buffer_send_release(commit->resource);
+            sent = true;
+        }
         return true;
     });
-    wl_display_flush_clients(self.display);
-    if (!self.queued.empty()) wl_event_source_timer_update(self.release_timer, 2);
+    if (sent) wl_display_flush_clients(self.display);
+    if (retry && !self.queued.empty()) wl_event_source_timer_update(self.release_timer, 2);
 }

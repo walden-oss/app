@@ -10,6 +10,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -108,14 +109,16 @@ internal fun RuntimePicker(
                         RuntimeMode.PRoot -> R.drawable.ic_runtime_proot
                         RuntimeMode.Experimental -> R.drawable.ic_runtime_experimental
                     }
-                    Icon(painterResource(icon), null, Modifier.size(iconSize))
-                    AnimatedVisibility(fullLabels || mode == effective,
-                        enter = expandHorizontally(motion.fastSpatialSpec(), expandFrom = Alignment.Start) +
-                            fadeIn(motion.fastEffectsSpec()),
-                        exit = shrinkHorizontally(motion.fastSpatialSpec(), shrinkTowards = Alignment.Start) +
-                            fadeOut(motion.fastEffectsSpec())) {
-                        Text(mode.label, Modifier.padding(start = labelGap).clearAndSetSemantics {},
-                            maxLines = 1, softWrap = false)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(icon), null, Modifier.size(iconSize))
+                        AnimatedVisibility(fullLabels || mode == effective,
+                            enter = expandHorizontally(motion.fastSpatialSpec(), expandFrom = Alignment.Start) +
+                                fadeIn(motion.fastEffectsSpec()),
+                            exit = shrinkHorizontally(motion.fastSpatialSpec(), shrinkTowards = Alignment.Start) +
+                                fadeOut(motion.fastEffectsSpec())) {
+                            Text(mode.label, Modifier.padding(start = labelGap).clearAndSetSemantics {},
+                                maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }

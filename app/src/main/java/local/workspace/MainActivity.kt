@@ -33,6 +33,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        controller.appUpdates.checkAtLaunch()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =

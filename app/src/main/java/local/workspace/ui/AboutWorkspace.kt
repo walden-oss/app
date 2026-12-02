@@ -1,6 +1,5 @@
 package local.workspace.ui
 
-import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +21,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -31,9 +31,9 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,8 +41,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -50,36 +48,27 @@ import kotlinx.coroutines.runInterruptible
 import local.workspace.R
 import local.workspace.appearance.AppearanceHttp
 import local.workspace.tr
+import local.workspace.update.AppUpdates
+import local.workspace.update.waldenRepository
 import java.io.IOException
 
-private const val repository = "https://github.com/walden-oss/app"
 private const val maintainer = "1shin-7"
 private const val avatarUrl = "https://avatars.githubusercontent.com/u/49867372?s=160"
 
-private data class AboutLink(val title: Int, val icon: ImageVector, val url: String, val subtitle: String? = null)
+private data class AboutLink(val title: Int, val icon: ImageVector, val url: String? = null, val subtitle: String? = null)
 
 private val links = listOf(
-    AboutLink(R.string.about_repository, Icons.AutoMirrored.Filled.List, repository, repository.removePrefix("https://")),
-    AboutLink(R.string.about_releases, Icons.Default.Refresh, "$repository/releases"),
-    AboutLink(R.string.about_issues, Icons.Default.Warning, "$repository/issues"),
-    AboutLink(R.string.about_license, Icons.Default.Info, "$repository/blob/main/LICENSE", "GPL-2.0-or-later"),
-    AboutLink(R.string.about_credits, Icons.Default.Star, "$repository#credits"),
+    AboutLink(R.string.about_repository, Icons.AutoMirrored.Filled.List, waldenRepository, waldenRepository.removePrefix("https://")),
+    AboutLink(R.string.app_update_check, Icons.Default.Refresh),
+    AboutLink(R.string.about_issues, Icons.Default.Warning, "$waldenRepository/issues"),
+    AboutLink(R.string.about_license, Icons.Default.Info, "$waldenRepository/blob/main/LICENSE", "GPL-2.0-or-later"),
+    AboutLink(R.string.about_credits, Icons.Default.Star, "$waldenRepository#credits"),
 )
 
 @Composable
-internal fun AboutWorkspace(message: (String) -> Unit) {
-    val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
-    val info = remember(context) {
-        context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
-    }
-    val open: (String) -> Unit = { url ->
-        try {
-            uriHandler.openUri(url)
-        } catch (_: IllegalArgumentException) {
-            message(tr(R.string.about_open_failed))
-        }
-    }
+internal fun AboutWorkspace(updates: AppUpdates, message: (String) -> Unit) {
+    val info = updates.installed
+    val open = rememberAboutBrowser(message)
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Surface(
@@ -114,12 +103,12 @@ internal fun AboutWorkspace(message: (String) -> Unit) {
             if (maxWidth >= 640.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
                     MaintainerCard(Modifier.weight(1f)) { open("https://github.com/$maintainer") }
-                    ProjectLinks(Modifier.weight(1.4f), open)
+                    ProjectLinks(Modifier.weight(1.4f), updates, open)
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     MaintainerCard(Modifier.fillMaxWidth()) { open("https://github.com/$maintainer") }
-                    ProjectLinks(Modifier.fillMaxWidth(), open)
+                    ProjectLinks(Modifier.fillMaxWidth(), updates, open)
                 }
             }
         }
@@ -176,18 +165,24 @@ private fun MaintainerCard(modifier: Modifier, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ProjectLinks(modifier: Modifier, open: (String) -> Unit) {
+private fun ProjectLinks(modifier: Modifier, updates: AppUpdates, open: (String) -> Boolean) {
+    val status by updates.state.collectAsState()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
         links.forEachIndexed { index, link ->
+            val checking = link.url == null && status.checking
             SegmentedListItem(
-                onClick = { open(link.url) },
+                onClick = { if (link.url == null) updates.checkManually() else open(link.url) },
+                enabled = !checking,
                 modifier = Modifier.fillMaxWidth(),
                 shapes = ListItemDefaults.segmentedShapes(index, links.size),
                 colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 supportingContent = link.subtitle?.let { subtitle -> { Text(subtitle) } },
-                leadingContent = { Icon(link.icon, null) },
-                trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
-            ) { Text(tr(link.title)) }
+                leadingContent = {
+                    if (checking) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    else Icon(link.icon, null)
+                },
+                trailingContent = if (link.url != null) { { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) } } else null,
+            ) { Text(tr(if (checking) R.string.app_update_checking else link.title)) }
         }
     }
 }

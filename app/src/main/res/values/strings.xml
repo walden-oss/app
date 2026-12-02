@@ -286,7 +286,14 @@
     <string name="about_build">Build %1$d</string>
     <string name="about_maintainer">Maintainer</string>
     <string name="about_repository">Source code</string>
-    <string name="about_releases">Releases</string>
+    <string name="app_update_check">Check for updates</string>
+    <string name="app_update_checking">Checking for updates…</string>
+    <string name="app_update_current">You have the latest available version.</string>
+    <string name="app_update_failed">Couldn’t check for updates. Try again later.</string>
+    <string name="app_update_available">Walden v%1$s is available</string>
+    <string name="app_update_release_page">Release page</string>
+    <string name="app_update_download">Download APK</string>
+    <string name="app_update_no_notes">No release notes were provided.</string>
     <string name="about_issues">Report an issue</string>
     <string name="about_license">License</string>
     <string name="about_credits">Credits</string>

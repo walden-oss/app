@@ -342,7 +342,7 @@ private fun SettingsDetail(
                 save(settings.copy(devices = it))
             }
             SettingSection.Appearance -> AppearanceSettings(state, controller, homeViewportHeight)
-            SettingSection.About -> AboutWorkspace(controller::message)
+            SettingSection.About -> AboutWorkspace(controller.appUpdates, controller::message)
         }
     }
 }

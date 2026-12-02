@@ -60,6 +60,7 @@ import local.workspace.store.RootfsDepot
 import local.workspace.store.RootfsRelease
 import local.workspace.store.RootfsSource
 import local.workspace.terminal.TerminalBuffer
+import local.workspace.update.AppUpdates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -187,6 +188,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val terminalInput = Channel<Pair<SessionHandle, (SessionHandle) -> Unit>>(256)
     private val noticeQueue = Channel<String>(Channel.BUFFERED)
     val notices = noticeQueue.receiveAsFlow()
+    val appUpdates = AppUpdates(context, scope, ::message)
     @Volatile var mediaForeground = false
         set(value) {
             field = value

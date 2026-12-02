@@ -463,6 +463,9 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             },
         )
     }
+    if ((currentRoute is WorkspaceTab || currentRoute is SettingsPage) && !state.rootfs.installVisible) {
+        AppUpdatePrompt(controller.appUpdates, controller::message)
+    }
 }
 
 private const val workspaceRouteMetadata = "walden.workspace.route"

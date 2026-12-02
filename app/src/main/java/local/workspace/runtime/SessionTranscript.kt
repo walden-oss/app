@@ -6,6 +6,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 internal class SessionTranscript(scope: CoroutineScope, capacity: Int) {
@@ -18,9 +21,14 @@ internal class SessionTranscript(scope: CoroutineScope, capacity: Int) {
 
     init {
         scope.launch(Dispatchers.Default) {
-            for (ignored in updates) {
-                delay(125)
-                publish()
+            published.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { subscribed ->
+                if (subscribed) {
+                    publish()
+                    for (ignored in updates) {
+                        delay(125)
+                        publish()
+                    }
+                }
             }
         }
     }
@@ -30,7 +38,7 @@ internal class SessionTranscript(scope: CoroutineScope, capacity: Int) {
         next = 0
         size = 0
         if (text.isNotEmpty()) write(text, newline = false)
-        publish()
+        if (published.subscriptionCount.value > 0) publish()
     }
 
     @Synchronized

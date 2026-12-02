@@ -22,6 +22,9 @@
 #ifndef NT_ARM_SYSTEM_CALL
 #define NT_ARM_SYSTEM_CALL 0x404
 #endif
+#ifndef SYS_SECCOMP
+#define SYS_SECCOMP 1
+#endif
 
 struct syscall_info {
     uint8_t op, pad[3];
@@ -304,8 +307,8 @@ static int run_guest(struct guest *guest, const char *cwd, char *const args[])
         kill(child, SIGKILL);
         return -1;
     }
-    first->uid = first->euid = first->suid = guest->uid;
-    first->gid = first->egid = first->sgid = guest->gid;
+    first->uid = first->euid = first->suid = first->fsuid = guest->uid;
+    first->gid = first->egid = first->sgid = first->fsgid = guest->gid;
     first->announced = true;
     if (resume(child, 0) < 0) return -1;
 
@@ -353,6 +356,8 @@ static int run_guest(struct guest *guest, const char *cwd, char *const args[])
             task->auxv_size = 0;
             strcpy(task->executable, task->pending_exe);
             task->pending_exe[0] = 0;
+            task->fsuid = task->euid;
+            task->fsgid = task->egid;
             guest_shm_release(guest, task, true);
             task->group = pid;
             signal = 0;
@@ -367,9 +372,11 @@ static int run_guest(struct guest *guest, const char *cwd, char *const args[])
             forked->uid = task->uid;
             forked->euid = task->euid;
             forked->suid = task->suid;
+            forked->fsuid = task->fsuid;
             forked->gid = task->gid;
             forked->egid = task->egid;
             forked->sgid = task->sgid;
+            forked->fsgid = task->fsgid;
             if (task->group_count) {
                 size_t length = task->group_count * sizeof(*forked->groups);
                 forked->groups = malloc(length);
@@ -393,7 +400,7 @@ static int run_guest(struct guest *guest, const char *cwd, char *const args[])
             signal = 0;
         } else if (signal == SIGSYS) {
             siginfo_t detail;
-            if (ptrace(PTRACE_GETSIGINFO, pid, 0, &detail) == 0)
+            if (ptrace(PTRACE_GETSIGINFO, pid, 0, &detail) == 0 && detail.si_code == SYS_SECCOMP)
                 fprintf(stderr, "rootless: Android rejected system call %d\n", detail.si_syscall);
         } else if (signal == SIGSTOP) signal = 0;
         if (resume(pid, signal) < 0) break;

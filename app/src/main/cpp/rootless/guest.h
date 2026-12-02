@@ -46,8 +46,8 @@ struct guest {
 struct task {
     pid_t pid;
     pid_t group;
-    uid_t uid, euid, suid;
-    gid_t gid, egid, sgid;
+    uid_t uid, euid, suid, fsuid;
+    gid_t gid, egid, sgid, fsgid;
     gid_t *groups;
     size_t group_count;
     bool announced, initial_stop;

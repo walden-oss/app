@@ -288,11 +288,19 @@ static long identity(struct trace_call *call, bool uid)
     unsigned int real = uid ? task->uid : task->gid;
     unsigned int effective = uid ? task->euid : task->egid;
     unsigned int saved = uid ? task->suid : task->sgid;
+    unsigned int *filesystem = uid ? &task->fsuid : &task->fsgid;
     unsigned int first = (unsigned int)arg(call, 0);
     unsigned int second = (unsigned int)arg(call, 1);
     unsigned int third = (unsigned int)arg(call, 2);
     bool privileged = task->euid == 0;
     const long nr = call->nr;
+    if (nr == __NR_setfsuid || nr == __NR_setfsgid) {
+        // These IDs belong to the virtual guest. Android still checks files using the app's credentials.
+        unsigned int previous = *filesystem;
+        if (first != UINT32_MAX && (privileged || first == real || first == effective || first == saved))
+            *filesystem = first;
+        return previous;
+    }
     if (nr == __NR_getresuid || nr == __NR_getresgid) {
         const unsigned int values[] = {real, effective, saved};
         for (size_t i = 0; i < 3; ++i)
@@ -300,6 +308,7 @@ static long identity(struct trace_call *call, bool uid)
         return 0;
     }
     if (nr == __NR_setuid || nr == __NR_setgid) {
+        if (first == UINT32_MAX) return -EINVAL;
         if (!privileged && first != real && first != saved) return -EPERM;
         if (privileged) real = saved = first;
         effective = first;
@@ -310,6 +319,10 @@ static long identity(struct trace_call *call, bool uid)
             if (first != UINT32_MAX || (second != UINT32_MAX && second != real))
                 saved = second == UINT32_MAX ? effective : second;
             third = UINT32_MAX;
+        } else if ((first == UINT32_MAX || first == real) &&
+                   (second == UINT32_MAX || (second == effective && second == *filesystem)) &&
+                   (third == UINT32_MAX || third == saved)) {
+            return 0;
         } else if (!privileged) {
             const unsigned int desired[] = {first, second, third};
             for (size_t i = 0; i < 3; ++i)
@@ -320,6 +333,7 @@ static long identity(struct trace_call *call, bool uid)
         if (second != UINT32_MAX) effective = second;
         if (third != UINT32_MAX) saved = third;
     }
+    *filesystem = effective;
     if (uid) {
         task->uid = real;
         task->euid = effective;
@@ -534,10 +548,10 @@ void guest_syscall_enter(struct trace_call *call)
     case __NR_getgroups: case __NR_setgroups:
         trace_answer(call, supplementary_groups(call, d0));
         break;
-    case __NR_getresuid: case __NR_setuid: case __NR_setreuid: case __NR_setresuid:
+    case __NR_getresuid: case __NR_setuid: case __NR_setreuid: case __NR_setresuid: case __NR_setfsuid:
         trace_answer(call, identity(call, true));
         break;
-    case __NR_getresgid: case __NR_setgid: case __NR_setregid: case __NR_setresgid:
+    case __NR_getresgid: case __NR_setgid: case __NR_setregid: case __NR_setresgid: case __NR_setfsgid:
         trace_answer(call, identity(call, false));
         break;
     case __NR_fchownat:

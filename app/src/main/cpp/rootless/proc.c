@@ -285,9 +285,9 @@ static int process_status(const struct guest *guest, const struct task *task, co
     }
     while (getline(&line, &capacity, raw) >= 0) {
         if (!strncmp(line, "Uid:", 4))
-            fprintf(output, "Uid:\t%u\t%u\t%u\t%u\n", task->uid, task->euid, task->suid, task->euid);
+            fprintf(output, "Uid:\t%u\t%u\t%u\t%u\n", task->uid, task->euid, task->suid, task->fsuid);
         else if (!strncmp(line, "Gid:", 4))
-            fprintf(output, "Gid:\t%u\t%u\t%u\t%u\n", task->gid, task->egid, task->sgid, task->egid);
+            fprintf(output, "Gid:\t%u\t%u\t%u\t%u\n", task->gid, task->egid, task->sgid, task->fsgid);
         else if (!strncmp(line, "Groups:", 7)) {
             fputs("Groups:", output);
             for (size_t i = 0; i < task->group_count; ++i) fprintf(output, " %u", task->groups[i]);

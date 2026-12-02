@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #define _GNU_SOURCE
 #include <asm/unistd.h>
+#include <errno.h>
 #include <linux/fcntl.h>
 #include <linux/msg.h>
 #include <linux/sem.h>
 #include <linux/shm.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/socket.h>
@@ -21,6 +23,41 @@ static void end(int status) {
     call(__NR_exit_group, status, 0, 0, 0, 0);
     __builtin_unreachable();
 }
+static void check_filesystem_credentials(void) {
+    const long uid = call(__NR_geteuid, 0, 0, 0, 0, 0);
+    const long gid = call(__NR_getegid, 0, 0, 0, 0, 0);
+    if (call(__NR_setfsuid, -1, 0, 0, 0, 0) != uid ||
+        call(__NR_setfsgid, -1, 0, 0, 0, 0) != gid)
+        end(31);
+    if (uid == 0) {
+        if (call(__NR_setfsuid, 1001, 0, 0, 0, 0) != uid ||
+            call(__NR_setfsgid, 1002, 0, 0, 0, 0) != gid)
+            end(32);
+        if (call(__NR_setresuid, -1, -1, -1, 0, 0) || call(__NR_setresgid, -1, -1, -1, 0, 0))
+            end(34);
+        long child = call(__NR_clone, 17, 0, 0, 0, 0);
+        if (child == 0) {
+            bool inherited = call(__NR_setfsuid, -1, 0, 0, 0, 0) == 1001 &&
+                call(__NR_setfsgid, -1, 0, 0, 0, 0) == 1002;
+            end(inherited ? 0 : 1);
+        }
+        int status;
+        if (child < 0 || call(__NR_wait4, child, (long)&status, 0, 0, 0) != child || status)
+            end(33);
+        if (call(__NR_setresuid, -1, uid, -1, 0, 0) || call(__NR_setresgid, -1, gid, -1, 0, 0))
+            end(34);
+    } else {
+        if (call(__NR_setfsuid, uid + 1, 0, 0, 0, 0) != uid ||
+            call(__NR_setfsgid, gid + 1, 0, 0, 0, 0) != gid)
+            end(35);
+    }
+    if (call(__NR_setfsuid, -1, 0, 0, 0, 0) != uid ||
+        call(__NR_setfsgid, -1, 0, 0, 0, 0) != gid)
+        end(36);
+    const char output[] = "Filesystem UID/GID OK\n";
+    call(__NR_write, 1, (long)output, sizeof(output) - 1, 0, 0);
+}
+
 static void check_shm(void) {
     long id = call(__NR_shmget, 111, 4096, IPC_CREAT | IPC_EXCL | 0600, 0, 0);
     if (id < 0)
@@ -159,6 +196,7 @@ static void check_socket(void) {
 }
 
 void _start(void) {
+    check_filesystem_credentials();
     check_shm();
     check_queues();
     check_tmpfile();

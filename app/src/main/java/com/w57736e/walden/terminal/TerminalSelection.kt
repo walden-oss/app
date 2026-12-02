@@ -199,7 +199,7 @@ internal class TerminalSelection(
         val grid = viewport()
         if (grid.alternate != alternate || selected.start.row < grid.oldest || selected.end.row > grid.newest ||
             selected.end.column > grid.columns) {
-            host.post(::clear)
+            host.post { if (range == selected) clear() }
             return null
         }
         if (grid != lastViewport) {
@@ -291,8 +291,9 @@ internal class TerminalSelection(
 
         override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
             val grid = viewport()
-            val visible = range?.let(grid::visible)
-            if (visible == null) {
+            val selected = range
+            val visible = selected?.let(grid::visible)
+            if (selected == null || visible == null) {
                 outRect.setEmpty()
                 return
             }
@@ -300,8 +301,11 @@ internal class TerminalSelection(
             val last = (visible.end - 1) / grid.columns
             val left = if (first == last) visible.first % grid.columns else 0
             val right = if (first == last) (visible.end - 1) % grid.columns + 1 else grid.columns
+            val bottom = maxOf((grid.top + (last + 1) * grid.rowHeight).roundToInt(),
+                handle(grid, selected.start, true)?.bounds?.bottom ?: 0,
+                handle(grid, selected.end, false)?.bounds?.bottom ?: 0)
             outRect.set((grid.left + left * grid.cellWidth).roundToInt(), (grid.top + first * grid.rowHeight).roundToInt(),
-                (grid.left + right * grid.cellWidth).roundToInt(), (grid.top + (last + 1) * grid.rowHeight).roundToInt())
+                (grid.left + right * grid.cellWidth).roundToInt(), bottom)
             val clip = Rect()
             if (!view.getLocalVisibleRect(clip) || !outRect.intersect(clip)) outRect.setEmpty()
         }

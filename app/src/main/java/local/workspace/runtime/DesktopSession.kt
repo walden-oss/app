@@ -8,6 +8,7 @@ import android.os.Process
 import local.workspace.bridge.DeviceBridge
 import local.workspace.driver.MesaGpu
 import local.workspace.driver.MesaInstall
+import local.workspace.driver.VulkanLoader
 import local.workspace.model.DisplayPath
 import local.workspace.model.Distribution
 import local.workspace.model.ProbePreset
@@ -218,21 +219,8 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                     export LIBGL_DRIVERS_PATH="${'$'}driver/lib/dri"
                 fi
             fi
-            has_loader() {
-                (
-                    set -f
-                    IFS=:
-                    for dir in ${'$'}LD_LIBRARY_PATH; do
-                        [ ! -r "${'$'}dir/libvulkan.so.1" ] || exit 0
-                    done
-                    exit 1
-                ) && return 0
-                for dir in /usr/lib64 /lib64 /usr/lib /lib /usr/lib/aarch64-linux-gnu /lib/aarch64-linux-gnu; do
-                    [ ! -r "${'$'}dir/libvulkan.so.1" ] || return 0
-                done
-                (ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null) | grep -q 'libvulkan\.so\.1 '
-            }
-            if ! has_loader; then
+            ${VulkanLoader.probe}
+            if ! has_vulkan_loader; then
                 loader="${'$'}kernel_libc"
                 if [ "${'$'}loader" = glibc ] && ! version_at_least 2 38; then
                     if ! version_at_least 2 34; then
@@ -245,7 +233,11 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                     echo "Walden: libvulkan.so.1 is missing. Install the Vulkan loader for this Linux distribution." >&2
                     exit 1
                 fi
-                export LD_LIBRARY_PATH="${'$'}{LD_LIBRARY_PATH:+${'$'}LD_LIBRARY_PATH:}${'$'}driver/loader/${'$'}loader"
+                export LD_LIBRARY_PATH="${'$'}driver/loader/${'$'}loader${'$'}{LD_LIBRARY_PATH:+:${'$'}LD_LIBRARY_PATH}"
+                if ! has_vulkan_loader; then
+                    echo "Walden: the Vulkan loader could not be opened in this guest. Reinstall it with the guest package manager." >&2
+                    exit 1
+                fi
             fi
             exec "${'$'}@"
         """.trimIndent()

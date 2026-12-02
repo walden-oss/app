@@ -28,6 +28,7 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
             override val keyboardWindowId get() = layers.lastOrNull { it.popup }?.id ?: rootId
             init {
                 isFocusableInTouchMode = true
+                if (id != rootId) holder.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
                 holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) {}
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {

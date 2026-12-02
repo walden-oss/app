@@ -19,6 +19,13 @@ void copy_rgbx(uint32_t* target, const uint32_t* row, int count) {
     }
 }
 
+void copy_rgba(uint32_t* target, const uint32_t* row, int count) {
+    for (int x = 0; x < count; ++x) {
+        uint32_t pixel = row[x];
+        target[x] = ((pixel & 0xffu) << 16) | ((pixel & 0xff0000u) >> 16) | (pixel & 0xff00ff00u);
+    }
+}
+
 void copy_rgbx_vector(uint32_t* target, const uint32_t* row, int count) {
     int x = 0;
 #if defined(__ARM_NEON)
@@ -45,7 +52,7 @@ void copy_rgbx_vector(uint32_t* target, const uint32_t* row, int count) {
     copy_rgbx(target + x, row + x, count - x);
 }
 
-template <auto Copy>
+template <auto Copy, uint32_t Clear = 0xff000000u>
 void paint(const ANativeWindow_Buffer& output, const ARect& area, const uint8_t* from,
            int copied, int height, int stride) {
     for (int y = area.top; y < area.bottom; ++y) {
@@ -56,7 +63,7 @@ void paint(const ANativeWindow_Buffer& output, const ARect& area, const uint8_t*
             Copy(first, row + area.left, copied);
             first += copied;
         }
-        std::fill(first, target + area.right, 0xff000000u);
+        std::fill(first, target + area.right, Clear);
     }
 }
 
@@ -88,7 +95,7 @@ void WaylandShmOutput::set(std::shared_ptr<ANativeWindow> source, int width, int
     targetHeight = height;
     if (!window) return;
     ANativeWindow_setFrameRate(window.get(), static_cast<float>(hz), ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
-    ANativeWindow_setBuffersGeometry(window.get(), width, height, WINDOW_FORMAT_RGBX_8888);
+    ANativeWindow_setBuffersGeometry(window.get(), width, height, transparent ? WINDOW_FORMAT_RGBA_8888 : WINDOW_FORMAT_RGBX_8888);
 }
 
 bool WaylandShmOutput::present(wl_shm_buffer* source, ShmDamage damage) {
@@ -116,7 +123,8 @@ bool WaylandShmOutput::present(wl_shm_buffer* source, ShmDamage damage) {
     const int copied = std::clamp(width, area.left, area.right) - area.left;
     wl_shm_buffer_begin_access(source);
     const auto* from = static_cast<const uint8_t*>(wl_shm_buffer_get_data(source));
-    if (vectorized) paint<copy_rgbx_vector>(output, area, from, copied, height, stride);
+    if (transparent && format == WL_SHM_FORMAT_ARGB8888) paint<copy_rgba, 0>(output, area, from, copied, height, stride);
+    else if (vectorized) paint<copy_rgbx_vector>(output, area, from, copied, height, stride);
     else paint<copy_rgbx>(output, area, from, copied, height, stride);
     wl_shm_buffer_end_access(source);
     if (ANativeWindow_unlockAndPost(window.get()) != 0) {

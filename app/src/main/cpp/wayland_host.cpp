@@ -37,14 +37,15 @@ void Host::commit(Surface& surface) {
                 create_window(surface);
                 auto& win = *surface.window;
                 if (surface.subsurface) {
-                    if (auto* buffer = wl_shm_buffer_get(surface.pending.resource)) {
-                        int w = wl_shm_buffer_get_width(buffer) / surface.bufferScale;
-                        int h = wl_shm_buffer_get_height(buffer) / surface.bufferScale;
-                        if (win.width != w || win.height != h) {
-                            win.width = w;
-                            win.height = h;
-                            publish_window(surface);
-                        }
+                    auto* buffer = wl_shm_buffer_get(surface.pending.resource);
+                    auto [w, h] = buffer ? std::pair{wl_shm_buffer_get_width(buffer), wl_shm_buffer_get_height(buffer)}
+                        : WaylandAhb::bufferSize(surface.pending.resource);
+                    w /= surface.bufferScale;
+                    h /= surface.bufferScale;
+                    if (w > 0 && h > 0 && (win.width != w || win.height != h)) {
+                        win.width = w;
+                        win.height = h;
+                        publish_window(surface);
                     }
                 }
                 if (!win.published) publish_window(surface);

@@ -195,6 +195,7 @@ void Host::create_window(Surface& s) {
     s.window = std::make_unique<Window>(++next_window);
     windows.emplace(next_window, &s);
     s.window->target.vectorized = target.vectorized;
+    s.window->target.transparent = s.parent.resource != nullptr;
 }
 
 void Host::publish_window(Surface& s) {
@@ -237,7 +238,10 @@ void Host::window_output(Surface& s, Input& output) {
     const bool resize = attached && (w.width != output.action || w.height != output.code);
     if (!resize && w.target.window.get() == output.window.get()) return;
     if (ahb) {
-        if (!w.layer) w.layer = std::make_shared<WaylandLayer>();
+        if (!w.layer) {
+            w.layer = std::make_shared<WaylandLayer>();
+            w.layer->opaque = !w.target.transparent;
+        }
         w.layer->set(output.window.get(), output.x, output.y, resize);
     }
     w.target.set(std::move(output.window), output.action, output.code, hz);

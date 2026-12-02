@@ -239,7 +239,8 @@ struct WaylandAhb::Impl {
             const ARect destination{0, 0, target.width, target.height};
             ASurfaceTransaction_setGeometry(change, layer, source, destination, 0);
             ASurfaceTransaction_setBufferDataSpace(change, layer, ADATASPACE_SRGB);
-            ASurfaceTransaction_setBufferTransparency(change, layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
+            ASurfaceTransaction_setBufferTransparency(change, layer, target.opaque ?
+                ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE : ASURFACE_TRANSACTION_TRANSPARENCY_TRANSLUCENT);
             ASurfaceTransaction_setVisibility(change, layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
             target.bufferWidth = w;
             target.bufferHeight = h;
@@ -506,6 +507,12 @@ bool WaylandAhb::start(const std::string& path, bool vulkan, bool implicit_linea
             }, this);
     }
     return self.release_timer && self.protocol_start();
+}
+
+std::pair<int, int> WaylandAhb::bufferSize(wl_resource* resource) {
+    if (!wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_methods)) return {};
+    const auto* buffer = static_cast<GuestBuffer*>(wl_resource_get_user_data(resource));
+    return {buffer->width, buffer->height};
 }
 
 AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline, const std::shared_ptr<WaylandLayer>& layer) {

@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <utility>
 
 enum class AhbPresentation { Rejected, Direct, VulkanCopy };
 
@@ -20,6 +21,7 @@ public:
     ASurfaceControl* control = nullptr;
     uint64_t revision = 0, lastPosted = 0;
     int width = 0, height = 0;
+    bool opaque = true;
     uint32_t bufferWidth = 0, bufferHeight = 0;
 private:
     ANativeWindow* window = nullptr;
@@ -32,6 +34,7 @@ public:
     bool start(const std::string& path, bool vulkan, bool implicit_linear);
     void setTarget(ANativeWindow* window, int width, int height, bool resize);
     AhbPresentation present(wl_resource* buffer, int64_t timeline, const std::shared_ptr<WaylandLayer>& layer = {});
+    static std::pair<int, int> bufferSize(wl_resource* buffer);
     void retire();
 
 private:

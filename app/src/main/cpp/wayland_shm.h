@@ -16,7 +16,7 @@ struct ShmDamage {
 class WaylandShmOutput {
 public:
     std::shared_ptr<ANativeWindow> window;
-    bool vectorized = false;
+    bool vectorized = false, transparent = false;
 
     void set(std::shared_ptr<ANativeWindow> source, int width, int height, int hz);
     void invalidate() { previousWidth = 0; }

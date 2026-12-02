@@ -23,11 +23,12 @@ internal data class DesktopOverlayAppearance(
     val shortcutsPlacement: OverlayPlacement? = null,
     val snapToEdge: Boolean = true,
     val iconRevision: String = "",
+    val shareTerminalShortcuts: Boolean = true,
     val shortcuts: TerminalShortcutPreferences = defaultDesktopShortcuts,
 ) {
     fun encode() = JSONObject().put("handleCorner", handleCorner?.name)
         .put("shortcutsCorner", shortcutsCorner.name).put("iconRevision", iconRevision)
-        .put("shortcuts", shortcuts.encode())
+        .put("shareTerminalShortcuts", shareTerminalShortcuts).put("shortcuts", shortcuts.encode())
         .put("handlePlacement", handlePlacement?.encode()).put("shortcutsPlacement", shortcutsPlacement?.encode())
         .put("snapToEdge", snapToEdge)
 
@@ -40,7 +41,10 @@ internal data class DesktopOverlayAppearance(
             shortcutsPlacement = OverlayPlacement.decode(json.optJSONObject("shortcutsPlacement")),
             snapToEdge = json.optBoolean("snapToEdge", true),
             iconRevision = json.optString("iconRevision").take(64),
+            shareTerminalShortcuts = json.optBoolean("shareTerminalShortcuts", true),
             shortcuts = TerminalShortcutPreferences.decode(json.optJSONObject("shortcuts"), defaultDesktopShortcuts),
         )
     }
+
+    fun shortcutKeys(terminal: TerminalShortcutPreferences) = if (shareTerminalShortcuts) terminal else shortcuts
 }

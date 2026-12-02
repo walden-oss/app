@@ -32,6 +32,7 @@ import local.workspace.WorkspaceController
 import local.workspace.model.DesktopOverlayAppearance
 import local.workspace.model.DesktopPreferences
 import local.workspace.model.StatisticsPosition
+import local.workspace.model.TerminalShortcutPreferences
 import local.workspace.model.corner
 import local.workspace.model.placement
 import local.workspace.tr
@@ -40,9 +41,11 @@ import local.workspace.tr
 internal fun DesktopOverlaySettings(
     controller: WorkspaceController,
     overlay: DesktopOverlayAppearance,
+    terminalShortcuts: TerminalShortcutPreferences,
     desktop: DesktopPreferences,
     saveDesktop: (DesktopPreferences) -> Unit,
     editShortcuts: () -> Unit,
+    editTerminalShortcuts: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -75,10 +78,11 @@ internal fun DesktopOverlaySettings(
             BoxWithConstraints(Modifier.fillMaxWidth().height(156.dp).clip(MaterialTheme.shapes.large)
                 .background(Brush.linearGradient(listOf(colors.surfaceContainerHighest, colors.primaryContainer)))
                 .padding(6.dp)) {
-                DesktopShortcutWindow(overlay.shortcuts, shortcuts, { placement ->
+                DesktopShortcutWindow(overlay.shortcutKeys(terminalShortcuts), shortcuts, { placement ->
                     focusShortcuts = true
                     save { it.copy(shortcutsPlacement = placement) }
-                }, overlay.snapToEdge, input = null, editPreview = editShortcuts)
+                }, overlay.snapToEdge, input = null,
+                    editPreview = if (overlay.shareTerminalShortcuts) editTerminalShortcuts else editShortcuts)
                 EdgeDock(handle, { placement ->
                     focusShortcuts = false
                     save { it.copy(handlePlacement = placement) }
@@ -97,6 +101,9 @@ internal fun DesktopOverlaySettings(
             ToggleRow(tr(R.string.desktop_snap_to_edge), "", overlay.snapToEdge) { snap ->
                 save { it.copy(snapToEdge = snap) }
             }
+            ToggleRow(tr(R.string.desktop_remember_overlays), "", desktop.rememberOverlays) {
+                saveDesktop(desktop.copy(rememberOverlays = it))
+            }
         }
         SettingsPanel(tr(R.string.desktop_controls)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -104,9 +111,7 @@ internal fun DesktopOverlaySettings(
                 if (overlay.iconRevision.isNotBlank()) AssistChip(onClick = { save { it.copy(iconRevision = "") } },
                     label = { Text(tr(R.string.text_reset_to_default)) }, enabled = !importing)
             }
-            ToggleRow(tr(R.string.desktop_open_controls_at_start), "", desktop.toolbarInitiallyVisible) {
-                saveDesktop(desktop.copy(toolbarInitiallyVisible = it))
-            }
+            DesktopControlVisibility(desktop, saveDesktop)
             CatalogSelect(tr(R.string.desktop_idle_opacity), desktop.handleIdleOpacity,
                 listOf(20, 35, 50, 65, 75), { "$it%" }) {
                 saveDesktop(desktop.copy(handleIdleOpacity = it))
@@ -116,7 +121,19 @@ internal fun DesktopOverlaySettings(
             ToggleRow(tr(R.string.text_extra_keys), "", desktop.toolbarEnabled) {
                 saveDesktop(desktop.copy(toolbarEnabled = it))
             }
-            SettingAction(tr(R.string.desktop_configure_shortcuts), tr(R.string.terminal_shortcuts_summary), onClick = editShortcuts)
+            ToggleRow(tr(R.string.desktop_share_terminal_shortcuts), "", overlay.shareTerminalShortcuts) { shared ->
+                save { it.copy(shareTerminalShortcuts = shared) }
+            }
+            if (!overlay.shareTerminalShortcuts)
+                SettingAction(tr(R.string.desktop_configure_shortcuts), tr(R.string.terminal_shortcuts_summary), onClick = editShortcuts)
         }
+    }
+}
+
+@Composable
+internal fun DesktopControlVisibility(desktop: DesktopPreferences, save: (DesktopPreferences) -> Unit) {
+    ToggleRow(tr(R.string.desktop_enable_controls), "", desktop.controlsEnabled) { save(desktop.copy(controlsEnabled = it)) }
+    if (desktop.controlsEnabled) ToggleRow(tr(R.string.desktop_open_controls_at_start), "", desktop.toolbarInitiallyVisible) {
+        save(desktop.copy(toolbarInitiallyVisible = it))
     }
 }

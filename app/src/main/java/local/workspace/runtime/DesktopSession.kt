@@ -30,6 +30,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     val action: GuestAction? = null,
     foreground: () -> Boolean,
 ) : AutoCloseable {
+    val containerId = distribution.id
     val storage: File = Files.createTempDirectory(context.cacheDir.toPath(), "ww-").toFile()
     private val requestedRuntime = distribution.runtime(settings.runtime).let {
         if (it == RuntimeMode.Auto && !rootConfirmed) RuntimeMode.PRoot else it

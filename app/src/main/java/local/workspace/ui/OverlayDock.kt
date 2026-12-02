@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
@@ -39,10 +43,15 @@ import kotlin.math.roundToInt
 
 internal val StatisticsPosition.onLeft get() = this == StatisticsPosition.TopLeft || this == StatisticsPosition.BottomLeft
 internal val StatisticsPosition.onTop get() = this == StatisticsPosition.TopLeft || this == StatisticsPosition.TopRight
+internal val desktopOverlayEdgeGap = 4.dp
 
 @Composable
 internal fun desktopOverlayInsets(avoidCutout: Boolean): WindowInsets =
     if (avoidCutout) WindowInsets.displayCutout else WindowInsets(0, 0, 0, 0)
+
+@Composable
+internal fun desktopOverlayStartInsets(limits: WindowInsets): WindowInsets =
+    WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout).exclude(limits)
 
 @Composable
 internal fun BoxWithConstraintsScope.EdgeDock(
@@ -51,26 +60,39 @@ internal fun BoxWithConstraintsScope.EdgeDock(
     snapToEdge: Boolean = true,
     onDragging: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
+    initialInsets: WindowInsets? = null,
     content: @Composable (Modifier) -> Unit,
 ) {
     var measured by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
     val travel = with(density) {
         IntSize((maxWidth.roundToPx() - measured.width).coerceAtLeast(0),
             (maxHeight.roundToPx() - measured.height).coerceAtLeast(0))
     }
-    val resting = IntOffset((placement.x * travel.width).roundToInt(), (placement.y * travel.height).roundToInt())
+    val start = IntOffset(
+        (initialInsets?.getLeft(density, direction) ?: 0).coerceAtMost(travel.width),
+        (initialInsets?.getTop(density) ?: 0).coerceAtMost(travel.height),
+    )
+    val end = IntOffset(
+        (travel.width - (initialInsets?.getRight(density, direction) ?: 0)).coerceAtLeast(start.x),
+        (travel.height - (initialInsets?.getBottom(density) ?: 0)).coerceAtLeast(start.y),
+    )
+    val resting = IntOffset(start.x + (placement.x * (end.x - start.x)).roundToInt(),
+        start.y + (placement.y * (end.y - start.y)).roundToInt())
     var dragging by remember { mutableStateOf<Offset?>(null) }
+    var settling by remember { mutableStateOf(false) }
     val destination = dragging?.let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } ?: resting
     // Geometry changes such as rotation should clamp immediately. Drops animate only the last few pixels to an edge.
-    val position by animateIntOffsetAsState(destination, if (dragging != null) snap() else spring(),
-        label = "Overlay placement")
+    val position by animateIntOffsetAsState(destination, if (settling) spring() else snap(),
+        label = "Overlay placement", finishedListener = { settling = false })
     val onDock by rememberUpdatedState(dock)
     val observeDrag by rememberUpdatedState(onDragging)
     val currentPlacement by rememberUpdatedState(placement)
     val snapDistance = with(density) { 28.dp.toPx() }
     val grip = Modifier.systemGestureExclusion().pointerInput(travel, snapToEdge, snapDistance) {
         detectDragGestures(onDragStart = {
+            settling = false
             observeDrag(true)
             dragging = Offset(position.x.toFloat(), position.y.toFloat())
         }, onDragEnd = {
@@ -89,6 +111,7 @@ internal fun BoxWithConstraintsScope.EdgeDock(
                     else y = if (toTop <= toBottom) 0f else 1f
                 }
             }
+            settling = snapToEdge
             onDock(OverlayPlacement(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f)))
             dragging = null
             observeDrag(false)

@@ -47,6 +47,8 @@ internal data class DesktopPreferences(
     val preferScanCodes: Boolean = true,
     val ignoreGamepad: Boolean = false,
     val pauseShortcutsWithEsc: Boolean = false,
+    val controlsEnabled: Boolean = true,
+    val rememberOverlays: Boolean = true,
     val toolbarEnabled: Boolean = true,
     val toolbarInitiallyVisible: Boolean = false,
     val toolbarEdge: ToolbarEdge = ToolbarEdge.Top,
@@ -63,7 +65,8 @@ internal data class DesktopPreferences(
         .put("tapToMove", tapToMove).put("pointerCapture", pointerCapture).put("pointerSpeed", pointerSpeed)
         .put("pointerAxes", pointerAxes.name).put("stylusAsMouse", stylusAsMouse).put("stylusBarrelClick", stylusBarrelClick)
         .put("preferScanCodes", preferScanCodes).put("ignoreGamepad", ignoreGamepad)
-        .put("pauseShortcutsWithEsc", pauseShortcutsWithEsc).put("toolbarEnabled", toolbarEnabled)
+        .put("pauseShortcutsWithEsc", pauseShortcutsWithEsc).put("controlsEnabled", controlsEnabled)
+        .put("rememberOverlays", rememberOverlays).put("toolbarEnabled", toolbarEnabled)
         .put("toolbarInitiallyVisible", toolbarInitiallyVisible)
         .put("toolbarEdge", toolbarEdge.name).put("handleIdleOpacity", handleIdleOpacity)
         .put("renderScale", renderScale).put("backAction", backAction.name).put("doubleBackMillis", doubleBackMillis)
@@ -89,6 +92,8 @@ internal data class DesktopPreferences(
             preferScanCodes = json.optBoolean("preferScanCodes", true),
             ignoreGamepad = json.optBoolean("ignoreGamepad"),
             pauseShortcutsWithEsc = json.optBoolean("pauseShortcutsWithEsc"),
+            controlsEnabled = json.optBoolean("controlsEnabled", true),
+            rememberOverlays = json.optBoolean("rememberOverlays", true),
             toolbarEnabled = json.optBoolean("toolbarEnabled", true),
             toolbarInitiallyVisible = json.optBoolean("toolbarInitiallyVisible"),
             toolbarEdge = ToolbarEdge.entries.firstOrNull { it.name == json.optString("toolbarEdge") } ?: ToolbarEdge.Top,

@@ -174,8 +174,9 @@ internal fun SettingsWorkspace(
                                 controller.saveAppearance(state.appearance.copy(terminalShortcuts = it))
                             }
                             detail == SettingDetail.DesktopControls ->
-                                DesktopOverlaySettings(controller, state.appearance.desktopOverlays, settings.desktop,
-                                    { save(settings.copy(desktop = it)) }) { onDetail(SettingDetail.DesktopShortcuts) }
+                                DesktopOverlaySettings(controller, state.appearance.desktopOverlays, state.appearance.terminalShortcuts,
+                                    settings.desktop, { save(settings.copy(desktop = it)) },
+                                    { onDetail(SettingDetail.DesktopShortcuts) }, { onDetail(SettingDetail.TerminalShortcuts) })
                             detail == SettingDetail.DesktopShortcuts ->
                                 TerminalShortcutEditor(state.appearance.desktopOverlays.shortcuts, defaultDesktopShortcuts, terminal = false) {
                                     val appearance = controller.state.value.appearance
@@ -637,9 +638,10 @@ private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: 
         if (global) {
             SettingAction(tr(R.string.desktop_overlay_settings), tr(R.string.desktop_overlay_settings_summary), onClick = desktopControls)
         } else {
+            DesktopControlVisibility(input, saveInput)
             ToggleRow(tr(R.string.text_extra_keys), "", input.toolbarEnabled) { saveInput(input.copy(toolbarEnabled = it)) }
-            ToggleRow(tr(R.string.desktop_open_controls_at_start), "", input.toolbarInitiallyVisible) {
-                saveInput(input.copy(toolbarInitiallyVisible = it))
+            ToggleRow(tr(R.string.desktop_remember_overlays), "", input.rememberOverlays) {
+                saveInput(input.copy(rememberOverlays = it))
             }
         }
     }

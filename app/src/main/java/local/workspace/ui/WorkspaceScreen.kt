@@ -120,6 +120,7 @@ import local.workspace.display.desktopGeometry
 import local.workspace.display.dimensionLabel
 import local.workspace.input.rememberPhysicalTypingKeyboard
 import local.workspace.model.DesktopBackAction
+import local.workspace.model.DesktopOverlayMemory
 import local.workspace.model.DisplayPath
 import local.workspace.model.Distribution
 import local.workspace.model.StatisticsMetric
@@ -207,17 +208,38 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         val input = remember(current) { DesktopInputPort() }
         val options = current.settings.desktop
         val overlay = state.appearance.desktopOverlays
-        var handlePlacement by remember(current) { mutableStateOf(overlay.handlePlacement ?: (overlay.handleCorner ?: options.toolbarEdge.corner).placement) }
-        var shortcutsPlacement by remember(current) { mutableStateOf(overlay.shortcutsPlacement ?: overlay.shortcutsCorner.placement) }
-        var showDesktopShortcuts by remember(current) { mutableStateOf(false) }
-        var controlsOpen by remember(current) { mutableStateOf(options.toolbarInitiallyVisible) }
+        var overlays by remember(current) { mutableStateOf(
+            if (options.rememberOverlays) controller.desktopOverlays(current.containerId) else DesktopOverlayMemory()
+        ) }
+        fun updateOverlays(value: DesktopOverlayMemory) {
+            if (value == overlays) return
+            overlays = value
+            if (options.rememberOverlays) controller.rememberDesktopOverlays(current.containerId, value)
+        }
+        val handlePlacement = overlays.handle ?: overlay.handlePlacement ?: (overlay.handleCorner ?: options.toolbarEdge.corner).placement
+        val shortcutsPlacement = overlays.shortcuts ?: overlay.shortcutsPlacement ?: overlay.shortcutsCorner.placement
+        val showDesktopShortcuts = overlays.shortcutsVisible == true
+        val controlsOpen = options.controlsEnabled && (overlays.controlsOpen ?: options.toolbarInitiallyVisible)
         val expandControls: (Boolean) -> Unit = { open ->
-            if (open) input.releaseCapture?.invoke()
-            controlsOpen = open
+            if (options.controlsEnabled) {
+                if (open) input.releaseCapture?.invoke()
+                updateOverlays(overlays.copy(controlsOpen = open))
+            }
         }
         val visibleOutput = current.settings.display != DisplayPath.Headless
         val readings = remember(current) { mutableStateOf<FrameSample?>(null) }
-        var stats by remember(current) { mutableStateOf(options.statistics) }
+        var stats by remember(current) { mutableStateOf(options.statistics.copy(
+            enabled = overlays.statisticsVisible ?: options.statistics.enabled,
+            placementOverride = overlays.statistics ?: options.statistics.placementOverride,
+        )) }
+        val changeStats: (local.workspace.model.StatisticsPreferences) -> Unit = { next ->
+            if (stats.enabled != next.enabled) readings.value = null
+            updateOverlays(overlays.copy(
+                statisticsVisible = if (stats.enabled != next.enabled) next.enabled else overlays.statisticsVisible,
+                statistics = if (stats.placement != next.placement) next.placement else overlays.statistics,
+            ))
+            stats = next
+        }
         var started by remember(current) { mutableStateOf(false) }
         var firstFrame by remember(current) { mutableStateOf(false) }
         var frameTimeout by remember(current) { mutableStateOf(false) }
@@ -263,7 +285,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         DesktopBackHandler(activity) {
             val now = SystemClock.uptimeMillis()
             if (controlsOpen) {
-                controlsOpen = false
+                expandControls(false)
                 lastBack = null
             } else if (lastBack?.let { now - it <= options.doubleBackMillis } == true) {
                 navigation.openTab(WorkspaceTab.Home)
@@ -307,22 +329,25 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             }
             if (!inPictureInPicture) {
                 val overlayInsets = desktopOverlayInsets(options.avoidCutout)
-                BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(overlayInsets)) {
-                    if (collectStats) EdgeDock(stats.placement, { stats = stats.copy(placementOverride = it) }) { grip ->
+                val safeStart = desktopOverlayStartInsets(overlayInsets)
+                BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(overlayInsets).padding(desktopOverlayEdgeGap)) {
+                    if (collectStats) EdgeDock(stats.placement, { changeStats(stats.copy(placementOverride = it)) },
+                        initialInsets = safeStart.takeIf { overlays.statistics == null }) { grip ->
                         FrameStatisticsOverlay(stats, readings, Modifier.then(grip), allowBlur = !controlsOpen)
                     }
                     if (options.toolbarEnabled && showDesktopShortcuts && visibleOutput) {
-                        DesktopShortcutWindow(overlay.shortcuts, shortcutsPlacement, { shortcutsPlacement = it },
-                            overlay.snapToEdge, input)
+                        DesktopShortcutWindow(overlay.shortcutKeys(state.appearance.terminalShortcuts), shortcutsPlacement,
+                            { updateOverlays(overlays.copy(shortcuts = it)) }, overlay.snapToEdge, input,
+                            initialInsets = safeStart.takeIf { overlays.shortcuts == null })
                     }
-                    DesktopControlOverlay(input, options, handlePlacement, { handlePlacement = it }, overlay.snapToEdge,
-                        overlay.iconRevision, controlsOpen, expandControls, visibleOutput, showDesktopShortcuts, {
-                            showDesktopShortcuts = !showDesktopShortcuts
-                            if (!showDesktopShortcuts) input.clearModifiers()
-                        }, stats, { settings ->
-                            if (stats.enabled != settings.enabled) readings.value = null
-                            stats = settings
-                        }, close)
+                    if (options.controlsEnabled) {
+                        DesktopControlOverlay(input, options, handlePlacement, { updateOverlays(overlays.copy(handle = it)) },
+                            overlay.snapToEdge, overlay.iconRevision, controlsOpen, expandControls, visibleOutput,
+                            showDesktopShortcuts, {
+                                updateOverlays(overlays.copy(shortcutsVisible = !showDesktopShortcuts))
+                                if (showDesktopShortcuts) input.clearModifiers()
+                            }, stats, changeStats, close, initialInsets = safeStart.takeIf { overlays.handle == null })
+                    }
                 }
             }
         }

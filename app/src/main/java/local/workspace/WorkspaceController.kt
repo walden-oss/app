@@ -20,6 +20,7 @@ import local.workspace.driver.MesaInstall
 import local.workspace.driver.MesaRelease
 import local.workspace.driver.MesaSource
 import local.workspace.model.Distribution
+import local.workspace.model.DesktopOverlayMemory
 import local.workspace.model.defaultGuestUsername
 import local.workspace.model.GuestArchitecture
 import local.workspace.model.Appearance
@@ -152,6 +153,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val engines = listOf(chroot, proot, experimental).associateBy { it.mode }
     private val installer = PresetInstaller(context)
     private val guestReadiness = GuestReadiness(context.cacheDir)
+    private val desktopOverlayMemory = context.getSharedPreferences("desktop-overlays", Context.MODE_PRIVATE)
     private val workbenchVisible = MutableStateFlow(false)
     private var readinessJob: Job? = null
     private var readinessRequest = 0L
@@ -174,6 +176,15 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun workbenchVisible(visible: Boolean) {
         workbenchVisible.value = visible
+    }
+
+    fun desktopOverlays(containerId: String): DesktopOverlayMemory =
+        desktopOverlayMemory.getString(containerId, null)?.let {
+            runCatching { DesktopOverlayMemory.decode(JSONObject(it)) }.getOrNull()
+        } ?: DesktopOverlayMemory()
+
+    fun rememberDesktopOverlays(containerId: String, value: DesktopOverlayMemory) {
+        desktopOverlayMemory.edit().putString(containerId, value.encode().toString()).apply()
     }
     val guestPresets by lazy {
         runCatching { context.assets.open("presets/index.json").bufferedReader().use { GuestPreset.index(it.readText()) } }
@@ -761,6 +772,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             try {
                 readinessJob?.cancelAndJoin()
                 runInterruptible(Dispatchers.IO) { store.remove(distribution) }
+                desktopOverlayMemory.edit().remove(distribution.id).apply()
                 message(tr(if (distribution.external == null) R.string.container_deleted else R.string.container_unlinked,
                     distribution.name))
             } catch (error: kotlinx.coroutines.CancellationException) {

@@ -4,6 +4,9 @@
     <string name="desktop_close_controls">Close desktop controls</string>
     <string name="desktop_release_pointer">Release pointer</string>
     <string name="desktop_open_controls_at_start">Open controls at startup</string>
+    <string name="desktop_enable_controls">Show desktop controls</string>
+    <string name="desktop_remember_overlays">Remember floating windows</string>
+    <string name="desktop_share_terminal_shortcuts">Share terminal shortcuts</string>
     <string name="desktop_controls_start_position">Initial button position</string>
     <string name="desktop_idle_opacity">Idle button opacity</string>
     <string name="key_left">Left arrow</string>

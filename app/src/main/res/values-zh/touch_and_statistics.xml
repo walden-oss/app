@@ -4,6 +4,9 @@
     <string name="desktop_close_controls">关闭桌面控制</string>
     <string name="desktop_release_pointer">释放鼠标指针</string>
     <string name="desktop_open_controls_at_start">启动时展开控制面板</string>
+    <string name="desktop_enable_controls">显示桌面控制侧栏</string>
+    <string name="desktop_remember_overlays">记忆浮窗状态和位置</string>
+    <string name="desktop_share_terminal_shortcuts">共用终端快捷键</string>
     <string name="desktop_controls_start_position">按钮初始位置</string>
     <string name="desktop_idle_opacity">按钮闲置不透明度</string>
     <string name="key_left">左方向键</string>

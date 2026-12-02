@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -108,6 +109,7 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
     statistics: StatisticsPreferences,
     setStatistics: (StatisticsPreferences) -> Unit,
     close: () -> Unit,
+    initialInsets: WindowInsets? = null,
 ) {
     var idle by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
@@ -122,7 +124,7 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
     val title = tr(R.string.desktop_controls)
     if (expanded) Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null,
         onClickLabel = tr(R.string.desktop_close_controls)) { expand(false) })
-    EdgeDock(handlePlacement, placeHandle, snapToEdge, onDragging = {
+    EdgeDock(handlePlacement, placeHandle, snapToEdge, initialInsets = initialInsets, onDragging = {
         dragging = it
         if (it && expanded) expand(false)
     }) { grip ->
@@ -215,10 +217,11 @@ internal fun BoxWithConstraintsScope.DesktopShortcutWindow(
     snapToEdge: Boolean,
     input: DesktopInputPort?,
     editPreview: (() -> Unit)? = null,
+    initialInsets: WindowInsets? = null,
 ) {
     val width = minOf(maxWidth * .85f, 420.dp)
     val height = minOf(maxHeight, maxOf(preferences.density.barHeight, maxHeight * .42f))
-    EdgeDock(placement, dock, snapToEdge) { grip ->
+    EdgeDock(placement, dock, snapToEdge, initialInsets = initialInsets) { grip ->
         TerminalTouchKeys(preferences, onKeyboard = null,
             onTap = { if (input != null) input.applyShortcut(it.tap) else editPreview?.invoke() },
             onHold = { if (input != null) it.hold?.let(input::applyShortcut) else editPreview?.invoke() },

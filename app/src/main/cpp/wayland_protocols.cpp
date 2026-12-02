@@ -275,11 +275,12 @@ void Host::configure(Surface& surface) {
         auto& w = *surface.window;
         xdg_popup_send_configure(surface.popup, w.x, w.y, w.width, w.height);
     } else if (surface.toplevel) {
-    uint32_t values[] = {XDG_TOPLEVEL_STATE_ACTIVATED, XDG_TOPLEVEL_STATE_FULLSCREEN};
-    wl_array states{(fullscreen ? 2 : 1) * sizeof(uint32_t), sizeof(values), values};
-    const auto* w = surface.window.get();
-    xdg_toplevel_send_configure(surface.toplevel, w && w->width ? w->width : width,
-        w && w->height ? w->height : height, &states);
+        uint32_t values[] = {XDG_TOPLEVEL_STATE_ACTIVATED,
+            surface.window ? XDG_TOPLEVEL_STATE_MAXIMIZED : XDG_TOPLEVEL_STATE_FULLSCREEN};
+        wl_array states{(fullscreen || surface.window ? 2 : 1) * sizeof(uint32_t), sizeof(values), values};
+        const auto* w = surface.window.get();
+        xdg_toplevel_send_configure(surface.toplevel, w && w->width ? w->width : width,
+            w && w->height ? w->height : height, &states);
     } else return;
     surface.configure = serial();
     xdg_surface_send_configure(surface.shell, surface.configure);

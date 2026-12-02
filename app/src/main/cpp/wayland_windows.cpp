@@ -18,10 +18,10 @@ jbyteArray bytes(JNIEnv* env, const std::string& value) {
     return result;
 }
 
-void notify(Host& host, Window& w, int parent, bool popup) {
+void notify(Host& host, Window& w, int parent, bool popup, int x = 0, int y = 0) {
     auto* env = host.callback_env;
     auto title = bytes(env, w.title), app = bytes(env, w.app_id);
-    env->CallVoidMethod(host.callback_view, host.window_changed, w.id, parent, w.x, w.y,
+    env->CallVoidMethod(host.callback_view, host.window_changed, w.id, parent, x, y,
         w.width, w.height, static_cast<jboolean>(popup), title, app);
     env->DeleteLocalRef(title);
     env->DeleteLocalRef(app);
@@ -206,7 +206,11 @@ void Host::publish_window(Surface& s) {
         for (auto* r : outputs) if (wl_resource_get_client(r) == wl_resource_get_client(s.resource))
             wl_surface_send_enter(s.resource, r);
     }
-    notify(*this, w, parent && parent->window ? parent->window->id : 0, s.popup != nullptr);
+    const bool popup = s.popup != nullptr;
+    const auto* owner = parent ? parent->window.get() : nullptr;
+    const int dx = popup && owner ? owner->geometry_x - w.geometry_x : 0;
+    const int dy = popup && owner ? owner->geometry_y - w.geometry_y : 0;
+    notify(*this, w, owner ? owner->id : 0, popup, w.x + dx, w.y + dy);
 }
 
 void Host::remove_window(Surface& s) {

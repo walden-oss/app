@@ -44,7 +44,7 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
     var ended by mutableStateOf(false)
         private set
     private val focused = mutableSetOf<Int>()
-    val host = DesktopSurface({}, onWindow = { window -> main.post { changed(window) } }) {
+    val host: DesktopSurface = DesktopSurface({}, onWindow = { window -> main.post { changed(window) } }) {
         ready.complete(Unit)
         if (stopping) stopHost()
     }
@@ -52,7 +52,10 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
     private fun changed(window: WaylandWindow) {
         if (stopping || ended) return
         if (window.parent < 0) {
-            windows.remove(window.id)
+            val lastTop = windows.remove(window.id)?.parent == 0 && windows.values.none { it.parent == 0 }
+            if (lastTop) main.postDelayed({
+                if (!ended && windows.values.none { it.parent == 0 }) stop()
+            }, 500)
             focus(window.id, false)
             return
         }
@@ -78,7 +81,7 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
         stopHost()
     }
 
-    private fun stopHost() = host.event(DesktopSurface.STOP, 0, 0, 0.0, 0.0)
+    private fun stopHost(): Unit = host.event(DesktopSurface.STOP, 0, 0, 0.0, 0.0)
 
     fun start() {
         val started = System.currentTimeMillis()

@@ -81,7 +81,14 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           assets=(dist/*.apk dist/SHA256SUMS)
           if gh release view "$tag" >/dev/null 2>&1; then
+            previous=$(gh release view "$tag" --json assets --jq '.assets[].name')
             gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --notes-file release-notes.md
+            while IFS= read -r asset; do
+              if [[ "$asset" == "walden-${tag#v}-"*"-release.apk" && ! -f "dist/$asset" ]]; then
+                gh release delete-asset "$tag" "$asset" --yes
+              fi
+            done <<< "$previous"
           else
             flags=()
             if [[ "${tag%%+*}" == *-* ]]; then

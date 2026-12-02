@@ -509,7 +509,7 @@ internal fun ResolutionEditor(settings: Settings, geometry: DesktopGeometry, clo
                         modifier = Modifier.weight(1f), label = { Text(tr(R.string.workspace_resolution_height)) },
                         singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done))
                 }
-                DisplayPreview(size ?: initial, settings.refreshHz, false)
+                DisplayPreview(size ?: initial, settings.refreshHz, tr(R.string.text_guest_resolution))
             }
         },
         confirmButton = { TextButton(enabled = valid, onClick = { size?.let(save) }) { Text(tr(R.string.text_save)) } },

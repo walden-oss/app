@@ -329,6 +329,7 @@ private fun SettingsDetail(
                     driver?.presentation?.ahb ?: settings.panvkIcd.isNotEmpty(),
                     driver?.presentation?.nestedHeap ?: settings.panvkIcd.isNotEmpty(), save,
                     editConfiguration = { onDetail(SettingDetail.Configuration) }, openDrivers = { onDetail(SettingDetail.Mesa) })
+                if (distribution != null) LinuxRuntimePackages(state, controller, distribution)
                 if (distribution == null) {
                     PRootSettings(state.prootBinaries, controller)
                     QemuSettings(state.qemu, controller)

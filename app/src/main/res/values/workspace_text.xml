@@ -221,7 +221,6 @@
     <string name="text_display_probe">Display probe</string>
     <string name="text_display_probes_and_frame_statistics">Display probes and frame statistics</string>
     <string name="text_display_probe_failed">Display probe failed</string>
-    <string name="text_show_more_versions">Show more versions</string>
     <string name="text_display_behavior">Display behavior</string>
     <string name="text_display_diagnostics">Display diagnostics</string>
     <string name="text_pause_key_detection">Pause key detection</string>

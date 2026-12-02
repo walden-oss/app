@@ -42,6 +42,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -164,26 +168,8 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
             Text(tr(R.string.text_selected_driver_is_missing_from_the_cache), color = MaterialTheme.colorScheme.error)
     }
 
-    if (distribution != null && RuntimePackages.forDistribution(distribution.release?.id) != null) {
-        var installPackages by rememberSaveable(distribution.id) { mutableStateOf(false) }
-        val enabled = ready && !state.running && !state.importing && state.rootfs.install == null
-        FilledTonalButton(onClick = { installPackages = true }, enabled = enabled) {
-            Text(tr(R.string.workspace_install_runtime_packages))
-        }
-        if (installPackages) AlertDialog(onDismissRequest = { installPackages = false },
-            title = { Text(tr(R.string.workspace_install_runtime_packages)) },
-            text = { Text(tr(R.string.workspace_runtime_packages_desc)) },
-            confirmButton = {
-                Button(onClick = {
-                    installPackages = false
-                    controller.installDriverRuntimePackages(distribution)
-                }, enabled = enabled) { Text(tr(R.string.workspace_install_runtime_packages)) }
-            },
-            dismissButton = { TextButton(onClick = { installPackages = false }) { Text(tr(R.string.text_cancel)) } })
-    }
-
     SettingsPanel(tr(R.string.text_driver_releases), action = {
-        IconButton(onClick = { source?.let(controller::refreshDrivers) }, enabled = ready && source != null) {
+        IconButton(onClick = { visible = 8; source?.let(controller::refreshDrivers) }, enabled = ready && source != null) {
             Icon(Icons.Default.Refresh, tr(R.string.text_check_for_updates))
         }
     }) {
@@ -239,10 +225,18 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
                 )
             }
         }
-        if (relevant.size > visible || catalog?.nextPage != null) TextButton(onClick = {
-            visible += 8
-            if (relevant.size < visible && catalog?.nextPage != null) source?.let(controller::olderDrivers)
-        }, enabled = ready) { Text(tr(R.string.text_show_more_versions)) }
+        if (catalog?.error == null && (relevant.size > visible || catalog?.nextPage != null)) {
+            var atEnd by remember(source, target, variant, architecture) { mutableStateOf(false) }
+            Box(Modifier.fillMaxWidth().height(1.dp).onGloballyPositioned {
+                atEnd = it.boundsInWindow().height > 0f
+            })
+            LaunchedEffect(atEnd, ready, shown.size, catalog?.nextPage) {
+                if (atEnd && ready) {
+                    if (relevant.size > visible) visible += 8
+                    else source?.let(controller::olderDrivers)
+                }
+            }
+        }
         if (!ready) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(checkNotNull(drivers.progress))
@@ -257,6 +251,28 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
     if (!forContainer && android.isNotEmpty()) SettingsPanel(tr(R.string.driver_android_downloads)) {
         InstalledDriverRows(android, "", ready && !state.running && !state.importing, canSelect = { it.downloadFile != null },
             select = { it?.let(::exportDriver) }, remove = controller::removeDriver)
+    }
+}
+
+@Composable
+internal fun LinuxRuntimePackages(state: WorkspaceState, controller: WorkspaceController, distribution: Distribution) {
+    if (RuntimePackages.forDistribution(distribution.release?.id) == null) return
+    SettingsPanel(tr(R.string.linux_runtime_packages)) {
+        var installPackages by rememberSaveable(distribution.id) { mutableStateOf(false) }
+        val enabled = state.drivers.progress == null && !state.running && !state.importing && state.rootfs.install == null
+        FilledTonalButton(onClick = { installPackages = true }, enabled = enabled) {
+            Text(tr(R.string.workspace_install_runtime_packages))
+        }
+        if (installPackages) AlertDialog(onDismissRequest = { installPackages = false },
+            title = { Text(tr(R.string.workspace_install_runtime_packages)) },
+            text = { Text(tr(R.string.workspace_runtime_packages_desc)) },
+            confirmButton = {
+                Button(onClick = {
+                    installPackages = false
+                    controller.installDriverRuntimePackages(distribution)
+                }, enabled = enabled) { Text(tr(R.string.workspace_install_runtime_packages)) }
+            },
+            dismissButton = { TextButton(onClick = { installPackages = false }) { Text(tr(R.string.text_cancel)) } })
     }
 }
 

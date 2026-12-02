@@ -221,7 +221,6 @@
     <string name="text_display_probe">显示探针</string>
     <string name="text_display_probes_and_frame_statistics">显示探针与帧统计</string>
     <string name="text_display_probe_failed">显示探针失败</string>
-    <string name="text_show_more_versions">显示更多版本</string>
     <string name="text_display_behavior">显示行为</string>
     <string name="text_display_diagnostics">显示诊断</string>
     <string name="text_pause_key_detection">暂停检测</string>

@@ -455,7 +455,8 @@
     <string name="container_one_entry_per_line">每行一个</string>
     <string name="text_android_keycode">Android 键码 %1$d</string>
     <string name="launcher_kind">应用</string>
-    <string name="launcher_action_id">操作 ID</string>
+    <string name="launcher_add">应用启动器</string>
+    <string name="launcher_custom_command">自定义命令</string>
     <string name="launcher_container_busy">此容器正在使用中</string>
     <string name="launcher_app_missing">此应用或启动器操作已不可用</string>
     <string name="launcher_no_window">应用在打开窗口前已退出</string>

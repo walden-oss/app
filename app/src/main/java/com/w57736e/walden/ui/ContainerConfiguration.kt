@@ -1,6 +1,7 @@
 package com.w57736e.walden.ui
 
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -120,8 +121,23 @@ private fun LaunchConfiguration(launch: GuestLaunch, hasNonRootAccount: Boolean,
         }
     }
     SettingsPanel(tr(R.string.container_config_launch), action = {
-        IconButton(onClick = { editing = "" }, enabled = enabled && ordered.size < 65) {
-            Icon(Icons.Default.Add, tr(R.string.container_action_add))
+        var adding by remember { mutableStateOf(false) }
+        Box {
+            IconButton(onClick = { adding = true }, enabled = enabled && ordered.size < 65) {
+                Icon(Icons.Default.Add, tr(R.string.container_action_add))
+            }
+            DropdownMenu(expanded = adding, onDismissRequest = { adding = false }) {
+                DropdownMenuItem(text = { Text(tr(R.string.launcher_add)) }, onClick = {
+                    adding = false
+                    val action = GuestAction("apps-${UUID.randomUUID()}", tr(R.string.launcher_kind), GuestActionKind.Launcher, null)
+                    save(launch.copy(actions = launch.actions + action,
+                        primaryId = if (launch.actions.isEmpty()) action.id else launch.primaryId))
+                })
+                DropdownMenuItem(text = { Text(tr(R.string.launcher_custom_command)) }, onClick = {
+                    adding = false
+                    editing = ""
+                })
+            }
         }
     }) {
         if (ordered.isEmpty()) Text(tr(R.string.container_config_no_actions), style = MaterialTheme.typography.bodyMedium)
@@ -218,25 +234,26 @@ internal fun GuestActionKind.label() = when (this) {
 @Composable
 private fun ActionEditor(original: GuestAction?, close: () -> Unit, save: (GuestAction) -> Boolean) {
     var label by rememberSaveable { mutableStateOf(original?.label.orEmpty()) }
-    var identifier by rememberSaveable { mutableStateOf(original?.id ?: "action-${UUID.randomUUID()}") }
     var kind by rememberSaveable { mutableStateOf(original?.kind ?: GuestActionKind.Wayland) }
     var sessionBus by rememberSaveable { mutableStateOf(original?.sessionBus ?: true) }
     var required by rememberSaveable { mutableStateOf(original?.requiredFiles.orEmpty().joinToString("\n")) }
     val command = remember { CommandDraft(original?.command) }
     ConfigurationDialog(tr(if (original == null) R.string.container_action_add else R.string.container_action_edit), close, {
-        val action = GuestAction(identifier.trim(), label.trim(), kind,
+        val action = GuestAction(original?.id ?: "action-${UUID.randomUUID()}", label.trim(), kind,
             if (kind == GuestActionKind.Launcher) null else command.value(), sessionBus,
             if (kind == GuestActionKind.Launcher) emptyList() else required.trimmedLines())
         save(GuestAction.decode(action.encode()))
     }) {
         Input(label, { label = it }, tr(R.string.container_action_name))
-        ChoiceGroup(GuestActionKind.entries, kind, { kind = it }) { Text(it.label(), maxLines = 1) }
         if (kind == GuestActionKind.Launcher) {
-            Input(identifier, { identifier = it }, tr(R.string.launcher_action_id))
             ToggleRow(tr(R.string.container_action_dbus), "", sessionBus) { sessionBus = it }
-        } else CommandFields(command) {
-            if (kind == GuestActionKind.Wayland) ToggleRow(tr(R.string.container_action_dbus), "", sessionBus) { sessionBus = it }
-            Input(required, { required = it }, tr(R.string.container_action_required_files), multiline = true, hint = tr(R.string.container_one_absolute_path_per_line))
+        } else {
+            ChoiceGroup(listOf(GuestActionKind.Terminal, GuestActionKind.Wayland), kind, { kind = it }) { Text(it.label(), maxLines = 1) }
+            CommandFields(command) {
+                if (kind == GuestActionKind.Wayland) ToggleRow(tr(R.string.container_action_dbus), "", sessionBus) { sessionBus = it }
+                Input(required, { required = it }, tr(R.string.container_action_required_files), multiline = true,
+                    hint = tr(R.string.container_one_absolute_path_per_line))
+            }
         }
     }
 }

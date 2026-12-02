@@ -9,7 +9,7 @@ curl -fsSL --retry 2 'https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.ta
 printf '%s  %s\n' 09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226e0 "$stage/vterm.tar.gz" | sha256sum -c -
 tar -xzf "$stage/vterm.tar.gz" -C "$stage"
 vterm="$stage/libvterm-0.3.3"
-for patch in csi-leaders terminal-attributes image-cursor; do
+for patch in csi-leaders terminal-attributes image-cursor isolate-resize; do
     patch -s -d "$vterm" -p1 < "$root/scripts/libvterm-$patch.patch"
 done
 target="$(clang -dumpmachine | sed -E 's/[0-9]+$//')34"

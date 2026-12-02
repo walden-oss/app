@@ -1,0 +1,170 @@
+--- a/src/screen.c
++++ b/src/screen.c
+@@ -72,12 +72,14 @@
+   VTermScreenCell *sb_buffer;
+
+   ScreenPen pen;
++  VTermColor inactive_fg, inactive_bg;
++  bool inactive_colors_valid;
+ };
+
+-static inline void clearcell(const VTermScreen *screen, ScreenCell *cell)
++static inline void clearcell(ScreenCell *cell, const ScreenPen *pen)
+ {
+   cell->chars[0] = 0;
+-  cell->pen = screen->pen;
++  cell->pen = *pen;
+ }
+
+ static inline ScreenCell *getcell(const VTermScreen *screen, int row, int col)
+@@ -95,7 +97,7 @@
+
+   for(int row = 0; row < rows; row++) {
+     for(int col = 0; col < cols; col++) {
+-      clearcell(screen, &new_buffer[row * cols + col]);
++      clearcell(&new_buffer[row * cols + col], &screen->pen);
+     }
+   }
+
+@@ -206,11 +208,14 @@
+   return 1;
+ }
+
+-static void sb_pushline_from_row(VTermScreen *screen, int row)
++static int get_cell_from_buffer(const VTermScreen *screen, const ScreenCell *buffer,
++                                VTermPos pos, VTermScreenCell *cell);
++
++static void sb_pushline_from_row(VTermScreen *screen, const ScreenCell *buffer, int row)
+ {
+   VTermPos pos = { .row = row };
+   for(pos.col = 0; pos.col < screen->cols; pos.col++)
+-    vterm_screen_get_cell(screen, pos, screen->sb_buffer + pos.col);
++    get_cell_from_buffer(screen, buffer, pos, screen->sb_buffer + pos.col);
+
+   (screen->callbacks->sb_pushline)(screen->cols, screen->sb_buffer, screen->cbdata);
+ }
+@@ -224,7 +229,7 @@
+      dest.end_col == screen->cols &&                      // full width
+      screen->buffer == screen->buffers[BUFIDX_PRIMARY]) { // not altscreen
+     for(int row = 0; row < src.start_row; row++)
+-      sb_pushline_from_row(screen, row);
++      sb_pushline_from_row(screen, screen->buffer, row);
+   }
+
+   int cols = src.end_col - src.start_col;
+@@ -464,17 +469,24 @@
+   VTermScreen *screen = user;
+
+   switch(prop) {
+-  case VTERM_PROP_ALTSCREEN:
++  case VTERM_PROP_ALTSCREEN: {
+     if(val->boolean && !screen->buffers[BUFIDX_ALTSCREEN])
+       return 0;
+
+-    screen->buffer = val->boolean ? screen->buffers[BUFIDX_ALTSCREEN] : screen->buffers[BUFIDX_PRIMARY];
++    ScreenCell *next = val->boolean ? screen->buffers[BUFIDX_ALTSCREEN] : screen->buffers[BUFIDX_PRIMARY];
++    if(next != screen->buffer) {
++      screen->inactive_fg = screen->pen.fg;
++      screen->inactive_bg = screen->pen.bg;
++      screen->inactive_colors_valid = true;
++      screen->buffer = next;
++    }
+     /* only send a damage event on disable; because during enable there's an
+      * erase that sends a damage anyway
+      */
+     if(!val->boolean)
+       damagescreen(screen);
+     break;
++  }
+   case VTERM_PROP_REVERSE:
+     screen->global_reverse = val->boolean;
+     damagescreen(screen);
+@@ -518,6 +530,15 @@
+
+   ScreenCell *old_buffer = screen->buffers[bufidx];
+   VTermLineInfo *old_lineinfo = statefields->lineinfos[bufidx];
++  ScreenPen blank_pen = screen->pen;
++  if(!active) {
++    /* Padding a hidden screen should use the colors it had when it was last visible. */
++    blank_pen = (ScreenPen){
++      .fg = screen->inactive_colors_valid ? screen->inactive_fg : screen->state->default_fg,
++      .bg = screen->inactive_colors_valid ? screen->inactive_bg : screen->state->default_bg,
++      .underline_color = screen->state->default_fg,
++    };
++  }
+
+   ScreenCell *new_buffer = vterm_allocator_malloc(screen->vt, sizeof(ScreenCell) * new_rows * new_cols);
+   VTermLineInfo *new_lineinfo = vterm_allocator_malloc(screen->vt, sizeof(new_lineinfo[0]) * new_rows);
+@@ -647,7 +668,7 @@
+       }
+
+       while(new_col < new_cols) {
+-        clearcell(screen, &new_buffer[new_row * new_cols + new_col]);
++        clearcell(&new_buffer[new_row * new_cols + new_col], &blank_pen);
+         new_col++;
+       }
+
+@@ -676,7 +697,7 @@
+     /* Push spare lines to scrollback buffer */
+     if(screen->callbacks && screen->callbacks->sb_pushline)
+       for(int row = 0; row <= old_row; row++)
+-        sb_pushline_from_row(screen, row);
++        sb_pushline_from_row(screen, old_buffer, row);
+     if(active)
+       statefields->pos.row -= (old_row + 1);
+   }
+@@ -718,7 +739,7 @@
+           (dst + 1)->chars[0] = (uint32_t) -1;
+       }
+       for( ; pos.col < new_cols; pos.col++)
+-        clearcell(screen, &new_buffer[pos.row * new_cols + pos.col]);
++        clearcell(&new_buffer[pos.row * new_cols + pos.col], &blank_pen);
+       new_row--;
+
+       if(active)
+@@ -735,7 +756,7 @@
+
+     for(new_row = moverows; new_row < new_rows; new_row++) {
+       for(int col = 0; col < new_cols; col++)
+-        clearcell(screen, &new_buffer[new_row * new_cols + col]);
++        clearcell(&new_buffer[new_row * new_cols + col], &blank_pen);
+       new_lineinfo[new_row] = (VTermLineInfo){ 0 };
+     }
+   }
+@@ -977,11 +998,12 @@
+ }
+
+ /* Copy internal to external representation of a screen cell */
+-int vterm_screen_get_cell(const VTermScreen *screen, VTermPos pos, VTermScreenCell *cell)
+-{
+-  ScreenCell *intcell = getcell(screen, pos.row, pos.col);
+-  if(!intcell)
++static int get_cell_from_buffer(const VTermScreen *screen, const ScreenCell *buffer,
++                                VTermPos pos, VTermScreenCell *cell)
++{
++  if(pos.row < 0 || pos.row >= screen->rows || pos.col < 0 || pos.col >= screen->cols)
+     return 0;
++  const ScreenCell *intcell = buffer + pos.row * screen->cols + pos.col;
+
+   for(int i = 0; i < VTERM_MAX_CHARS_PER_CELL; i++) {
+     cell->chars[i] = intcell->chars[i];
+@@ -1008,13 +1030,17 @@
+   cell->underline_color = intcell->pen.underline_color;
+   cell->hyperlink = intcell->pen.hyperlink;
+
+-  if(pos.col < (screen->cols - 1) &&
+-     getcell(screen, pos.row, pos.col + 1)->chars[0] == (uint32_t)-1)
++  if(pos.col < (screen->cols - 1) && intcell[1].chars[0] == (uint32_t)-1)
+     cell->width = 2;
+   else
+     cell->width = 1;
+
+   return 1;
++}
++
++int vterm_screen_get_cell(const VTermScreen *screen, VTermPos pos, VTermScreenCell *cell)
++{
++  return get_cell_from_buffer(screen, screen->buffer, pos, cell);
+ }
+
+ int vterm_screen_is_eol(const VTermScreen *screen, VTermPos pos)

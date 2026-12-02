@@ -129,6 +129,7 @@ vterm="$stage/libvterm-0.3.3"
 patch -s -d "$vterm" -p1 < "$repo/scripts/libvterm-csi-leaders.patch"
 patch -s -d "$vterm" -p1 < "$repo/scripts/libvterm-terminal-attributes.patch"
 patch -s -d "$vterm" -p1 < "$repo/scripts/libvterm-image-cursor.patch"
+patch -s -d "$vterm" -p1 < "$repo/scripts/libvterm-isolate-resize.patch"
 for source in "$vterm"/src/*.c; do
     "$compiler" -std=c99 -D_GNU_SOURCE "${compile_flags[@]}" -fPIC -I"$vterm/include" -I"$vterm/src" \
         -c "$source" -o "$stage/libvterm-$(basename "$source" .c).o"

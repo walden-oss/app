@@ -82,6 +82,44 @@ static void runChecks(Terminal &term) {
     assert((*frame->rows[5])[4][0] == 'X');
 }
 
+static void checkAlternateScreenResize() {
+    const auto id = Java_local_workspace_terminal_TerminalBuffer_create(nullptr, nullptr);
+    auto &term = *handle(id);
+    const auto resize = [id](int rows, int cols) {
+        Java_local_workspace_terminal_TerminalBuffer_resizeScreen(nullptr, nullptr, id, rows, cols);
+    };
+    resize(4, 8);
+    feed(term, "\033[44mM\033[0m\033[?1049h\033[48;2;132;175;82m\033[2J");
+    resize(4, 14);
+    auto frame = snapshot(term, 0);
+    assert(static_cast<uint32_t>((*frame->rows[0])[13][7]) == 0xff84af52);
+    feed(term, "\033[?1049l");
+    frame = snapshot(term, 0);
+    assert(!frame->header[10] && (*frame->rows[0])[0][0] == 'M');
+    VTermColor blue;
+    vterm_color_indexed(&blue, 4);
+    const auto primaryColor = argb(term.screen, blue);
+    assert((*frame->rows[0])[0][7] == primaryColor);
+    assert((*frame->rows[0])[13][7] == 0 && (*frame->rows[3])[13][7] == 0);
+
+    feed(term, "\033[44m\033[?1049h\033[41m\033[2J");
+    resize(4, 16);
+    feed(term, "\033[?1049l");
+    frame = snapshot(term, 0);
+    assert((*frame->rows[0])[15][7] == primaryColor);
+
+    // When shrinking an inactive primary screen, archive the primary rows that fell off the top.
+    feed(term, "\033[0m\033[1;1HMAIN\033[2;1HMAIN\033[3;1HMAIN\033[4;1HMAIN"
+               "\033[?1049h\033[1;1HALT\033[2;1HALT\033[3;1HALT\033[4;1HALT");
+    resize(2, 5);
+    feed(term, "\033[?1049l");
+    assert(!term.history.empty());
+    for (const auto &row : term.history)
+        assert(row[0].chars[0] == 'M');
+
+    Java_local_workspace_terminal_TerminalBuffer_destroy(nullptr, nullptr, id);
+}
+
 static void benchmark(Terminal &term) {
     using Clock = std::chrono::steady_clock;
     constexpr int rows = 80, columns = 240, frames = 600;
@@ -114,6 +152,7 @@ static void benchmark(Terminal &term) {
 }
 
 int main() {
+    checkAlternateScreenResize();
     const auto id = Java_local_workspace_terminal_TerminalBuffer_create(nullptr, nullptr);
     auto &term = *handle(id);
     runChecks(term);

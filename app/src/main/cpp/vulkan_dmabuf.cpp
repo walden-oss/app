@@ -292,8 +292,9 @@ struct VulkanDmaBuf::Impl {
     size_t limit;
     bool asynchronous;
     bool rgba = false, bgra = false;
+    VkExtent3D output_size{};
 
-    Impl(size_t buffers, bool async) : limit(std::clamp(buffers, size_t(2), size_t(6))), asynchronous(async) {
+    Impl(size_t buffers, bool async) : limit(std::clamp(buffers, size_t(2), size_t(8))), asynchronous(async) {
         if (!device->setup()) return;
         asynchronous &= device->sync_exportable;
         rgba = device->supports(rgba8);
@@ -302,14 +303,31 @@ struct VulkanDmaBuf::Impl {
 
     ~Impl() { if (device->logical && !slots.empty()) vkDeviceWaitIdle(device->logical); }
 
+    static bool same_size(VkExtent3D a, VkExtent3D b) {
+        return a.width == b.width && a.height == b.height;
+    }
+
+    bool in_flight(const Slot& slot) const {
+        return slot.pending && vkGetFenceStatus(device->logical, slot.flight) != VK_SUCCESS;
+    }
+
     size_t find_slot(VkExtent3D size) {
         size_t reusable = slots.size();
+        size_t matching = slots.size();
+        const bool changed = !same_size(output_size, size);
+        output_size = size;
         for (size_t i = 0; i < slots.size(); ++i) {
-            const auto& slot = slots[i];
-            if (slot->leased || (slot->pending && vkGetFenceStatus(device->logical, slot->flight) != VK_SUCCESS)) continue;
-            if (slot->image->extent.width == size.width && slot->image->extent.height == size.height) return i;
-            reusable = i;
+            auto& slot = slots[i];
+            if (slot && (slot->leased || in_flight(*slot))) continue;
+            if (slot && same_size(slot->image->extent, size)) {
+                if (!changed) return i;
+                matching = i;
+            } else {
+                slot.reset();
+                reusable = i;
+            }
         }
+        if (matching < slots.size()) return matching;
         if (reusable == slots.size() && slots.size() >= limit) return limit;
         auto slot = std::make_unique<Slot>(device, size);
         if (!slot->setup(asynchronous)) return limit;
@@ -317,6 +335,7 @@ struct VulkanDmaBuf::Impl {
         else slots[reusable] = std::move(slot);
         return reusable;
     }
+
 };
 
 VulkanDmaBuf::VulkanDmaBuf(size_t buffers, bool asynchronous)
@@ -435,7 +454,9 @@ std::optional<VulkanDmaBuf::Frame> VulkanDmaBuf::copy(const std::shared_ptr<Imag
 }
 
 void VulkanDmaBuf::release(size_t index) {
-    auto& slot = *impl->slots[index];
-    slot.leased = false;
-    slot.source.reset();
+    auto& slot = impl->slots[index];
+    slot->leased = false;
+    if (impl->in_flight(*slot)) return;
+    slot->source.reset();
+    if (!Impl::same_size(slot->image->extent, impl->output_size)) slot.reset();
 }

@@ -61,6 +61,33 @@ protocol can use **Direct AHB output** in Chroot. The driver still controls
 which transport it can negotiate. The per-session log reports whether
 frames used AHB or SHM.
 
+### Graphics performance
+
+The **Linux session → Graphics performance** settings apply to the next
+desktop session. Set them globally or override them for an individual
+container. The tuning switches are off by default.
+
+- **Vulkan DMA-BUF import** accepts single-plane linear RGB buffers that the
+  Android Vulkan driver can import. Walden caches imports for the lifetime of
+  each Wayland buffer, then copies on the GPU into reusable Android hardware
+  buffers. Existing direct AHB swapchains keep their direct path. If the
+  Android driver does not support the bridge, the session can still use SHM.
+- **Assume linear layout** also accepts implicit modifiers. Use it with
+  drivers that are known to export linear images, such as the current
+  Alhkxsj PanVK kbase build. Explicitly tiled buffers need their own importer.
+- **Follow Android display timing** uses Android FrameTimeline for on-demand
+  presentation. The session retains a timer fallback when Android pauses
+  frame callbacks.
+- **Pace Mesa Vulkan clients** requests FIFO presentation for desktop
+  commands. An explicit `MESA_VK_WSI_PRESENT_MODE` in the launch environment
+  takes precedence. Keep pacing off for unrestricted throughput tests.
+- **Vectorized shared-memory copies** uses NEON or SSE2 where available for
+  SHM color conversion. Direct AHB and Vulkan DMA-BUF sessions skip this code.
+
+Session rate logs report SHM, direct AHB and Vulkan DMA-BUF submissions
+separately. These counters describe submissions to Android. Display timing
+still depends on the active Android mode and SurfaceFlinger.
+
 ### Chroot device allowlist
 
 **Settings → Linux session → Chroot device allowlist** controls which GPU

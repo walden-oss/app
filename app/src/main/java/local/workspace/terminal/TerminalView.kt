@@ -24,14 +24,15 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.OverScroller
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
@@ -197,31 +199,37 @@ internal fun TerminalPane(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TerminalCornerAction(
     notice: Boolean, captured: Boolean, toggle: (() -> Unit)?, modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val alpha by animateFloatAsState(if (notice) 1f else .75f, tween(220), label = "terminal corner opacity")
+    val motion = MaterialTheme.motionScheme
+    val alpha by animateFloatAsState(if (notice) 1f else .75f, motion.fastEffectsSpec(), label = "terminal corner opacity")
     val background by animateColorAsState(when {
         notice && captured -> colors.primaryContainer
         else -> colors.surfaceContainerHigh
-    }, tween(220), label = "terminal corner surface")
+    }, motion.fastEffectsSpec(), label = "terminal corner surface")
     val foreground by animateColorAsState(if (notice && captured) colors.onPrimaryContainer else colors.onSurface,
-        tween(220), label = "terminal corner content")
+        motion.fastEffectsSpec(), label = "terminal corner content")
     val content: @Composable () -> Unit = {
         Row(Modifier.heightIn(min = if (toggle == null) 34.dp else 40.dp),
             verticalAlignment = Alignment.CenterVertically) {
             AnimatedVisibility(notice,
-                enter = expandHorizontally(expandFrom = Alignment.End, animationSpec = tween(180)) + fadeIn(tween(150)),
-                exit = shrinkHorizontally(shrinkTowards = Alignment.End, animationSpec = tween(220)) + fadeOut(tween(150))) {
+                enter = expandHorizontally(expandFrom = Alignment.End, animationSpec = motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                exit = shrinkHorizontally(shrinkTowards = Alignment.End, animationSpec = motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec())) {
                 Text(tr(if (captured) R.string.terminal_keyboard_captured else R.string.terminal_keyboard_released),
                     Modifier.clipToBounds().padding(start = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     maxLines = 1, overflow = TextOverflow.Clip, style = MaterialTheme.typography.labelMedium)
             }
             Box(Modifier.width(if (toggle == null) 36.dp else 40.dp), contentAlignment = Alignment.Center) {
-                if (toggle != null) Icon(painterResource(R.drawable.ic_terminal_fullscreen), null, Modifier.size(22.dp))
-                else TerminalKeyboardGlyph(foreground, Modifier.size(18.dp))
+                AnimatedContent(notice || toggle == null, Modifier.size(22.dp), transitionSpec = {
+                    fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+                }, contentAlignment = Alignment.Center, label = "Terminal corner icon") { keyboard ->
+                    if (keyboard) TerminalKeyboardGlyph(foreground, Modifier.size(18.dp))
+                    else Icon(painterResource(R.drawable.ic_terminal_fullscreen), null, Modifier.size(22.dp))
+                }
             }
         }
     }

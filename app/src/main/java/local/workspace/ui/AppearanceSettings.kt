@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.Settings.ACTION_APP_LOCALE_SETTINGS
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -19,15 +21,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -44,9 +50,11 @@ import local.workspace.model.ThemePalette
 import local.workspace.model.ThemeTone
 import local.workspace.tr
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceController, homeViewportHeight: Dp) {
     val appearance = state.appearance
+    val motion = MaterialTheme.motionScheme
     val context = LocalContext.current
     val dark = useDarkTheme(appearance.mode)
     val terminalImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -61,11 +69,18 @@ internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceCont
             for (palette in ThemePalette.entries) {
                 val selected = appearance.palette == palette
                 val preview = workspaceColors(palette, appearance.tone, appearance.colorSpec, dark)
+                val surface by animateColorAsState(
+                    if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                    motion.fastEffectsSpec(), label = "Theme palette surface")
+                val border by animateColorAsState(
+                    if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    motion.fastEffectsSpec(), label = "Theme palette outline")
+                val mark by animateFloatAsState(if (selected) 1f else 0f, motion.fastEffectsSpec(),
+                    label = "Theme palette mark")
                 Surface(onClick = { controller.saveAppearance(appearance.copy(palette = palette)) },
                     modifier = Modifier.semantics { this.selected = selected },
                     shape = RoundedCornerShape(16.dp),
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                    border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null) {
+                    color = surface, border = BorderStroke(1.dp, border)) {
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -73,7 +88,7 @@ internal fun AppearanceSettings(state: WorkspaceState, controller: WorkspaceCont
                                 for (color in listOf(preview.primary, preview.primaryContainer, preview.tertiary, preview.surface))
                                     Box(Modifier.size(16.dp, 20.dp).background(color))
                             }
-                            if (selected) Icon(Icons.Default.Check, contentDescription = null, Modifier.size(16.dp))
+                            Icon(Icons.Default.Check, contentDescription = null, Modifier.size(16.dp).alpha(mark))
                         }
                         Text(tr(palette.title()), style = MaterialTheme.typography.labelLarge)
                     }

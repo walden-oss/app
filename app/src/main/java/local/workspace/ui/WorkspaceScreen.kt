@@ -835,6 +835,7 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
 
 private enum class DebugSection { Probe, Logs }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGraphics: (Int?) -> Unit,
     onGuestPreset: (Int) -> Unit) {
@@ -847,9 +848,18 @@ private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGrap
                 })
             }
         }
-        when (section) {
-            DebugSection.Probe -> DebugProbeSettings(state, controller, onGraphics, onGuestPreset)
-            DebugSection.Logs -> SessionLogs(state, controller)
+        val motion = MaterialTheme.motionScheme
+        val end = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+        val states = rememberSaveableStateHolder()
+        AnimatedContent(section, Modifier.fillMaxWidth().clipToBounds(), transitionSpec = {
+            workspacePageMotion(motion, if (targetState.ordinal > initialState.ordinal) end else -end, travel = .10f)
+        }, label = "Debug tab") { active ->
+            states.SaveableStateProvider(active.name) {
+                when (active) {
+                    DebugSection.Probe -> DebugProbeSettings(state, controller, onGraphics, onGuestPreset)
+                    DebugSection.Logs -> SessionLogs(state, controller)
+                }
+            }
         }
     }
 }

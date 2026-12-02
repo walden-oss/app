@@ -1,9 +1,17 @@
 package local.workspace.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,4 +66,18 @@ internal fun SettingsField(
             unfocusedIndicatorColor = Color.Transparent,
             errorIndicatorColor = Color.Transparent,
         ))
+}
+
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ExpandableSettings(visible: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(visible,
+        enter = expandVertically(motion.fastSpatialSpec(), expandFrom = androidx.compose.ui.Alignment.Top) +
+            fadeIn(motion.fastEffectsSpec()),
+        exit = shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = androidx.compose.ui.Alignment.Top) +
+            fadeOut(motion.fastEffectsSpec())) {
+        Column(content = content)
+    }
 }

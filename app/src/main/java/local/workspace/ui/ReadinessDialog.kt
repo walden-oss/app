@@ -1,5 +1,6 @@
 package local.workspace.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ListItemDefaults
@@ -29,11 +31,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -59,6 +63,7 @@ internal fun ReadinessGlyph(report: ReadinessReport?, modifier: Modifier = Modif
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ReadinessDialog(
     state: WorkspaceState, refresh: () -> Unit, connectShizuku: () -> Unit, close: () -> Unit,
@@ -88,7 +93,8 @@ internal fun ReadinessDialog(
     }
     val detail = checks.firstOrNull { it.key == opened }
     val overviewScroll = rememberScrollState()
-    val detailScroll = key(detail?.key) { rememberScrollState() }
+    val motion = MaterialTheme.motionScheme
+    val end = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     val status = if (state.running && (report == null || report.checking)) R.string.workspace_check_session_active
         else readinessStatus(report)
     val colors = MaterialTheme.colorScheme
@@ -97,40 +103,45 @@ internal fun ReadinessDialog(
         onDismissRequest = { if (detail == null) close() else opened = null },
         title = if (detail?.key == "shizuku") null else { { Text(detail?.label ?: tr(R.string.workspace_check_details)) } },
         text = {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(if (detail == null) overviewScroll else detailScroll),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                when (detail?.key) {
-                    null -> {
-                        val warning = report != null && !report.checking && !report.ready
-                        Surface(
-                            color = if (warning) colors.errorContainer else colors.primaryContainer,
-                            contentColor = if (warning) colors.onErrorContainer else colors.onPrimaryContainer,
-                            shape = MaterialTheme.shapes.large,
-                        ) {
-                            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (status == R.string.workspace_check_session_active) Icon(Icons.Default.Check, null, Modifier.size(24.dp))
-                                else ReadinessGlyph(report, Modifier.size(24.dp))
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(tr(status), style = MaterialTheme.typography.titleMedium)
-                                    Text(container.name, style = MaterialTheme.typography.bodySmall)
+            AnimatedContent(detail?.key, Modifier.fillMaxWidth().clipToBounds(), transitionSpec = {
+                workspacePageMotion(motion, if (targetState == null) -end else end, travel = .12f)
+            }, label = "Readiness details") { detailKey ->
+                val entry = checks.firstOrNull { it.key == detailKey }
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(if (entry == null) overviewScroll else rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    when (entry?.key) {
+                        null -> {
+                            val warning = report != null && !report.checking && !report.ready
+                            Surface(
+                                color = if (warning) colors.errorContainer else colors.primaryContainer,
+                                contentColor = if (warning) colors.onErrorContainer else colors.onPrimaryContainer,
+                                shape = MaterialTheme.shapes.large,
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    if (status == R.string.workspace_check_session_active) Icon(Icons.Default.Check, null, Modifier.size(24.dp))
+                                    else ReadinessGlyph(report, Modifier.size(24.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(tr(status), style = MaterialTheme.typography.titleMedium)
+                                        Text(container.name, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                                checks.forEachIndexed { index, check ->
+                                    ReadinessRow(check, first = index == 0, last = index == checks.lastIndex) { opened = check.key }
                                 }
                             }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-                            checks.forEachIndexed { index, check ->
-                                ReadinessRow(check, first = index == 0, last = index == checks.lastIndex) { opened = check.key }
-                            }
+                        "shizuku" -> {
+                            ShizukuBanner(state.shizuku, state.shizukuAuthorized, connectShizuku)
+                            Text(tr(R.string.workspace_check_shizuku_detail), style = MaterialTheme.typography.bodyMedium)
                         }
+                        "last-session" -> for (entry in lastLaunch) ReadinessDetail(entry, showTitle = true)
+                        else -> ReadinessDetail(entry, showTitle = false)
                     }
-                    "shizuku" -> {
-                        ShizukuBanner(state.shizuku, state.shizukuAuthorized, connectShizuku)
-                        Text(tr(R.string.workspace_check_shizuku_detail), style = MaterialTheme.typography.bodyMedium)
-                    }
-                    "last-session" -> for (entry in lastLaunch) ReadinessDetail(entry, showTitle = true)
-                    else -> ReadinessDetail(detail, showTitle = false)
                 }
             }
         },

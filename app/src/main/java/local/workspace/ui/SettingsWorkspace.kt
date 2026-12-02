@@ -11,12 +11,7 @@ import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -390,7 +385,7 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
             save(settings.copy(desktop = settings.desktop.copy(statistics = options)))
         SettingsPanel(tr(R.string.stats_overlay)) {
             ToggleRow(tr(R.string.stats_show_overlay), "", stats.enabled) { update(stats.copy(enabled = it)) }
-            if (stats.enabled) StatisticsControls(stats, ::update)
+            ExpandableSettings(stats.enabled) { StatisticsControls(stats, ::update) }
         }
     }
     SettingsPanel(tr(R.string.text_display_behavior)) {
@@ -737,7 +732,7 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
             ToggleRow(tr(R.string.graphics_dmabuf), tr(R.string.graphics_dmabuf_detail), tuning.vulkanDmaBuf) {
                 save(settings.copy(graphicsTuning = tuning.copy(vulkanDmaBuf = it)))
             }
-            if (tuning.vulkanDmaBuf) {
+            ExpandableSettings(tuning.vulkanDmaBuf) {
                 ToggleRow(tr(R.string.graphics_implicit_linear), tr(R.string.graphics_implicit_linear_detail),
                     tuning.implicitLinearDmaBuf) {
                     save(settings.copy(graphicsTuning = tuning.copy(implicitLinearDmaBuf = it)))

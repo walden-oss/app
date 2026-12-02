@@ -1,6 +1,8 @@
 package local.workspace.ui
 
 import android.graphics.Typeface
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
@@ -211,6 +215,7 @@ private fun SearchCatalog(value: String, edit: (String) -> Unit, loading: Boolea
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun <T> ColumnScope.CatalogList(catalog: CatalogResult<T>, entries: List<T>, id: (T) -> String, selected: String?,
     title: (T) -> String, metadata: (T) -> List<String> = { emptyList() }, marker: (T) -> Boolean = { false }, choose: (T) -> Unit) {
@@ -224,14 +229,20 @@ private fun <T> ColumnScope.CatalogList(catalog: CatalogResult<T>, entries: List
     }
     if (catalog.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
     catalog.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    val motion = MaterialTheme.motionScheme
     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
         itemsIndexed(entries, key = { _, item -> id(item) }) { index, item ->
             val active = selected == id(item)
             val top = if (index == 0) 18.dp else 6.dp
             val bottom = if (index == entries.lastIndex) 18.dp else 6.dp
+            val installed = marker(item)
+            val surface by animateColorAsState(
+                if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                motion.fastEffectsSpec(), label = "Catalog selection")
+            val mark by animateFloatAsState(if (active || installed) 1f else 0f, motion.fastEffectsSpec(), label = "Catalog mark")
             Surface(onClick = { choose(item) }, modifier = Modifier.fillMaxWidth().semantics { this.selected = active },
                 shape = RoundedCornerShape(top, top, bottom, bottom),
-                color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh) {
+                color = surface) {
                 Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(title(item), style = MaterialTheme.typography.titleSmall)
@@ -241,8 +252,8 @@ private fun <T> ColumnScope.CatalogList(catalog: CatalogResult<T>, entries: List
                             badges.forEach { MetadataBadge(it) }
                         }
                     }
-                    if (active || marker(item)) Icon(Icons.Default.Check,
-                        if (marker(item)) tr(R.string.appearance_font_installed) else null, Modifier.size(19.dp))
+                    Icon(Icons.Default.Check,
+                        if (installed) tr(R.string.appearance_font_installed) else null, Modifier.size(19.dp).alpha(mark))
                 }
             }
         }

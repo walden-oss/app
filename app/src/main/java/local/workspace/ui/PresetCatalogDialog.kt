@@ -1,18 +1,22 @@
 package local.workspace.ui
 
 import android.text.format.Formatter
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -44,6 +48,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -97,6 +104,7 @@ private fun GuestPreset.toCatalogEntry(): PresetEntry {
         launch.orderedActions.filterNot { it.id == launch.primaryId }, this)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceController, close: () -> Unit) {
     val builtins = remember(controller) { controller.guestPresets.getOrDefault(emptyList()).map(GuestPreset::toCatalogEntry) }
@@ -118,8 +126,11 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
     val showCompactDetail = !wide && detailOpen && selected != null
     val showingDetails = wide || showCompactDetail
     val dismiss = { if (showCompactDetail) detailOpen = false else close() }
+    val browserScroll = rememberLazyListState()
+    val motion = MaterialTheme.motionScheme
+    val end = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     val browse: @Composable (Modifier) -> Unit = { modifier ->
-        PresetBrowser(entries, selected, repository, query, { query = it }, modifier,
+        PresetBrowser(entries, selected, repository, query, { query = it }, modifier, browserScroll,
             emptyMessage = if (!repository) controller.guestPresets.exceptionOrNull()?.localizedMessage else null) { item ->
             if (repository) repositoryId = item.id else bundledId = item.id
             detailOpen = true
@@ -153,22 +164,24 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
                     IconButton(onClick = close) { Icon(Icons.Default.Close, tr(R.string.workspace_close)) }
                 }
 
-                if (!showCompactDetail) {
-                    val chooseSource: @Composable () -> Unit = {
-                        ChoiceGroup(PresetSource.entries, source, { source = it; detailOpen = false }) { Text(tr(it.title)) }
-                    }
-                    if (wide) Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Column(Modifier.width(296.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            chooseSource()
-                            browse(Modifier.weight(1f))
-                        }
-                        details(Modifier.weight(1f).fillMaxHeight())
-                    } else {
+                val chooseSource: @Composable () -> Unit = {
+                    ChoiceGroup(PresetSource.entries, source, { source = it; detailOpen = false }) { Text(tr(it.title)) }
+                }
+                if (wide) Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.width(296.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         chooseSource()
                         browse(Modifier.weight(1f))
                     }
-                } else {
-                    details(Modifier.weight(1f))
+                    details(Modifier.weight(1f).fillMaxHeight())
+                } else AnimatedContent(showCompactDetail, Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                    transitionSpec = {
+                        workspacePageMotion(motion, if (targetState) end else -end, travel = .12f)
+                    }, label = "Preset details") { showDetail ->
+                    if (showDetail) details(Modifier.fillMaxSize())
+                    else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        chooseSource()
+                        browse(Modifier.weight(1f))
+                    }
                 }
 
                 val preset = selected?.builtin
@@ -190,7 +203,7 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PresetBrowser(entries: List<PresetEntry>, selection: PresetEntry?, repository: Boolean,
-    query: String, updateQuery: (String) -> Unit, modifier: Modifier, emptyMessage: String?, choose: (PresetEntry) -> Unit) {
+    query: String, updateQuery: (String) -> Unit, modifier: Modifier, scroll: LazyListState, emptyMessage: String?, choose: (PresetEntry) -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (repository) {
             val colors = MaterialTheme.colorScheme
@@ -213,7 +226,7 @@ private fun PresetBrowser(entries: List<PresetEntry>, selection: PresetEntry?, r
         }
         if (entries.isEmpty()) Text(emptyMessage ?: tr(if (repository) R.string.preset_no_matches else R.string.preset_no_builtins),
             Modifier.padding(8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyColumn(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        LazyColumn(Modifier.selectableGroup(), state = scroll, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(entries, key = { _, item -> item.id }) { index, item ->
                 val active = item.id == selection?.id
                 SegmentedListItem(selected = active, onClick = { choose(item) }, modifier = Modifier.fillMaxWidth(),

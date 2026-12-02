@@ -160,11 +160,9 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
                         }, modifier = Modifier.weight(1f), contentPadding = padding) {
                             Text(tr(R.string.workspace_soft_keyboard), style = MaterialTheme.typography.labelMedium)
                         }
-                        if (options.toolbarEnabled) {
-                            FilledTonalToggleButton(checked = showShortcuts, onCheckedChange = { toggleShortcuts() },
-                                modifier = Modifier.weight(1f), contentPadding = padding) {
-                                Text(tr(R.string.desktop_virtual_keyboard), style = MaterialTheme.typography.labelMedium)
-                            }
+                        FilledTonalToggleButton(checked = showShortcuts, onCheckedChange = { toggleShortcuts() },
+                            enabled = options.toolbarEnabled, modifier = Modifier.weight(1f), contentPadding = padding) {
+                            Text(tr(R.string.desktop_virtual_keyboard), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                     DesktopSidebarToggle(tr(R.string.stats_overlay), statistics.enabled, { enabled ->

@@ -34,9 +34,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.mandatorySystemGestures
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -128,6 +125,7 @@ import local.workspace.model.Distribution
 import local.workspace.model.StatisticsMetric
 import local.workspace.model.TerminalShortcutPreferences
 import local.workspace.model.corner
+import local.workspace.model.placement
 import local.workspace.preset.GuestAction
 import local.workspace.preset.GuestActionKind
 import local.workspace.runtime.DesktopSession
@@ -142,6 +140,7 @@ private val pageVerticalPadding = 20.dp
 private data class HomeTerminalInput(
     val touchKeys: TerminalShortcutPreferences?,
     val autoKeyboard: Boolean,
+    val avoidCutout: Boolean,
     val persistZoom: (Int) -> Unit,
 )
 
@@ -179,14 +178,14 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
     } else 0.dp
     var homeTerminalFocused by remember(homeTerminal) { mutableStateOf(false) }
     val interfaceSize = MaterialTheme.typography.bodyMedium.fontSize.value.roundToInt()
-    val terminalInput = HomeTerminalInput(touchKeys, !keyboardConnected) { size ->
+    val terminalInput = HomeTerminalInput(touchKeys, !keyboardConnected, state.appearance.terminalAvoidCutout) { size ->
         controller.rememberTerminalZoom(size, interfaceSize)
     }
     val homeTerminalPane = remember(homeTerminal) {
         movableContentOf<Boolean, Dp, (() -> Unit)?, HomeTerminalInput> { fullscreen, height, toggle, input ->
             if (homeTerminal != null) TerminalPane(homeTerminal, height = height,
                 fullscreen = fullscreen, toggleFullscreen = toggle, persistZoom = input.persistZoom,
-                touchKeys = input.touchKeys, autoKeyboard = input.autoKeyboard,
+                touchKeys = input.touchKeys, autoKeyboard = input.autoKeyboard, avoidCutout = input.avoidCutout,
                 onFocusChanged = { homeTerminalFocused = it && !fullscreen })
         }
     }
@@ -208,8 +207,8 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
         val input = remember(current) { DesktopInputPort() }
         val options = current.settings.desktop
         val overlay = state.appearance.desktopOverlays
-        var handleCorner by remember(current) { mutableStateOf(overlay.handleCorner ?: options.toolbarEdge.corner) }
-        var shortcutsCorner by remember(current) { mutableStateOf(overlay.shortcutsCorner) }
+        var handlePlacement by remember(current) { mutableStateOf(overlay.handlePlacement ?: (overlay.handleCorner ?: options.toolbarEdge.corner).placement) }
+        var shortcutsPlacement by remember(current) { mutableStateOf(overlay.shortcutsPlacement ?: overlay.shortcutsCorner.placement) }
         var showDesktopShortcuts by remember(current) { mutableStateOf(false) }
         var controlsOpen by remember(current) { mutableStateOf(options.toolbarInitiallyVisible) }
         val expandControls: (Boolean) -> Unit = { open ->
@@ -308,30 +307,22 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
             }
             if (!inPictureInPicture) {
                 val overlayInsets = desktopOverlayInsets(options.avoidCutout)
-                BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(overlayInsets).padding(desktopOverlayMargin)) {
-                    if (collectStats) FrameStatisticsOverlay(stats, readings, overlayInsets,
-                        Modifier.align(stats.position.alignment), allowBlur = !controlsOpen)
-                    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(
-                        WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Vertical))) {
-                        if (options.toolbarEnabled && showDesktopShortcuts && visibleOutput) {
-                            val gap = if (handleCorner == shortcutsCorner) desktopHandleSize + 4.dp else 0.dp
-                            BoxWithConstraints(Modifier.fillMaxSize().padding(
-                                top = if (shortcutsCorner.onTop) gap else 0.dp,
-                                bottom = if (shortcutsCorner.onTop) 0.dp else gap,
-                            )) {
-                                DesktopShortcutWindow(overlay.shortcuts, shortcutsCorner, { shortcutsCorner = it }, input)
-                            }
-                        }
-                        DesktopControlOverlay(input, options, handleCorner, { handleCorner = it }, overlay.iconRevision,
-                            controlsOpen, expandControls, visibleOutput, showDesktopShortcuts, {
-                                showDesktopShortcuts = !showDesktopShortcuts
-                                if (!showDesktopShortcuts) input.clearModifiers()
-                                expandControls(false)
-                            }, stats, { settings ->
+                BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(overlayInsets)) {
+                    if (collectStats) EdgeDock(stats.placement, { stats = stats.copy(placementOverride = it) }) { grip ->
+                        FrameStatisticsOverlay(stats, readings, Modifier.then(grip), allowBlur = !controlsOpen)
+                    }
+                    if (options.toolbarEnabled && showDesktopShortcuts && visibleOutput) {
+                        DesktopShortcutWindow(overlay.shortcuts, shortcutsPlacement, { shortcutsPlacement = it },
+                            overlay.snapToEdge, input)
+                    }
+                    DesktopControlOverlay(input, options, handlePlacement, { handlePlacement = it }, overlay.snapToEdge,
+                        overlay.iconRevision, controlsOpen, expandControls, visibleOutput, showDesktopShortcuts, {
+                            showDesktopShortcuts = !showDesktopShortcuts
+                            if (!showDesktopShortcuts) input.clearModifiers()
+                        }, stats, { settings ->
                             if (stats.enabled != settings.enabled) readings.value = null
                             stats = settings
                         }, close)
-                    }
                 }
             }
         }

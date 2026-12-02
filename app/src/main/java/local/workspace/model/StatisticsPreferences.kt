@@ -27,14 +27,19 @@ internal enum class StatisticsMetric(val storageKey: String, private val title: 
 internal data class StatisticsPreferences(
     val enabled: Boolean = false,
     val position: StatisticsPosition = StatisticsPosition.TopLeft,
+    val placementOverride: OverlayPlacement? = null,
     val metrics: Set<StatisticsMetric> = StatisticsMetric.entries.toSet(),
     val opacity: Int = 85,
     val blurDp: Int = 0,
 ) {
+    val placement get() = placementOverride ?: position.placement
+    val activePreset get() = StatisticsPosition.entries.firstOrNull { it.placement == placement }
+    fun selectPreset(preset: StatisticsPosition) = copy(position = preset, placementOverride = null)
+
     operator fun contains(metric: StatisticsMetric) = metric in metrics
 
     fun encodeInto(json: JSONObject): JSONObject = json.put("statisticsOverlay", enabled)
-        .put("statisticsPosition", position.name).put("statisticsOpacity", opacity).put("statisticsBlurDp", blurDp)
+        .put("statisticsPosition", position.name).put("statisticsPlacement", placementOverride?.encode()).put("statisticsOpacity", opacity).put("statisticsBlurDp", blurDp)
         .apply { for (metric in StatisticsMetric.entries) put(metric.storageKey, metric in metrics) }
 
     companion object {
@@ -57,6 +62,7 @@ internal data class StatisticsPreferences(
                 enabled = json.optBoolean("statisticsOverlay"),
                 position = StatisticsPosition.entries.firstOrNull { it.name == json.optString("statisticsPosition") }
                     ?: StatisticsPosition.TopLeft,
+                placementOverride = OverlayPlacement.decode(json.optJSONObject("statisticsPlacement")),
                 metrics = metrics.ifEmpty { setOf(StatisticsMetric.Fps) },
                 opacity = json.optInt("statisticsOpacity", 85).coerceIn(Opacity),
                 blurDp = json.optInt("statisticsBlurDp").coerceIn(Blur),

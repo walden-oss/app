@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.Rect
 import android.graphics.Matrix
+import android.graphics.Insets
 import android.graphics.Path
 import android.graphics.RectF
 import android.os.SystemClock
@@ -18,6 +19,7 @@ import android.view.KeyCharacterMap
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.WindowInsets
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
@@ -130,6 +132,7 @@ internal fun TerminalPane(
     onFocusChanged: ((Boolean) -> Unit)? = null,
     touchKeys: TerminalShortcutPreferences? = null,
     autoKeyboard: Boolean = false,
+    avoidCutout: Boolean = false,
     contentPadding: Dp = if (fullscreen) 0.dp else terminalPaddingDp.dp,
 ) {
     val revision by terminal.revision.collectAsState()
@@ -180,7 +183,7 @@ internal fun TerminalPane(
                 }, modifier = Modifier.matchParentSize(),
                     onRelease = { if (terminalView === it) terminalView = null },
                     update = { it.update(revision, focusColor, typeface, palette, textSize, sizeSp, fullscreen, roundCorners,
-                        if (showTouchKeys) barHeightPx else 0, autoKeyboard, with(density) { contentPadding.toPx() }) })
+                        if (showTouchKeys) barHeightPx else 0, autoKeyboard, with(density) { contentPadding.toPx() }, fullscreen && avoidCutout) })
                 if (showTouchKeys) TerminalTouchKeys(checkNotNull(touchKeys),
                     onKeyboard = { terminalView?.toggleKeyboard() },
                     onTap = { terminalView?.applyShortcut(it.tap) },
@@ -318,10 +321,17 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     private var lineSerial: Int? = null
     private var cursorUpdates = 0
     private var lastAnchor: CursorAnchorInfo? = null
-    private val observePosition = ViewTreeObserver.OnPreDrawListener { reportCursor(); true }
+    private val observePosition = ViewTreeObserver.OnPreDrawListener { updateCutout(); reportCursor(); true }
     private val outline = Path()
     private var padding = terminalPaddingDp * resources.displayMetrics.density
     private var fullscreen = false
+    private var avoidCutout = false
+    private var cutout = Insets.NONE
+    private val windowLocation = IntArray(2)
+    private val textLeft get() = padding + cutout.left
+    private val textRight get() = padding + cutout.right
+    private val textTop get() = padding + cutout.top
+    private val textBottom get() = padding + cutout.bottom
     private var roundCorners = true
     private var touchKeyInset = 0
     private var autoKeyboard = false
@@ -395,7 +405,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
 
     fun update(revision: Int, color: Int, typeface: Typeface, palette: TerminalPalette, textSize: Float,
                sizeSp: Int, fullscreen: Boolean, roundCorners: Boolean, keyInset: Int, autoKeyboard: Boolean,
-               contentPadding: Float) {
+               contentPadding: Float, avoidCutout: Boolean) {
         this.sizeSp = sizeSp
         this.autoKeyboard = autoKeyboard
         val viewportChanged = this.fullscreen != fullscreen
@@ -438,6 +448,8 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             updateCapture()
             invalidate()
         }
+        this.avoidCutout = avoidCutout
+        updateCutout()
         if (viewportChanged) focusFullscreen()
     }
 
@@ -447,8 +459,8 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     }
 
     private fun sendClick(event: MotionEvent): Boolean {
-        val x = event.x - padding
-        val y = event.y - padding
+        val x = event.x - textLeft
+        val y = event.y - textTop
         if (x < 0f || y < 0f) return false
         val row = (y / rowHeight()).toInt()
         val column = (x / cellWidth).toInt()
@@ -723,8 +735,8 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         val builder = CursorAnchorInfo.Builder().setMatrix(matrix)
         if (cells[0] >= 0 && offset == 0) {
             val rowHeight = rowHeight()
-            val top = padding + cells[0] * rowHeight
-            val x = padding + cells[1] * cellWidth
+            val top = textTop + cells[0] * rowHeight
+            val x = textLeft + cells[1] * cellWidth
             val baseline = top + (rowHeight - text.ascent() - text.descent()) / 2
             val clip = Rect()
             val visible = getLocalVisibleRect(clip) && x >= clip.left && x < clip.right &&
@@ -749,6 +761,23 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         invalidate()
     }
 
+    private fun updateCutout() {
+        val safe = if (avoidCutout) rootWindowInsets?.getInsets(WindowInsets.Type.displayCutout()) else null
+        val next = if (safe == null || safe == Insets.NONE) Insets.NONE else {
+            getLocationInWindow(windowLocation)
+            val x = windowLocation[0]
+            val y = windowLocation[1]
+            Insets.of((safe.left - x).coerceAtLeast(0), (safe.top - y).coerceAtLeast(0),
+                (x + width + safe.right - rootView.width).coerceAtLeast(0),
+                (y + height + safe.bottom - rootView.height).coerceAtLeast(0))
+        }
+        if (next != cutout) {
+            cutout = next
+            measureGrid(width, height)
+            invalidate()
+        }
+    }
+
     private fun rowHeight() = lineHeight(text)
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -767,8 +796,8 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         text.isFakeBoldText = false
         text.textSkewX = 0f
         cellWidth = text.measureText("M").coerceAtLeast(1f)
-        val measuredColumns = ((w - padding * 2) / cellWidth).toInt().coerceIn(1, 512)
-        val measuredRows = ((h - touchKeyInset - padding * 2) / rowHeight()).toInt().coerceIn(1, 128)
+        val measuredColumns = ((w - textLeft - textRight) / cellWidth).toInt().coerceIn(1, 512)
+        val measuredRows = ((h - touchKeyInset - textTop - textBottom) / rowHeight()).toInt().coerceIn(1, 128)
         if (measuredColumns != columns || measuredRows != rows) {
             columns = measuredColumns
             rows = measuredRows
@@ -799,7 +828,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
 
     private fun drawScreenBackground(canvas: Canvas, cellWidth: Float, rowHeight: Float) {
         for (row in 0 until rows) {
-            val top = padding + row * rowHeight
+            val top = textTop + row * rowHeight
             val bottom = top + rowHeight
             fun bg(column: Int): Int {
                 val index = TerminalBuffer.header + (row * columns + column) * TerminalBuffer.fields
@@ -807,14 +836,14 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                 return color(cells[owner + 7])
             }
             fill.color = bg(0)
-            canvas.drawRect(0f, top, padding, bottom, fill)
-            val right = padding + columns * cellWidth
+            canvas.drawRect(0f, top, textLeft, bottom, fill)
+            val right = textLeft + columns * cellWidth
             fill.color = bg(columns - 1)
             canvas.drawRect(right, top, width.toFloat(), bottom, fill)
             if (row != 0 && row != rows - 1) continue
             for (column in 0 until columns) {
-                val left = if (column == 0) 0f else padding + column * cellWidth
-                val end = if (column == columns - 1) width.toFloat() else padding + (column + 1) * cellWidth
+                val left = if (column == 0) 0f else textLeft + column * cellWidth
+                val end = if (column == columns - 1) width.toFloat() else textLeft + (column + 1) * cellWidth
                 fill.color = bg(column)
                 if (row == 0) canvas.drawRect(left, 0f, end, top, fill)
                 if (row == rows - 1) canvas.drawRect(left, bottom, end, height.toFloat(), fill)
@@ -842,7 +871,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         text.isFakeBoldText = false
         text.textSkewX = 0f
         val ascent = text.ascent()
-        val baseline = padding + (rowHeight - text.descent() + ascent) / 2 - ascent
+        val baseline = textTop + (rowHeight - text.descent() + ascent) / 2 - ascent
         val radius = cornerRadius
         fill.style = Paint.Style.FILL
         fill.color = cells[8]
@@ -860,11 +889,11 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             canvas.clipPath(outline)
             drawScreenBackground(canvas, cellWidth, rowHeight)
         }
-        canvas.clipRect(padding, padding, width - padding, height - touchKeyInset - padding)
+        canvas.clipRect(textLeft, textTop, width - textRight, height - touchKeyInset - textBottom)
         for (row in 0 until rows) {
-            val top = padding + row * rowHeight
+            val top = textTop + row * rowHeight
             for (column in 0 until columns) {
-                val x = padding + column * cellWidth
+                val x = textLeft + column * cellWidth
                 if (x + cellWidth * 2 < 0 || x > width) continue
                 val i = TerminalBuffer.header + (row * columns + column) * TerminalBuffer.fields
                 // The leading cell paints the full span. A continuation can still carry the old background.

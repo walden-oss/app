@@ -11,10 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import local.workspace.model.OverlayPlacement
 import local.workspace.model.StatisticsPosition
 import kotlin.math.roundToInt
 
@@ -43,15 +41,14 @@ internal val StatisticsPosition.onLeft get() = this == StatisticsPosition.TopLef
 internal val StatisticsPosition.onTop get() = this == StatisticsPosition.TopLeft || this == StatisticsPosition.TopRight
 
 @Composable
-internal fun desktopOverlayInsets(avoidCutout: Boolean): WindowInsets {
-    val bars = WindowInsets.systemBars.union(WindowInsets.ime)
-    return if (avoidCutout) bars.union(WindowInsets.displayCutout) else bars
-}
+internal fun desktopOverlayInsets(avoidCutout: Boolean): WindowInsets =
+    if (avoidCutout) WindowInsets.displayCutout else WindowInsets(0, 0, 0, 0)
 
 @Composable
-internal fun BoxWithConstraintsScope.CornerDock(
-    corner: StatisticsPosition,
-    dock: (StatisticsPosition) -> Unit,
+internal fun BoxWithConstraintsScope.EdgeDock(
+    placement: OverlayPlacement,
+    dock: (OverlayPlacement) -> Unit,
+    snapToEdge: Boolean = true,
     onDragging: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     content: @Composable (Modifier) -> Unit,
@@ -62,22 +59,37 @@ internal fun BoxWithConstraintsScope.CornerDock(
         IntSize((maxWidth.roundToPx() - measured.width).coerceAtLeast(0),
             (maxHeight.roundToPx() - measured.height).coerceAtLeast(0))
     }
-    val resting = IntOffset(if (corner.onLeft) 0 else travel.width, if (corner.onTop) 0 else travel.height)
+    val resting = IntOffset((placement.x * travel.width).roundToInt(), (placement.y * travel.height).roundToInt())
     var dragging by remember { mutableStateOf<Offset?>(null) }
     val destination = dragging?.let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } ?: resting
+    // Geometry changes such as rotation should clamp immediately. Drops animate only the last few pixels to an edge.
     val position by animateIntOffsetAsState(destination, if (dragging != null) snap() else spring(),
-        label = "Corner placement")
+        label = "Overlay placement")
     val onDock by rememberUpdatedState(dock)
     val observeDrag by rememberUpdatedState(onDragging)
-    val grip = Modifier.systemGestureExclusion().pointerInput(travel, corner) {
+    val currentPlacement by rememberUpdatedState(placement)
+    val snapDistance = with(density) { 28.dp.toPx() }
+    val grip = Modifier.systemGestureExclusion().pointerInput(travel, snapToEdge, snapDistance) {
         detectDragGestures(onDragStart = {
             observeDrag(true)
             dragging = Offset(position.x.toFloat(), position.y.toFloat())
         }, onDragEnd = {
             val target = dragging ?: return@detectDragGestures
-            val left = if (travel.width == 0) corner.onLeft else target.x < travel.width / 2f
-            val top = if (travel.height == 0) corner.onTop else target.y < travel.height / 2f
-            onDock(StatisticsPosition.entries.first { it.onLeft == left && it.onTop == top })
+            var x = if (travel.width > 0) target.x / travel.width else currentPlacement.x
+            var y = if (travel.height > 0) target.y / travel.height else currentPlacement.y
+            if (snapToEdge) {
+                val toLeft = target.x
+                val toTop = target.y
+                val toRight = travel.width - target.x
+                val toBottom = travel.height - target.y
+                val horizontal = if (travel.width == 0) Float.MAX_VALUE else minOf(toLeft, toRight)
+                val vertical = if (travel.height == 0) Float.MAX_VALUE else minOf(toTop, toBottom)
+                if (minOf(horizontal, vertical) <= snapDistance) {
+                    if (horizontal <= vertical) x = if (toLeft <= toRight) 0f else 1f
+                    else y = if (toTop <= toBottom) 0f else 1f
+                }
+            }
+            onDock(OverlayPlacement(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f)))
             dragging = null
             observeDrag(false)
         }, onDragCancel = {
@@ -91,12 +103,13 @@ internal fun BoxWithConstraintsScope.CornerDock(
             }
         }
     }
-    Box(Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { position }.then(modifier)
-        .onSizeChanged { measured = it }) { content(grip) }
+    Box(Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset {
+        IntOffset(position.x.coerceIn(0, travel.width), position.y.coerceIn(0, travel.height))
+    }.then(modifier).onSizeChanged { measured = it }) { content(grip) }
 }
 
 @Composable
-internal fun CornerButtons(corner: StatisticsPosition, update: (StatisticsPosition) -> Unit) {
+internal fun CornerButtons(corner: StatisticsPosition?, update: (StatisticsPosition) -> Unit) {
     ChoiceGroup(StatisticsPosition.entries, corner, update) { position ->
         val color = LocalContentColor.current
         val label = position.label

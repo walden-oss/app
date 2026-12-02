@@ -7,7 +7,7 @@
     <string name="workspace_render_scale">Render scale</string>
     <string name="workspace_picture_in_picture">Picture-in-picture on Home</string>
     <string name="workspace_terminal_accessibility_label">Linux terminal</string>
-    <string name="workspace_soft_keyboard">Android keyboard</string>
+    <string name="workspace_soft_keyboard">Keyboard</string>
     <string name="desktop_back_action">System Back</string>
     <string name="desktop_back_backspace">Send Backspace</string>
     <string name="desktop_back_escape">Send Escape</string>
@@ -316,4 +316,8 @@
     <string name="workspace_check_chroot">Chroot isolation</string>
     <string name="workspace_check_chroot_detail">Waits for the system root manager and verifies that the launcher entered the isolated guest.</string>
     <string name="workspace_check_probe_exit">Preflight exited with status %1$d.</string>
+    <string name="desktop_virtual_keyboard">Virtual keyboard</string>
+    <string name="desktop_snap_to_edge">Snap to screen edges</string>
+    <string name="terminal_avoid_cutout">Keep fullscreen text clear of the display cutout</string>
+    <string name="linux_runtime_packages">Runtime packages</string>
 </resources>

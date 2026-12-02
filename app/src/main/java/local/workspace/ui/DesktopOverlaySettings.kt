@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,7 +31,9 @@ import local.workspace.R
 import local.workspace.WorkspaceController
 import local.workspace.model.DesktopOverlayAppearance
 import local.workspace.model.DesktopPreferences
+import local.workspace.model.StatisticsPosition
 import local.workspace.model.corner
+import local.workspace.model.placement
 import local.workspace.tr
 
 @Composable
@@ -66,35 +67,35 @@ internal fun DesktopOverlaySettings(
         }
     }
     val chooseIcon = { pickIcon.launch(arrayOf("image/png", "image/svg+xml", "application/octet-stream")) }
-    val handle = overlay.handleCorner ?: desktop.toolbarEdge.corner
+    val handle = overlay.handlePlacement ?: (overlay.handleCorner ?: desktop.toolbarEdge.corner).placement
+    val shortcuts = overlay.shortcutsPlacement ?: overlay.shortcutsCorner.placement
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsPanel(tr(R.string.desktop_overlay_placement)) {
             BoxWithConstraints(Modifier.fillMaxWidth().height(156.dp).clip(MaterialTheme.shapes.large)
                 .background(Brush.linearGradient(listOf(colors.surfaceContainerHighest, colors.primaryContainer)))
                 .padding(6.dp)) {
-                val collisionGap = if (handle == overlay.shortcutsCorner) desktopHandleSize + 4.dp else 0.dp
-                BoxWithConstraints(Modifier.fillMaxSize().padding(
-                    top = if (overlay.shortcutsCorner.onTop) collisionGap else 0.dp,
-                    bottom = if (overlay.shortcutsCorner.onTop) 0.dp else collisionGap,
-                )) {
-                    DesktopShortcutWindow(overlay.shortcuts, overlay.shortcutsCorner, { corner ->
-                        focusShortcuts = true
-                        save { it.copy(shortcutsCorner = corner) }
-                    }, input = null, editPreview = editShortcuts)
-                }
-                CornerDock(handle, { corner ->
+                DesktopShortcutWindow(overlay.shortcuts, shortcuts, { placement ->
+                    focusShortcuts = true
+                    save { it.copy(shortcutsPlacement = placement) }
+                }, overlay.snapToEdge, input = null, editPreview = editShortcuts)
+                EdgeDock(handle, { placement ->
                     focusShortcuts = false
-                    save { it.copy(handleCorner = corner) }
-                }) { grip ->
+                    save { it.copy(handlePlacement = placement) }
+                }, overlay.snapToEdge) { grip ->
                     DesktopHandle(overlay.iconRevision, grip, onClick = { if (!importing) chooseIcon() })
                 }
             }
             ChoiceGroup(listOf(false, true), focusShortcuts, { focusShortcuts = it }) {
                 Text(tr(if (it) R.string.desktop_shortcuts_window else R.string.desktop_controls), maxLines = 1)
             }
-            CornerButtons(if (focusShortcuts) overlay.shortcutsCorner else handle) { corner ->
-                save { if (focusShortcuts) it.copy(shortcutsCorner = corner) else it.copy(handleCorner = corner) }
+            val previewed = if (focusShortcuts) shortcuts else handle
+            CornerButtons(StatisticsPosition.entries.firstOrNull { it.placement == previewed }) { corner ->
+                save { if (focusShortcuts) it.copy(shortcutsCorner = corner, shortcutsPlacement = null)
+                    else it.copy(handleCorner = corner, handlePlacement = null) }
+            }
+            ToggleRow(tr(R.string.desktop_snap_to_edge), "", overlay.snapToEdge) { snap ->
+                save { it.copy(snapToEdge = snap) }
             }
         }
         SettingsPanel(tr(R.string.desktop_controls)) {

@@ -40,7 +40,9 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalToggleButton
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,10 +67,9 @@ import local.workspace.R
 import local.workspace.display.DesktopInputPort
 import local.workspace.model.DesktopPreferences
 import local.workspace.model.StatisticsMetric
-import local.workspace.model.StatisticsPosition
+import local.workspace.model.OverlayPlacement
 import local.workspace.model.StatisticsPreferences
 import local.workspace.model.TerminalShortcutPreferences
-import local.workspace.terminal.TerminalKeyboardGlyph
 import local.workspace.terminal.TerminalTouchKeys
 import local.workspace.terminal.barHeight
 import local.workspace.terminal.keyHeight
@@ -90,12 +91,14 @@ internal fun DesktopHandle(iconRevision: String, modifier: Modifier = Modifier, 
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BoxWithConstraintsScope.DesktopControlOverlay(
     input: DesktopInputPort,
     options: DesktopPreferences,
-    handleCorner: StatisticsPosition,
-    placeHandle: (StatisticsPosition) -> Unit,
+    handlePlacement: OverlayPlacement,
+    placeHandle: (OverlayPlacement) -> Unit,
+    snapToEdge: Boolean,
     iconRevision: String,
     expanded: Boolean,
     expand: (Boolean) -> Unit,
@@ -108,7 +111,7 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
 ) {
     var idle by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(expanded, dragging, handleCorner) {
+    LaunchedEffect(expanded, dragging, handlePlacement) {
         idle = false
         if (!expanded && !dragging) {
             delay(1800)
@@ -119,7 +122,7 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
     val title = tr(R.string.desktop_controls)
     if (expanded) Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null,
         onClickLabel = tr(R.string.desktop_close_controls)) { expand(false) })
-    CornerDock(handleCorner, placeHandle, onDragging = {
+    EdgeDock(handlePlacement, placeHandle, snapToEdge, onDragging = {
         dragging = it
         if (it && expanded) expand(false)
     }) { grip ->
@@ -127,7 +130,7 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
     }
     val panelWidth = minOf(maxWidth, 238.dp)
     val panelHeight = maxHeight
-    val left = handleCorner.onLeft
+    val left = handlePlacement.onLeft
     AnimatedVisibility(expanded,
         Modifier.align(if (left) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight),
         enter = slideInHorizontally { if (left) -it / 3 else it / 3 } + fadeIn(),
@@ -149,20 +152,19 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
                     }
                 }
                 if (canDisplay) {
-                    TextButton(onClick = {
-                        expand(false)
-                        input.toggleIme?.invoke(true)
-                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            TerminalKeyboardGlyph(LocalContentColor.current, Modifier.size(18.dp))
-                            Text(tr(R.string.workspace_soft_keyboard), style = MaterialTheme.typography.labelLarge)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val padding = PaddingValues(horizontal = 5.dp)
+                        FilledTonalButton(onClick = {
+                            expand(false)
+                            input.toggleIme?.invoke(true)
+                        }, modifier = Modifier.weight(1f), contentPadding = padding) {
+                            Text(tr(R.string.workspace_soft_keyboard), style = MaterialTheme.typography.labelMedium)
                         }
-                    }
-                    if (options.toolbarEnabled) {
-                        DesktopSidebarToggle(tr(R.string.desktop_shortcuts_window), showShortcuts, { toggleShortcuts() }) {
-                            ShortcutRowsGlyph(Modifier.size(18.dp))
+                        if (options.toolbarEnabled) {
+                            FilledTonalToggleButton(checked = showShortcuts, onCheckedChange = { toggleShortcuts() },
+                                modifier = Modifier.weight(1f), contentPadding = padding) {
+                                Text(tr(R.string.desktop_virtual_keyboard), style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                     DesktopSidebarToggle(tr(R.string.stats_overlay), statistics.enabled, { enabled ->
@@ -179,7 +181,7 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
                         }
                         AnimatedVisibility(editStats) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                CornerButtons(statistics.position) { setStatistics(statistics.copy(position = it)) }
+                                CornerButtons(statistics.activePreset) { setStatistics(statistics.selectPreset(it)) }
                                 val fpsOnly = statistics.metrics == setOf(StatisticsMetric.Fps)
                                 FilterChip(fpsOnly, {
                                     val defaults = options.statistics.metrics
@@ -210,14 +212,15 @@ private fun DesktopSidebarToggle(label: String, checked: Boolean, onChange: (Boo
 @Composable
 internal fun BoxWithConstraintsScope.DesktopShortcutWindow(
     preferences: TerminalShortcutPreferences,
-    corner: StatisticsPosition,
-    dock: (StatisticsPosition) -> Unit,
+    placement: OverlayPlacement,
+    dock: (OverlayPlacement) -> Unit,
+    snapToEdge: Boolean,
     input: DesktopInputPort?,
     editPreview: (() -> Unit)? = null,
 ) {
     val width = minOf(maxWidth * .85f, 420.dp)
     val height = minOf(maxHeight, maxOf(preferences.density.barHeight, maxHeight * .42f))
-    CornerDock(corner, dock) { grip ->
+    EdgeDock(placement, dock, snapToEdge) { grip ->
         TerminalTouchKeys(preferences, onKeyboard = null,
             onTap = { if (input != null) input.applyShortcut(it.tap) else editPreview?.invoke() },
             onHold = { if (input != null) it.hold?.let(input::applyShortcut) else editPreview?.invoke() },

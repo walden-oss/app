@@ -6,7 +6,7 @@
     <string name="workspace_render_scale">渲染比例</string>
     <string name="workspace_picture_in_picture">返回主屏幕时进入画中画</string>
     <string name="workspace_terminal_accessibility_label">Linux 终端</string>
-    <string name="workspace_soft_keyboard">Android 键盘</string>
+    <string name="workspace_soft_keyboard">键盘</string>
     <string name="desktop_back_action">系统返回</string>
     <string name="desktop_back_backspace">发送退格键</string>
     <string name="desktop_back_escape">发送 Esc</string>
@@ -315,4 +315,8 @@
     <string name="workspace_check_chroot">Chroot 隔离</string>
     <string name="workspace_check_chroot_detail">通过系统 root 管理器授权，并确认启动器已进入隔离环境。</string>
     <string name="workspace_check_probe_exit">预检以状态码 %1$d 退出。</string>
+    <string name="desktop_virtual_keyboard">虚拟键盘</string>
+    <string name="desktop_snap_to_edge">吸附屏幕边缘</string>
+    <string name="terminal_avoid_cutout">全屏终端文字避开屏幕开孔</string>
+    <string name="linux_runtime_packages">依赖软件包</string>
 </resources>

@@ -198,6 +198,9 @@ internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: Works
                     if (homeHeight != appearance.homeTerminalHeightPercent)
                         controller.saveAppearance(appearance.copy(homeTerminalHeightPercent = homeHeight))
                 }
+                ToggleRow(tr(R.string.terminal_avoid_cutout), "", appearance.terminalAvoidCutout) {
+                    controller.saveAppearance(appearance.copy(terminalAvoidCutout = it))
+                }
                 ToggleRow(tr(R.string.terminal_remember_zoom), tr(R.string.terminal_remember_zoom_detail),
                     appearance.rememberTerminalZoom) {
                     controller.saveAppearance(appearance.copy(rememberTerminalZoom = it))

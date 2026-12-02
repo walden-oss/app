@@ -20,6 +20,7 @@ internal data class Appearance(
     val terminalSchemes: List<TerminalScheme> = emptyList(),
     val activeTerminalScheme: String = "",
     val terminalFontSizeSp: Int = 0,
+    val terminalAvoidCutout: Boolean = false,
     val homeTerminalHeightPercent: Int = DefaultTerminalHeightPercent,
     val rememberTerminalZoom: Boolean = false,
     val terminalShortcuts: TerminalShortcutPreferences = TerminalShortcutPreferences(),
@@ -46,7 +47,7 @@ internal data class Appearance(
         .put("terminalSchemes", JSONArray(terminalSchemes.map(TerminalScheme::encode)))
         .put("colorSpec", colorSpec.name).put("tone", tone.name).put("terminalFonts", JSONArray(terminalFonts))
         .put("interfaceFont", interfaceFont)
-        .put("terminalFontSizeSp", terminalFontSizeSp)
+        .put("terminalFontSizeSp", terminalFontSizeSp).put("terminalAvoidCutout", terminalAvoidCutout)
         .put("homeTerminalHeightPercent", homeTerminalHeightPercent)
         .put("rememberTerminalZoom", rememberTerminalZoom)
         .put("terminalShortcuts", terminalShortcuts.encode())
@@ -98,6 +99,7 @@ internal data class Appearance(
                     TerminalColorMode.Monet else terminalMode,
                 terminalSchemes = schemes,
                 activeTerminalScheme = id,
+                terminalAvoidCutout = json.optBoolean("terminalAvoidCutout"),
                 terminalFontSizeSp = json.optInt("terminalFontSizeSp").takeIf { it in TerminalTextSizes } ?: 0,
                 homeTerminalHeightPercent = json.optInt("homeTerminalHeightPercent", previousHeight).coerceIn(TerminalHeightPercent),
                 rememberTerminalZoom = json.optBoolean("rememberTerminalZoom"),

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -16,9 +15,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -29,29 +36,29 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import local.workspace.R
 import local.workspace.display.FrameStatistics
-import local.workspace.model.StatisticsPosition
 import local.workspace.model.StatisticsMetric
 import local.workspace.model.StatisticsPreferences
 import local.workspace.tr
 
-internal val StatisticsPosition.alignment: Alignment
-    get() = when (this) {
-        StatisticsPosition.TopLeft -> AbsoluteAlignment.TopLeft
-        StatisticsPosition.TopRight -> AbsoluteAlignment.TopRight
-        StatisticsPosition.BottomLeft -> AbsoluteAlignment.BottomLeft
-        StatisticsPosition.BottomRight -> AbsoluteAlignment.BottomRight
-    }
-
 @Composable
-internal fun FrameStatisticsOverlay(options: StatisticsPreferences, readings: State<FrameSample?>, insets: WindowInsets,
+internal fun FrameStatisticsOverlay(options: StatisticsPreferences, readings: State<FrameSample?>,
     modifier: Modifier, allowBlur: Boolean) {
     val drawBlur = options.blurDp > 0 && options.opacity < 100 && allowBlur && rememberWindowBlurAvailable()
+    val sample = readings.value
     if (drawBlur) {
-        StatisticsBlurWindow(options, insets) {
-            FrameStatisticsCard(options, readings.value, background = false)
+        var position by remember { mutableStateOf<IntOffset?>(null) }
+        // The non-touchable blur window follows the same draggable bounds as the regular card.
+        FrameStatisticsCard(options, sample, modifier.alpha(0f).onGloballyPositioned {
+            val point = it.positionInWindow()
+            position = IntOffset(point.x.roundToInt(), point.y.roundToInt())
+        }, background = false)
+        position?.let { anchor ->
+            StatisticsBlurWindow(options, anchor) {
+                FrameStatisticsCard(options, sample, background = false)
+            }
         }
     } else {
-        FrameStatisticsCard(options, readings.value, modifier)
+        FrameStatisticsCard(options, sample, modifier)
     }
 }
 

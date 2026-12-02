@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import local.workspace.R
 import local.workspace.display.FrameStatistics
 import local.workspace.model.StatisticsMetric
-import local.workspace.model.StatisticsPosition
+import local.workspace.model.OverlayPlacement
 import local.workspace.model.StatisticsPreferences
 import local.workspace.tr
 import kotlin.math.roundToInt
@@ -50,7 +50,7 @@ internal fun StatisticsControls(options: StatisticsPreferences, update: (Statist
     val onlyFps = options.metrics == setOf(StatisticsMetric.Fps)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         StatisticsPreview(options.copy(opacity = opacity.roundToInt(), blurDp = blur.roundToInt())) {
-            update(options.copy(position = it))
+            update(options.copy(placementOverride = it))
         }
         FilterChip(onlyFps, { update(options.copy(metrics = setOf(StatisticsMetric.Fps))) },
             label = { Text(tr(R.string.stats_fps_only)) },
@@ -66,8 +66,8 @@ internal fun StatisticsControls(options: StatisticsPreferences, update: (Statist
                     leadingIcon = if (selected) { { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) } } else null)
             }
         }
-        CornerButtons(options.position) {
-            update(options.copy(position = it))
+        CornerButtons(options.activePreset) {
+            update(options.selectPreset(it))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatisticsSlider(Modifier.weight(1f), tr(R.string.text_opacity), tr(R.string.stats_opacity_value, opacity.roundToInt()),
@@ -103,7 +103,7 @@ private fun StatisticsSlider(modifier: Modifier, title: String, reading: String,
 }
 
 @Composable
-private fun StatisticsPreview(options: StatisticsPreferences, dock: (StatisticsPosition) -> Unit) {
+private fun StatisticsPreview(options: StatisticsPreferences, dock: (OverlayPlacement) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val sample = remember {
         FrameSample(FrameStatistics(119.8f, 97.4f, 0, 120, 1, 0.42f, 1920, 1080, 120f),
@@ -122,6 +122,6 @@ private fun StatisticsPreview(options: StatisticsPreferences, dock: (StatisticsP
                     CornerRadius(8.dp.toPx()))
             }
         }
-        CornerDock(options.position, dock) { grip -> FrameStatisticsCard(options, sample, grip) }
+        EdgeDock(options.placement, dock) { grip -> FrameStatisticsCard(options, sample, grip) }
     }
 }

@@ -11,7 +11,7 @@
 --- a/src/state.c
 +++ b/src/state.c
 @@ -1908,6 +1908,15 @@
- 
+
    DEBUG_LOG("libvterm: Unhandled DCS %.*s\n", (int)commandlen, command);
    return 0;
 +}
@@ -24,7 +24,7 @@
 +    linefeed(state);
 +  updatecursor(state, &oldpos, 1);
  }
- 
+
  static int on_apc(VTermStringFragment frag, void *user)
 --- a/src/state.c
 +++ b/src/state.c

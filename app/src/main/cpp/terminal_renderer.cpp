@@ -202,6 +202,19 @@ GLuint newTexture(int width, int height, const void *pixels) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    if (!pixels) {
+        // Clear the atlas gutters before linear sampling can reach newly allocated texels.
+        GLuint framebuffer;
+        glGenFramebuffers(1, &framebuffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+        const bool scissor = glIsEnabled(GL_SCISSOR_TEST);
+        glDisable(GL_SCISSOR_TEST);
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &framebuffer);
+    }
     return texture;
 }
 
@@ -440,8 +453,12 @@ struct EglWindow {
     EGLSurface surface = EGL_NO_SURFACE;
 
     bool init(ANativeWindow *window) {
-        display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) return false;
+        static const auto terminalDisplay = [] {
+            auto candidate = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+            return candidate != EGL_NO_DISPLAY && eglInitialize(candidate, nullptr, nullptr) ? candidate : EGL_NO_DISPLAY;
+        }();
+        display = terminalDisplay;
+        if (display == EGL_NO_DISPLAY) return false;
         EGLint count = 0;
         const EGLint configAttrs[]{EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
             EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};

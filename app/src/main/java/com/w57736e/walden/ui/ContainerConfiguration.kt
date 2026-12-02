@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -144,6 +143,7 @@ private fun LaunchConfiguration(launch: GuestLaunch, hasNonRootAccount: Boolean,
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             ordered.forEachIndexed { index, action -> key(action.id) {
                 val primary = launch.primaryId == action.id
+                val kindLabel = action.kind.label()
                 val canMoveUp = index > (if (launch.primaryId == null) 0 else 1)
                 val canMoveDown = !primary && index < ordered.lastIndex
                 var menu by remember { mutableStateOf(false) }
@@ -151,12 +151,12 @@ private fun LaunchConfiguration(launch: GuestLaunch, hasNonRootAccount: Boolean,
                     onClick = { editing = action.id }, enabled = enabled,
                     shapes = ListItemDefaults.segmentedShapes(index, ordered.size),
                     content = { Text(action.label) },
-                    supportingContent = {
+                    supportingContent = if (primary || kindLabel != action.label) ({
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(action.kind.label(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (kindLabel != action.label) Text(kindLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (primary) MetadataBadge(tr(R.string.container_action_primary_badge))
                         }
-                    },
+                    }) else null,
                     leadingContent = if (enabled && (canMoveUp || canMoveDown)) ({
                         Icon(Icons.Default.Menu, tr(R.string.container_action_reorder),
                             Modifier.padding(8.dp).pointerInput(action.id, launch.primaryId) {

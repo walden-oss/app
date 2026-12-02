@@ -4,8 +4,8 @@ Open a container’s settings, select **Linux session**, then open
 **Container configuration**. The Launch tab previews the workspace buttons.
 Use **+ → App launcher** to add the application picker to this container.
 **Custom command** opens the terminal or Wayland command editor. Tap an
-action to rename it, open its menu to make it primary, or drag to reorder. The two shell buttons can be enabled independently. A saved
-action is used the next time it starts.
+action to rename it, open its menu to make it primary, or drag to reorder. The two shell buttons can
+be enabled independently. A saved action is used the next time it starts.
 
 Managed containers can also have an installation recipe. It runs during
 creation or reset. You can edit the recipe and launch actions separately.

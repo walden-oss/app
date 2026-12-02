@@ -219,7 +219,7 @@ public:
     double cursor_x = 0, cursor_y = 0;
     bool caps = false, pointer_inside = false;
     bool button_down = false;
-    Clock::time_point next_frame{}, last_vsync{};
+    Clock::time_point next_frame{}, next_vsync_due{};
     bool frame_scheduled = false;
     size_t submitted = 0, interval_shm = 0, interval_ahb = 0, interval_dmabuf = 0, interval_skipped = 0;
     JNIEnv* callback_env = nullptr;
@@ -666,7 +666,6 @@ void Host::frame(int64_t timeline) {
     finish_callbacks(shown->active_callbacks, true);
     const auto now = Clock::now();
     next_frame = std::max(next_frame + frame_interval, now);
-    if (timeline) next_frame = std::max(next_frame, last_vsync + frame_interval);
     wl_display_flush_clients(display);
 }
 
@@ -715,12 +714,14 @@ void Host::input(Input event) {
         if (!frame_scheduled || frame_sequence != event.sequence) return;
         wl_event_source_timer_update(frame_source, 0);
         const auto tick = Clock::time_point(std::chrono::nanoseconds(event.frame_time));
-        if (last_vsync != Clock::time_point{} && tick + std::chrono::milliseconds(1) < last_vsync + frame_interval) {
+        if (next_vsync_due != Clock::time_point{} && tick + std::chrono::microseconds(300) < next_vsync_due) {
             frame_scheduled = false;
             schedule();
             return;
         }
-        last_vsync = tick;
+        // Preserve the target phase when the requested cadence is fractional on this panel.
+        if (next_vsync_due == Clock::time_point{} || tick - next_vsync_due >= frame_interval) next_vsync_due = tick;
+        next_vsync_due += frame_interval;
         const auto deadline = Clock::time_point(std::chrono::nanoseconds(event.deadline));
         frame(Clock::now() < deadline ? event.vsync_id : 0);
         return;

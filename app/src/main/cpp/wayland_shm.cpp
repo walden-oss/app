@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wayland_shm.h"
-#include <wayland-server-core.h>
+#include <wayland-server-protocol.h>
 #include <algorithm>
 #include <cstdint>
 #include <limits>

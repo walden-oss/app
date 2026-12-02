@@ -11,57 +11,68 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0--or--later-blue?style=for-the-badge" alt="GPL-2.0-or-later"></a>
 </p>
 
-Walden 在 Android 上运行 Linux 终端和 Wayland 应用。可以从最小镜像起步，
-按预设安装桌面，也可以接入已有的 Chroot。
+Walden 在 Android 上运行 Linux 终端和 Wayland 应用。
 
-> 名字来自梭罗的《瓦尔登湖》。Walden 让 Android 平板也能运行专业课所需的 Linux 工具。
+> 名字来自梭罗的《瓦尔登湖》。我想用 Android 平板跑专业课需要的 Linux 工具，省得每天背着游戏本。
 
 ## 功能
 
-### 容器与预设
-
-- 下载经过 SHA-256 校验的 Fedora、Alpine、Ubuntu、Debian 等发行版镜像，
-  也可以导入本地归档或接入已有 Chroot。
-- 使用免 root 的 Termux PRoot，或在 ARM64 上授权使用 Chroot。兼容的托管
-  rootfs 可在两种运行方式之间切换。容器可单独覆盖全局设置，并分别进入普通用户和
-  管理终端。PRoot 二进制可在内置版本与更新版本间切换。
-- 用预设安装软件包、写入配置文件，并在工作台添加终端或 Wayland 启动按钮。
-  在应用里编辑启动动作、查看未通过的就绪检查，或按安装清单重置托管容器。
-
-### Wayland 与 GPU 驱动
-
-- 在 Android Surface 上运行 Niri 等完整 Wayland 桌面，也可直连单个
-  Wayland 应用。可调客户端分辨率、方向、目标刷新率、帧率上限和缓冲区。
-- 支持共享内存输出。兼容的 PanVK 构建可将渲染用的 Android Hardware Buffer
-  直接交给 Android 显示。可按发行版与 ABI 匹配 Mesa 发布包、手动导入驱动，
-  或沿用容器里的驱动。
-- 在调试页对比 SHM、AHB、EGL 和 Vulkan 路径，查看帧耗时和缓冲区计数，
-  并将探针配置导出为 JSON。
-
-### 键盘、触控与输入法
-
-- 在完整的 ANSI 104 键布局上重映射实体键盘，也能配置媒体键和系统键。
-  按下实体键即可定位，再指定输出或忽略该键。可选的无障碍转发能捕获 Android
-  交给应用的更多快捷键。
-- 切换直接触控、模拟触屏和触控板模式，可配置鼠标捕获、滚动方向、手写笔和
-  Android 返回键。兼容的 Wayland 应用可通过 Android 输入法进行文字组合输入。
-
-### 终端与外观
-
-- 内置 256 色 PTY 终端，可运行交互式命令和 TUI，支持鼠标事件、Kitty 键盘协议、
-  双指缩放和全屏。程序可通过 OSC 设置背景和上报进度。历史会话日志保留 ANSI 颜色，
-  也可以导出。
-- 终端配色可跟随应用的 Monet 主题、预览在线 iTerm2 配色，或保存自定义方案，分别编辑
-  16 个 ANSI 颜色、背景色和光标色。可下载 Nerd Fonts，并为中日韩文字和符号
-  安排字体回退顺序。
-
-### Android 设备桥接
-
-- Walden 窗口获得焦点时可同步纯文本剪贴板。Linux 会话可使用 Android 音频路由、
-  麦克风和相机，也能向支持的程序传递已授权 USB 设备的文件描述符。
-- 在会话独立的 System D-Bus 上，通过只读的 NetworkManager、BlueZ 和 UPower
-  接口提供 Android 的 Wi-Fi、蓝牙与电池状态。授权 Shizuku 后，免 root 的
-  PRoot 也可读取 CPU 统计。
+- **容器与预设**
+  - SHA-256 校验的发行版下载、tar 导入和接入已有 rootfs
+  - Termux PRoot 与混合模式
+  - Chroot 与实验性免 root 后端（ARM64）
+  - PRoot 二进制更新与导入、QEMU 用户态模拟
+  - 声明式预设与可视化启动动作编辑
+  - 安装进度、恢复与容器重置
+  - 可选安装运行所需的软件包
+  - 容器独立设置、普通与管理终端
+- **Wayland 显示**
+  - 桌面会话与单应用直连
+  - 跟随窗口分辨率、渲染缩放和自定义尺寸
+  - 等比适应、等比填满与原尺寸呈现
+  - 目标刷新率、帧率上限与缓冲设置
+  - 沉浸式全屏、画中画与屏幕开孔避让
+  - FPS、1% low 与帧率曲线叠层，支持调整位置、透明度和模糊
+- **图形与驱动**
+  - PanVK 与 Turnip 驱动目录，按 GPU、ABI 和发行版匹配
+  - 历史发布、驱动导入与 Android 驱动包导出
+  - 会话级只读驱动注入与备用 Vulkan 加载器
+  - Chroot GPU 与 DMA heap 设备白名单
+  - SHM 损伤区域更新、AHB 直出与 Vulkan DMA-BUF 导入
+  - Android FrameTimeline、Mesa FIFO 节奏控制与 SIMD SHM 拷贝
+- **键盘与触控**
+  - ANSI 104 键重映射、实体按键检测与无障碍转发
+  - 直接触控、模拟触屏与触控板
+  - 指针捕获、手写笔与 Android 输入法
+  - 可配置的返回与双返回手势
+  - 浮动侧栏与快捷键栏、贴边吸附和位置记忆
+  - 自定义桌面控制图标
+  - 会话内切换屏幕方向、触控模式和媒体桥接
+- **终端**
+  - 256 色 PTY、双指缩放与 TUI 鼠标输入
+  - 全屏与屏幕开孔避让
+  - Android Canvas 与 OpenGL ES 渲染器
+  - Kitty 键盘与图像协议
+  - 多样式下划线与下划线配色
+  - OSC 8 超链接、OSC 52 剪贴板、OSC 背景色与进度
+  - 可编辑的点按和长按快捷键、可选换行与实体键盘隐藏
+  - 终端与桌面共享或独立的快捷键
+- **外观**
+  - Material 3 Expressive 与 Monet 配色
+  - 导航动画、自适应设置布局与预见性返回
+  - 自定义 ANSI 配色与在线 iTerm2 配色
+  - Nerd Font 下载与中日韩字体回退顺序
+- **Android 设备桥接**
+  - 纯文本剪贴板同步
+  - Android 音频路由、麦克风与相机
+  - USB 授权与文件描述符转发
+  - 独立 System D-Bus 上的只读 NetworkManager、BlueZ 与 UPower
+  - Shizuku 辅助获取 PRoot CPU 统计
+- **诊断与更新**
+  - 工作台就绪检查与失败详情
+  - ANSI 会话日志历史与导出
+  - SHM、AHB、EGL 与 Vulkan 探针和 JSON 配置
+  - 关于页、启动时检查更新、发布说明与 APK 下载
 
 ### 实机截图
 
@@ -78,42 +89,28 @@ Walden 在 Android 上运行 Linux 终端和 Wayland 应用。可以从最小镜
 
 ## 快速开始
 
-1. 从仓库的 Actions 页面找到成功的 **Dev** 构建并
-   下载对应设备架构的调试 APK 或 universal APK，也可参照[开发文档](docs/development.md)自行构建。
-   设备需运行 Android 14 或更新版本。
-2. 在 ARM64 设备上可用「容器 → 客户端预设 → Fedora 45 (Niri)」安装桌面。
-   选择「下载发行版」可安装本机架构的 Shell 环境。
-3. 选中容器后回到工作台。点「Niri」进入桌面，或点「启动终端」进入 Shell。
-   点击就绪状态可以查看每项检查。
+1. 在 Android 14 或更新版本上安装通用 APK 或与设备 ABI 对应的 APK。[最新发布](https://github.com/walden-oss/app/releases/latest)
+2. 在「容器」中选择「下载发行版」安装 Shell 环境，或在 ARM64 设备上用「客户端预设 → Fedora 45 (Niri)」安装桌面。
+3. 选中容器后回到工作台，点「启动终端」或「Niri」。
 
 ## 开发与文档
 
-在装好 Android SDK 和 NDK 的 Linux 主机上运行 `gradle :app:assembleDebug`。
-构建环境和源码路径见[开发文档](docs/development.md)。
+在 Linux 上运行 `gradle :app:assembleDebug`。[开发文档](docs/development.md)
 
-| 文档 | 内容 |
-| --- | --- |
-| [容器与首次启动](docs/containers.md) | 导入、连接、运行方式、重置和删除 |
-| [编写预设](docs/presets.md) | 清单、启动动作与安装恢复 |
-| [显示、图形和输入](docs/display-and-input.md) | Wayland、Mesa、键位映射与帧率测量 |
-| [设备桥接](docs/device-bridges.md) | 音视频、USB、剪贴板和 Android 状态 |
-| [兼容性](docs/compatibility.md) | 实测命令、运行时能力与设备条件 |
-| [实机验证记录](docs/release-audit.md) | 已验证的图形及设备场景 |
+- [容器与首次启动](docs/containers.md)
+- [编写预设](docs/presets.md)
+- [显示、图形与输入](docs/display-and-input.md)
+- [设备桥接](docs/device-bridges.md)
+- [兼容性](docs/compatibility.md)
+- [实机验证记录](docs/release-audit.md)
 
 ## 致谢
 
-- [Termux:X11](https://github.com/termux/termux-x11) 为输入处理和 Android 显示提供了参考。
-- 默认免 root 后端使用 [Termux PRoot](https://github.com/termux/proot)。
-  Linux 会话环境参考 [PRoot-Distro](https://github.com/termux/proot-distro)。
-- [LFDev 的 Mesa for Android Container](https://github.com/lfdevs/mesa-for-android-container)
-  提供驱动管理器可下载的 Mesa 构建。
-- [Piperella](https://github.com/Piperella/Piperella-Wayland-Compositor)
-  为早期 Wayland 架构研究提供了参考。
-- [Shizuku](https://github.com/RikkaApps/Shizuku) 提供可选的 Android 服务访问和服务图标。
-  终端模拟使用 [libvterm](https://www.leonerd.org.uk/code/libvterm/)，页首图片由
-  [Socialify](https://socialify.dev/) 生成。
+- 默认免 root 后端使用 [Termux PRoot](https://github.com/termux/proot)
+- 容器与显示参考 [PRoot-Distro](https://github.com/termux/proot-distro)、[Termux:X11](https://github.com/termux/termux-x11) 和 [Piperella](https://github.com/Piperella/Piperella-Wayland-Compositor)
+- 驱动构建来自 [LFDev 的 Mesa for Android Container](https://github.com/lfdevs/mesa-for-android-container)
+- 终端、Android 服务和页首图片分别使用 [libvterm](https://www.leonerd.org.uk/code/libvterm/)、[Shizuku](https://github.com/RikkaApps/Shizuku) 和 [Socialify](https://socialify.dev/)
 
 ## 许可证
 
-Walden 源码采用 [GPL-2.0-or-later](LICENSE)。打包的依赖和可下载的驱动遵循各自的上游许可证。
-参见[第三方源码](docs/development.md#third-party-sources)。
+Walden 源码采用 [GPL-2.0-or-later](LICENSE)。依赖和驱动遵循各自的上游许可证。[第三方源码](docs/development.md#third-party-sources)

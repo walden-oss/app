@@ -11,65 +11,68 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0--or--later-blue?style=for-the-badge" alt="GPL-2.0-or-later"></a>
 </p>
 
-Walden runs Linux terminals and Wayland apps on Android. You can start with a
-minimal root filesystem, use a desktop preset, or link an existing chroot.
+Walden runs Linux terminals and Wayland apps on Android.
 
-> Named after Thoreau's *Walden*. The project began as a way to run
-> Linux coursework tools on an Android tablet.
+> Named after Thoreau's *Walden*. I built it to run Linux tools for class on an Android tablet and leave my gaming laptop at home.
 
 ## Features
 
-### Containers and presets
-
-- Download a SHA-256-verified rootfs for Fedora, Alpine, Ubuntu, Debian and
-  other distributions, import a local tarball, or link an existing chroot.
-- Run with rootless Termux PRoot or authorized Chroot on ARM64. Compatible managed
-  root filesystems can use either runtime. Set per-container overrides, open separate
-  user and administrator shells, and switch between the built-in and an updated
-  PRoot binary.
-- Use a preset to install packages, write configuration files, and add terminal or
-  Wayland launch buttons to the workspace. Edit actions in the app, inspect failed
-  readiness checks, and reset a managed container from its recipe.
-
-### Wayland and GPU drivers
-
-- Run a full Wayland desktop such as Niri, or launch a single Wayland app directly
-  on an Android surface. Adjust guest resolution, orientation, refresh target,
-  frame cap and buffer settings.
-- Use shared-memory output or pass the same Android Hardware Buffer from a
-  compatible PanVK build to the Android surface. Match Mesa releases to the
-  container's distribution and ABI, import a driver archive, or use the
-  container's existing driver.
-- Use the Debug page to compare SHM, AHB, EGL and Vulkan paths. Inspect frame
-  timings and buffer counts, and export probe profiles as JSON.
-
-### Keyboard, touch and text input
-
-- Remap physical keys on a full ANSI 104-key layout with extra media and system
-  keys. Press a key to select it, then change its output or ignore it. Optional
-  accessibility forwarding can capture additional shortcuts that Android delivers.
-- Switch between direct touch, simulated touchscreen and trackpad modes. Configure
-  pointer capture, scroll direction, stylus behavior and Android Back. Compatible
-  Wayland clients can compose text through the Android IME.
-
-### Terminal and appearance
-
-- Use the embedded 256-color PTY for interactive CLI and TUI apps. It supports
-  mouse reporting, Kitty keyboard sequences, pinch-to-zoom and fullscreen.
-  Programs can set the terminal background and report progress using OSC sequences.
-  Review earlier session logs with their ANSI colors or export them.
-- Follow the app's Monet palette, preview online iTerm2 schemes, or save custom
-  palettes with 16 editable ANSI colors, a background and a cursor color.
-  Download Nerd Fonts and order custom font fallbacks for CJK text and symbols.
-
-### Android device bridges
-
-- Sync plain-text clipboard contents while Walden is focused. Route sound through
-  Android, use a microphone or camera, or pass an authorized USB descriptor to
-  Linux software that accepts it.
-- Expose Android Wi-Fi, Bluetooth and battery state through read-only
-  NetworkManager, BlueZ and UPower interfaces on a private System D-Bus.
-  Optional Shizuku access can provide CPU statistics to rootless PRoot.
+- **Containers and presets**
+  - SHA-256-verified distro downloads, tar import and linked rootfs
+  - Termux PRoot and Hybrid mode
+  - Chroot and experimental rootless runtime (ARM64)
+  - PRoot binary updates and imports, QEMU user mode
+  - Declarative presets and visual launch editor
+  - Install progress, recovery and container reset
+  - Optional runtime package installation
+  - Per-container settings, user and administrator shells
+- **Wayland display**
+  - Desktop sessions and direct single-app launch
+  - Window-matched resolution, render scaling and custom sizes
+  - Fit, Fill and 1:1 presentation
+  - Refresh target, frame cap and buffer controls
+  - Immersive fullscreen, picture-in-picture and cutout avoidance
+  - FPS, 1% low and frame history overlay with adjustable position, opacity and blur
+- **Graphics and drivers**
+  - PanVK and Turnip catalogs with GPU, ABI and distro matching
+  - Release history, driver imports and Android package export
+  - Read-only session driver injection and Vulkan loader fallback
+  - Chroot GPU and DMA heap allowlists
+  - Damage-aware SHM, direct AHB and Vulkan DMA-BUF import
+  - Android FrameTimeline, Mesa FIFO pacing and SIMD SHM copies
+- **Keyboard and touch**
+  - ANSI 104-key remapping, hardware key detection and accessibility forwarding
+  - Direct touch, simulated touchscreen and trackpad
+  - Pointer capture, stylus and Android IME
+  - Configurable Back and double-Back
+  - Floating sidebar and shortcut bar, edge snapping and position memory
+  - Custom desktop controls icon
+  - Live orientation, touch mode and media controls
+- **Terminal**
+  - 256-color PTY, pinch zoom and TUI mouse input
+  - Fullscreen and display cutout avoidance
+  - Android Canvas and OpenGL ES renderers
+  - Kitty keyboard and graphics protocols
+  - Styled and colored underlines
+  - OSC 8 hyperlinks, OSC 52 clipboard, OSC background and progress
+  - Editable tap and hold shortcuts, optional wrapping and hardware-keyboard hiding
+  - Shared or separate terminal and desktop shortcuts
+- **Appearance**
+  - Material 3 Expressive and Monet palettes
+  - Animated navigation, adaptive settings and predictive Back
+  - Custom ANSI palettes and online iTerm2 schemes
+  - Nerd Font downloads and ordered fallback fonts for CJK
+- **Android bridges**
+  - Plain-text clipboard sync
+  - Android audio routes, microphone and camera
+  - USB authorization and descriptor forwarding
+  - Read-only NetworkManager, BlueZ and UPower on private System D-Bus
+  - Shizuku-assisted CPU statistics in PRoot
+- **Diagnostics and updates**
+  - Workbench readiness checks and failure details
+  - ANSI session log history and export
+  - SHM, AHB, EGL and Vulkan probes with JSON profiles
+  - About page, launch-time update check, release notes and APK downloads
 
 ### Screenshots
 
@@ -86,47 +89,28 @@ minimal root filesystem, use a desktop preset, or link an existing chroot.
 
 ## Quickstart
 
-1. Download a debug APK from a successful **Dev** run in the repository’s Actions tab
-   or [build it locally](docs/development.md). Choose the APK for your
-   device or use the universal APK. Walden requires Android 14 or later.
-2. On ARM64, use **Containers → Guest preset → Fedora 45 (Niri)** to install
-   a desktop. Use **Download a distribution** to start with a native shell.
-3. Select the container and return to **Workspace**. Use the preset's **Niri**
-   button for the desktop, or **Open terminal** for a shell. Tap the readiness
-   badge to see what was checked.
+1. On Android 14 or later, install the universal APK or the APK for your device's ABI. [Latest release](https://github.com/walden-oss/app/releases/latest)
+2. In **Containers**, choose **Download a distribution** for a shell or **Guest preset → Fedora 45 (Niri)** for a desktop on ARM64.
+3. Select the container and return to the workbench. Tap **Open terminal** or **Niri**.
 
 ## Development and docs
 
-Build with `gradle :app:assembleDebug` on a Linux host with the Android SDK
-and NDK. The [development guide](docs/development.md) lists the pinned versions
-and explains where to work on the runtime, Wayland host and Android bridges.
+Build on Linux with `gradle :app:assembleDebug`. [Development guide](docs/development.md)
 
-| Guide | Covers |
-| --- | --- |
-| [Containers and first run](docs/containers.md) | Importing, linking, runtime selection, reset and removal |
-| [Writing a preset](docs/presets.md) | Manifest fields, launch actions and installation recovery |
-| [Display, graphics and input](docs/display-and-input.md) | Wayland, Mesa, keyboard mapping and render measurements |
-| [Device bridges](docs/device-bridges.md) | Audio, camera, USB, clipboard and Android status |
-| [Compatibility](docs/compatibility.md) | Verified commands, runtime capabilities and device constraints |
-| [Test history](docs/release-audit.md) | Earlier device measurements and integration checks |
+- [Containers and first run](docs/containers.md)
+- [Writing a preset](docs/presets.md)
+- [Display, graphics and input](docs/display-and-input.md)
+- [Device bridges](docs/device-bridges.md)
+- [Compatibility](docs/compatibility.md)
+- [Device test history](docs/release-audit.md)
 
 ## Credits
 
-- [Termux:X11](https://github.com/termux/termux-x11) for input handling and
-  Android display ideas.
-- The default rootless backend comes from [Termux PRoot](https://github.com/termux/proot).
-  [PRoot-Distro](https://github.com/termux/proot-distro) is the reference for
-  the Linux session environment.
-- [LFDev's Mesa for Android Container](https://github.com/lfdevs/mesa-for-android-container)
-  for Mesa builds that Walden's driver manager can install.
-- [Piperella](https://github.com/Piperella/Piperella-Wayland-Compositor) for
-  early Wayland architecture research.
-- [Shizuku](https://github.com/RikkaApps/Shizuku) for optional Android service
-  access and its service icon. [libvterm](https://www.leonerd.org.uk/code/libvterm/)
-  provides terminal emulation. [Socialify](https://socialify.dev/) generated the header.
+- Default rootless backend from [Termux PRoot](https://github.com/termux/proot)
+- Runtime and display references from [PRoot-Distro](https://github.com/termux/proot-distro), [Termux:X11](https://github.com/termux/termux-x11) and [Piperella](https://github.com/Piperella/Piperella-Wayland-Compositor)
+- Driver builds from [LFDev's Mesa for Android Container](https://github.com/lfdevs/mesa-for-android-container)
+- Terminal, Android services and banner from [libvterm](https://www.leonerd.org.uk/code/libvterm/), [Shizuku](https://github.com/RikkaApps/Shizuku) and [Socialify](https://socialify.dev/)
 
 ## License
 
-Walden's source code is available under the [GPL-2.0-or-later](LICENSE). Bundled
-dependencies and downloadable driver builds retain their upstream licenses.
-See [third-party sources](docs/development.md#third-party-sources).
+Walden source uses the [GPL-2.0-or-later](LICENSE). Dependencies and drivers retain their upstream licenses. [Third-party sources](docs/development.md#third-party-sources)

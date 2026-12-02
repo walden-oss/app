@@ -5,7 +5,6 @@ import com.w57736e.walden.tr
 
 import android.view.MotionEvent
 import android.view.InputDevice
-import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.KeyEvent
@@ -18,7 +17,6 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
-import androidx.annotation.Keep
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.background
@@ -57,44 +55,6 @@ import com.w57736e.walden.input.PointerGestures
 import com.w57736e.walden.model.TerminalChord
 import com.w57736e.walden.model.TerminalModifier
 import kotlin.concurrent.thread
-
-private class DesktopSurface(private val onFirstFrame: () -> Unit,
-    private val onStats: (FrameStatistics) -> Unit = {}, private val onReady: () -> Unit) {
-    init { System.loadLibrary("walden") }
-    @Keep fun ready() = onReady()
-    @Keep fun firstFrame() = onFirstFrame()
-    @Keep fun frameStats(fps: Float, low: Float, shm: Int, ahb: Int, superseded: Int, cost: Float, width: Int, height: Int) =
-        onStats(FrameStatistics(fps, low, shm, ahb, superseded, cost, width, height, null))
-    private val frameHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
-
-    @Keep fun requestVsync(sequence: Long) {
-        frameHandler.post {
-            android.view.Choreographer.getInstance().postVsyncCallback { frame ->
-                val timeline = frame.preferredFrameTimeline
-                vsync(sequence, frame.frameTimeNanos, timeline.vsyncId, timeline.deadlineNanos)
-            }
-        }
-    }
-
-    private external fun vsync(sequence: Long, frameTime: Long, vsyncId: Long, deadline: Long)
-    external fun run(surface: Surface?, socket: String, ahb: String, width: Int, height: Int, viewWidth: Int, viewHeight: Int, hz: Int,
-        cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int, guestUid: Int, graphicsOptions: Int): String
-    external fun updateOutput(surface: Surface?, width: Int, height: Int, viewWidth: Int, viewHeight: Int)
-    external fun event(type: Int, action: Int, code: Int, x: Double, y: Double)
-    external fun editText(utf8: ByteArray, preedit: Boolean): Boolean
-    external fun collectFrameStats(enabled: Boolean, trackLow: Boolean)
-
-    companion object {
-        const val STOP = 0
-        const val KEY = 1
-        const val POINTER = 2
-        const val BUTTON = 3
-        const val TOUCH = 4
-        const val AXIS = 5
-        const val CANCEL = 6
-        const val AXIS_STOP = 7
-    }
-}
 
 internal class DesktopInputPort {
     var send: ((Int, Int) -> Unit)? = null

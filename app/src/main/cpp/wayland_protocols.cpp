@@ -10,10 +10,8 @@ namespace {
 void destroy(wl_client*, wl_resource* resource) { wl_resource_destroy(resource); }
 void no_request(wl_client*, wl_resource*) {}
 void no_region(wl_client*, wl_resource*, int32_t, int32_t, int32_t, int32_t) {}
-void no_string(wl_client*, wl_resource*, const char*) {}
 void no_size(wl_client*, wl_resource*, int32_t, int32_t) {}
 void no_surface(wl_client*, wl_resource*, wl_resource*) {}
-void no_serial(wl_client*, wl_resource*, uint32_t) {}
 
 }
 
@@ -30,12 +28,14 @@ void finish_callbacks(wl_list& list, bool send) {
     }
 }
 Surface::~Surface() {
+    host->remove_window(*this);
     host->forget(*this);
     finish_callbacks(pending_callbacks, false);
     finish_callbacks(active_callbacks, false);
     if (shell) wl_resource_set_user_data(shell, nullptr);
     if (toplevel) wl_resource_set_user_data(toplevel, nullptr);
     if (subsurface) wl_resource_set_user_data(subsurface, nullptr);
+    if (popup) wl_resource_set_user_data(popup, nullptr);
 }
 Surface* surface_of(wl_resource* resource) {
     return static_cast<Surface*>(wl_resource_get_user_data(resource));
@@ -72,7 +72,7 @@ const struct wl_surface_interface surface_methods = {
     .set_buffer_scale = [](wl_client*, wl_resource* r, int32_t scale) {
         auto* surface = surface_of(r);
         if (surface->bufferScale != scale) surface->pendingDamage.full = true;
-        surface->bufferScale = scale;
+        surface->bufferScale = std::max(1, scale);
     },
     .damage_buffer = [](wl_client*, wl_resource* r, int32_t x, int32_t y, int32_t w, int32_t h) {
         surface_of(r)->pendingDamage.add(x, y, w, h);
@@ -99,7 +99,14 @@ const struct wl_compositor_interface compositor_methods = {
 };
 
 const struct wl_subsurface_interface subsurface_methods = {
-    destroy, no_size, no_surface, no_surface, no_request, no_request
+    destroy, [](wl_client*, wl_resource* r, int x, int y) {
+        auto* s = surface_of(r);
+        if (s && s->window) {
+            s->window->x = x;
+            s->window->y = y;
+            if (s->window->published) s->host->publish_window(*s);
+        }
+    }, no_surface, no_surface, no_request, no_request
 };
 
 const struct wl_subcompositor_interface subcompositor_methods = {
@@ -117,69 +124,15 @@ const struct wl_subcompositor_interface subcompositor_methods = {
         if (!role) { wl_client_post_no_memory(client); return; }
         surface->parent.set(parent);
         surface->subsurface = role;
+        surface->host->create_window(*surface);
         wl_resource_set_implementation(role, &subsurface_methods, surface, [](wl_resource* r) {
             if (auto* surface = surface_of(r)) {
+                surface->host->remove_window(*surface);
                 surface->subsurface = nullptr;
                 surface->parent.set(nullptr);
             }
         });
     }
-};
-
-void adjust_fullscreen(wl_client*, wl_resource* r, wl_resource*) {
-    if (auto* surface = surface_of(r); surface && surface->configure)
-        surface->host->configure(*surface);
-}
-void adjust_toplevel(wl_client* client, wl_resource* r) { adjust_fullscreen(client, r, nullptr); }
-const struct xdg_toplevel_interface toplevel_methods = {
-    destroy, no_surface, no_string, no_string,
-    [](wl_client*, wl_resource*, wl_resource*, uint32_t, int32_t, int32_t) {},
-    [](wl_client*, wl_resource*, wl_resource*, uint32_t) {},
-    [](wl_client*, wl_resource*, wl_resource*, uint32_t, uint32_t) {},
-    no_size, no_size, adjust_toplevel, adjust_toplevel, adjust_fullscreen, adjust_toplevel, no_request
-};
-
-const struct xdg_surface_interface shell_methods = {
-    destroy,
-    [](wl_client* client, wl_resource* parent, uint32_t id) {
-        auto* surface = surface_of(parent);
-        if (!surface || surface->toplevel) {
-            wl_resource_post_error(parent, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "Surface already has a role");
-            return;
-        }
-        auto* r = wl_resource_create(client, &xdg_toplevel_interface, 1, id);
-        if (!r) { wl_client_post_no_memory(client); return; }
-        surface->toplevel = r;
-        wl_resource_set_implementation(r, &toplevel_methods, surface, [](wl_resource* resource) {
-            if (auto* s = surface_of(resource)) s->toplevel = nullptr;
-        });
-    },
-    [](wl_client*, wl_resource* parent, uint32_t, wl_resource*, wl_resource*) {
-        wl_resource_post_error(parent, XDG_SURFACE_ERROR_NOT_CONSTRUCTED, "Use the guest compositor for popup windows");
-    },
-    no_region,
-    [](wl_client*, wl_resource* r, uint32_t serial) {
-        if (auto* surface = surface_of(r); surface && surface->configure == serial) surface->acknowledged = true;
-    }
-};
-
-const struct xdg_wm_base_interface wm_methods = {
-    destroy,
-    [](wl_client*, wl_resource* r, uint32_t) { wl_resource_post_error(r, XDG_WM_BASE_ERROR_INVALID_POSITIONER, "Popups unavailable"); },
-    [](wl_client* client, wl_resource* parent, uint32_t id, wl_resource* target) {
-        auto* s = surface_of(target);
-        if (!s || s->shell || s->subsurface) {
-            wl_resource_post_error(parent, XDG_WM_BASE_ERROR_ROLE, "Surface already has a shell");
-            return;
-        }
-        auto* r = wl_resource_create(client, &xdg_surface_interface, 1, id);
-        if (!r) { wl_client_post_no_memory(client); return; }
-        s->shell = r;
-        wl_resource_set_implementation(r, &shell_methods, s, [](wl_resource* resource) {
-            if (auto* surface = surface_of(resource)) surface->shell = nullptr;
-        });
-    },
-    no_serial
 };
 
 const struct wl_pointer_interface pointer_methods = {
@@ -317,10 +270,17 @@ void Host::forget(Surface& surface) {
 }
 
 void Host::configure(Surface& surface) {
-    if (!surface.toplevel || !surface.shell) return;
+    if (!surface.shell) return;
+    if (surface.popup && surface.window) {
+        auto& w = *surface.window;
+        xdg_popup_send_configure(surface.popup, w.x, w.y, w.width, w.height);
+    } else if (surface.toplevel) {
     uint32_t values[] = {XDG_TOPLEVEL_STATE_ACTIVATED, XDG_TOPLEVEL_STATE_FULLSCREEN};
     wl_array states{(fullscreen ? 2 : 1) * sizeof(uint32_t), sizeof(values), values};
-    xdg_toplevel_send_configure(surface.toplevel, width, height, &states);
+    const auto* w = surface.window.get();
+    xdg_toplevel_send_configure(surface.toplevel, w && w->width ? w->width : width,
+        w && w->height ? w->height : height, &states);
+    } else return;
     surface.configure = serial();
     xdg_surface_send_configure(surface.shell, surface.configure);
 }
@@ -342,9 +302,7 @@ bool registerProtocols(Host& host) {
         bind(client, data, v, id, wl_compositor_interface, compositor_methods);
     }) && wl_global_create(host.display, &wl_subcompositor_interface, 1, &host, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
         bind(client, data, v, id, wl_subcompositor_interface, subcompositor_methods);
-    }) && wl_global_create(host.display, &xdg_wm_base_interface, 1, &host, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
-        bind(client, data, v, id, xdg_wm_base_interface, wm_methods);
-    }) && wl_global_create(host.display, &zwp_text_input_manager_v3_interface, 1, &host, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
+    }) && wl_global_create(host.display, &xdg_wm_base_interface, 3, &host, bind_shell) && wl_global_create(host.display, &zwp_text_input_manager_v3_interface, 1, &host, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
         bind(client, data, v, id, zwp_text_input_manager_v3_interface, text_manager_methods);
     }) && wl_global_create(host.display, &wl_seat_interface, 5, &host, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
         auto* r = wl_resource_create(client, &wl_seat_interface, v, id);

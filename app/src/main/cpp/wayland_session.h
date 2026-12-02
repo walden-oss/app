@@ -11,6 +11,7 @@
 #include <deque>
 #include <future>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -28,7 +29,7 @@ inline uint32_t timestamp(Clock::time_point now = Clock::now()) {
 }
 
 struct Input {
-    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text, Output, Telemetry, Vsync } type;
+    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text, Output, Telemetry, Vsync, Focus, Close } type;
     int action;
     int code;
     double x;
@@ -37,6 +38,7 @@ struct Input {
     std::shared_ptr<ANativeWindow> window{};
     std::shared_ptr<std::promise<void>> detached{};
     int64_t sequence = 0, frame_time = 0, vsync_id = 0, deadline = 0;
+    int window_id = 0;
 };
 
 class Host;
@@ -69,12 +71,24 @@ struct BufferRef {
     }
 };
 
+struct Window {
+    int id, x = 0, y = 0, width = 0, height = 0;
+    int geometry_x = 0, geometry_y = 0;
+    bool published = false;
+    std::string title, app_id;
+    WaylandShmOutput target;
+    std::shared_ptr<WaylandLayer> layer;
+    explicit Window(int handle) : id(handle) {}
+};
+
 struct Surface {
     Host* host;
     wl_resource* resource;
     wl_resource* shell = nullptr;
     wl_resource* toplevel = nullptr;
     wl_resource* subsurface = nullptr;
+    wl_resource* popup = nullptr;
+    std::unique_ptr<Window> window;
     BufferRef parent;
     BufferRef pending, ready;
     bool attached = false;
@@ -124,6 +138,9 @@ public:
     std::vector<TextInput*> editors;
     std::atomic_bool accepts_text = false;
     Surface* shown = nullptr;
+    std::map<int, Surface*> windows;
+    int next_window = 0;
+    jmethodID window_changed = nullptr;
     std::set<uint32_t> keys;
     std::set<int> touches;
     double cursor_x = 0, cursor_y = 0;
@@ -163,6 +180,12 @@ public:
 
     bool start(int listener);
     void configure(Surface& surface);
+    void focus(Surface* surface);
+    void create_window(Surface& surface);
+    void publish_window(Surface& surface);
+    void remove_window(Surface& surface);
+    void window_output(Surface& surface, Input& output);
+    void render(Surface& surface, WaylandShmOutput& output, int64_t timeline);
     void commit(Surface& surface);
     void forget(Surface& surface);
     void frame(int64_t timeline = 0);
@@ -175,7 +198,8 @@ public:
     void enqueue(Input input) {
         std::lock_guard lock(mutex);
         const bool notify = events.empty();
-        if (!notify && input.type == Input::Pointer && events.back().type == Input::Pointer)
+        if (!notify && input.type == Input::Pointer && events.back().type == Input::Pointer &&
+            input.window_id == events.back().window_id)
             events.back() = std::move(input);
         else events.push_back(std::move(input));
         if (notify) {
@@ -208,7 +232,7 @@ public:
         const wl_interface& interface, const void* methods, Input::Type kind);
     void schedule() {
         if (frame_scheduled) return;
-        if (request_vsync && target.window) {
+        if (request_vsync && (target.window || window_changed)) {
             frame_scheduled = wl_event_source_timer_update(frame_source, 100) == 0;
             if (frame_scheduled) {
                 callback_env->CallVoidMethod(callback_view, request_vsync, static_cast<jlong>(++frame_sequence));
@@ -223,6 +247,8 @@ private:
     std::chrono::nanoseconds frame_interval;
 };
 
+Surface* surface_of(wl_resource* resource);
+void bind_shell(wl_client* client, void* data, uint32_t version, uint32_t id);
 bool registerProtocols(Host& host);
 void finish_callbacks(wl_list& callbacks, bool send);
 }

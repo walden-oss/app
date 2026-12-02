@@ -14,7 +14,7 @@ enum GraphicsOption { AndroidTimeline = 1, FastShm = 2, VulkanDmaBufOutput = 4, 
 }
 
 void Host::commit(Surface& surface) {
-    if (surface.toplevel && !surface.configure) configure(surface);
+    if ((surface.toplevel || surface.popup) && !surface.configure) configure(surface);
     wl_list_insert_list(surface.active_callbacks.prev, &surface.pending_callbacks);
     wl_list_init(&surface.pending_callbacks);
     if (surface.bufferScale == 1 && surface.bufferTransform == WL_OUTPUT_TRANSFORM_NORMAL)
@@ -32,7 +32,29 @@ void Host::commit(Surface& surface) {
             if (telemetry) telemetry->supersede();
             surface.ready.release();
         }
-        if (surface.pending.resource && surface.toplevel && surface.acknowledged) {
+        if (window_changed && (surface.toplevel || surface.popup || surface.subsurface)) {
+            if (surface.pending.resource && (surface.acknowledged || surface.subsurface)) {
+                create_window(surface);
+                auto& win = *surface.window;
+                if (surface.subsurface) {
+                    if (auto* buffer = wl_shm_buffer_get(surface.pending.resource)) {
+                        int w = wl_shm_buffer_get_width(buffer) / surface.bufferScale;
+                        int h = wl_shm_buffer_get_height(buffer) / surface.bufferScale;
+                        if (win.width != w || win.height != h) {
+                            win.width = w;
+                            win.height = h;
+                            publish_window(surface);
+                        }
+                    }
+                }
+                if (!win.published) publish_window(surface);
+                surface.ready.set(surface.pending.resource);
+            } else if (!surface.pending.resource) {
+                remove_window(surface);
+                surface.acknowledged = false;
+                surface.configure = 0;
+            } else surface.pending.release();
+        } else if (surface.pending.resource && surface.toplevel && surface.acknowledged) {
             if (!shown) {
                 shown = &surface;
                 for (auto* r : outputs) if (owns(r)) wl_surface_send_enter(surface.resource, r);
@@ -45,28 +67,43 @@ void Host::commit(Surface& surface) {
         } else surface.pending.release();
         surface.pending.set(nullptr);
     }
-    if (shown == &surface) schedule();
+    if (shown == &surface || surface.window) schedule();
     else finish_callbacks(surface.active_callbacks, true);
 }
 
 void Host::frame(int64_t timeline) {
     frame_scheduled = false;
     if (request_vsync) ++frame_sequence;
-    if (!shown) return;
-    if (auto* resource = shown->ready.resource) {
+    if (window_changed) {
+        for (auto [id, surface] : windows) {
+            auto& output = surface->window->target;
+            if (output.window) render(*surface, output, timeline);
+        }
+    } else if (shown) render(*shown, target, timeline);
+    if (submitted && first_frame) {
+        callback_env->CallVoidMethod(callback_view, first_frame);
+        first_frame = nullptr;
+    }
+    const auto now = Clock::now();
+    next_frame = std::max(next_frame + frame_interval, now);
+    wl_display_flush_clients(display);
+}
+
+void Host::render(Surface& surface, WaylandShmOutput& output, int64_t timeline) {
+    if (auto* resource = surface.ready.resource) {
         const bool measure = stats_seconds > 0 || telemetry;
         const auto started = measure ? Clock::now() : Clock::time_point{};
         const auto previous_submissions = submitted;
         bool hardware_buffer = false;
         if (auto* buffer = wl_shm_buffer_get(resource)) {
-            if (target.present(buffer, shown->readyDamage) || headless) {
+            if (output.present(buffer, surface.readyDamage) || headless) {
                 ++submitted;
                 if (stats_seconds > 0) ++interval_shm;
             }
-            shown->ready.release();
+            surface.ready.release();
         } else {
-            target.invalidate();
-            const auto result = ahb ? ahb->present(resource, timeline) : AhbPresentation::Rejected;
+            output.invalidate();
+            const auto result = ahb ? ahb->present(resource, timeline, surface.window ? surface.window->layer : nullptr) : AhbPresentation::Rejected;
             if (result != AhbPresentation::Rejected) {
                 ++submitted;
                 if (stats_seconds > 0) {
@@ -74,10 +111,10 @@ void Host::frame(int64_t timeline) {
                     else ++interval_ahb;
                 }
                 hardware_buffer = true;
-                shown->ready.set(nullptr);
-            } else shown->ready.release();
+                surface.ready.set(nullptr);
+            } else surface.ready.release();
         }
-        shown->readyDamage = {};
+        surface.readyDamage = {};
         if (measure) {
             const auto finished = Clock::now();
             const auto cost = std::chrono::duration<double, std::milli>(finished - started).count();
@@ -85,14 +122,7 @@ void Host::frame(int64_t timeline) {
             if (telemetry && submitted != previous_submissions) telemetry->record(finished, hardware_buffer, cost);
         }
     }
-    if (submitted && first_frame) {
-        callback_env->CallVoidMethod(callback_view, first_frame);
-        first_frame = nullptr;
-    }
-    finish_callbacks(shown->active_callbacks, true);
-    const auto now = Clock::now();
-    next_frame = std::max(next_frame + frame_interval, now);
-    wl_display_flush_clients(display);
+    finish_callbacks(surface.active_callbacks, true);
 }
 
 void Host::stats() {
@@ -182,8 +212,12 @@ bool Host::start(int listener) {
 }
 
 std::mutex active_mutex;
-Host* active = nullptr;
-jobject active_owner = nullptr;
+std::vector<Host*> hosts;
+
+Host* owner(JNIEnv* env, jobject self) {
+    for (auto* host : hosts) if (env->IsSameObject(self, host->callback_view)) return host;
+    return nullptr;
+}
 }
 
 using namespace walden::wayland;
@@ -192,7 +226,7 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jobject surface, jstring socket_path,
     jstring ahb_path, jint width, jint height, jint view_width, jint view_height, jint hz, jint cap, jint buffers,
     jboolean acquire, jboolean fullscreen,
-    jstring keymap, jint stats_seconds, jint guest_uid, jint graphics_options)
+    jstring keymap, jint stats_seconds, jint guest_uid, jint graphics_options, jboolean windowed)
 {
     auto* source = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
     auto window = source ? std::shared_ptr<ANativeWindow>(source, ANativeWindow_release) : nullptr;
@@ -215,7 +249,7 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
         return env->NewStringUTF("无法创建 Wayland 套接字");
     }
     Host host(width, height, hz, cap, fullscreen, std::move(text), stats_seconds);
-    host.headless = !surface;
+    host.headless = !surface && !windowed;
     host.target.vectorized = graphics_options & FastShm;
     host.target_width = view_width;
     host.target_height = view_height;
@@ -229,7 +263,7 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
     if (!pool_path) return nullptr;
     std::string pool_socket = pool_path;
     env->ReleaseStringUTFChars(ahb_path, pool_path);
-    if (!pool_socket.empty() || (surface && (graphics_options & VulkanDmaBufOutput))) {
+    if (!pool_socket.empty() || ((surface || windowed) && (graphics_options & VulkanDmaBufOutput))) {
         host.ahb = std::make_unique<WaylandAhb>(host.display, window.get(), view_width, view_height,
             buffers, acquire, guest_uid);
         if (!host.ahb->start(pool_socket, graphics_options & VulkanDmaBufOutput, graphics_options & ImplicitLinearDmaBuf)) {
@@ -240,10 +274,9 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
     }
     {
         std::lock_guard lock(active_mutex);
-        if (active) return env->NewStringUTF("已有 Wayland 会话");
-        active_owner = env->NewGlobalRef(self);
-        if (!active_owner) return nullptr;
-        active = &host;
+        host.callback_view = env->NewGlobalRef(self);
+        if (!host.callback_view) return nullptr;
+        hosts.push_back(&host);
     }
     auto ready = env->GetMethodID(env->GetObjectClass(self), "ready", "()V");
     if (ready) {
@@ -251,20 +284,23 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
         if (!host.first_frame && env->ExceptionCheck()) env->ExceptionClear();
         if (surface) host.frame_stats = env->GetMethodID(env->GetObjectClass(self), "frameStats", "(FFIIIFII)V");
         if (!host.frame_stats && env->ExceptionCheck()) env->ExceptionClear();
-        if (surface && (graphics_options & AndroidTimeline)) {
+        if ((surface || windowed) && (graphics_options & AndroidTimeline)) {
             host.request_vsync = env->GetMethodID(env->GetObjectClass(self), "requestVsync", "(J)V");
             if (!host.request_vsync && env->ExceptionCheck()) env->ExceptionClear();
         }
         host.callback_env = env;
-        host.callback_view = self;
+        if (windowed) host.window_changed = env->GetMethodID(env->GetObjectClass(self), "windowChanged", "(IIIIIIZ[B[B)V");
     }
     if (ready) env->CallVoidMethod(self, ready);
     if (!env->ExceptionCheck()) wl_display_run(host.display);
     {
         std::lock_guard lock(active_mutex);
-        active = nullptr;
-        env->DeleteGlobalRef(active_owner);
-        active_owner = nullptr;
+        std::erase(hosts, &host);
+        std::lock_guard queue(host.mutex);
+        for (auto& event : host.events) if (event.detached) event.detached->set_value();
+        host.window_changed = nullptr;
+        env->DeleteGlobalRef(host.callback_view);
+        host.callback_view = nullptr;
     }
     return env->NewStringUTF(("Wayland 已关闭，" + std::to_string(host.submitted) + " 个已提交帧").c_str());
 }
@@ -273,7 +309,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_w57736e_walden_display_DesktopSurface_vsync(JNIEnv* env, jobject self, jlong sequence, jlong frame_time,
     jlong vsync_id, jlong deadline) {
     std::lock_guard lock(active_mutex);
-    if (active && env->IsSameObject(self, active_owner)) {
+    if (auto* active = owner(env, self)) {
         Input tick{Input::Vsync, 0, 0, 0, 0};
         tick.sequence = sequence;
         tick.frame_time = frame_time;
@@ -287,25 +323,28 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_w57736e_walden_display_DesktopSurface_collectFrameStats(JNIEnv* env, jobject self,
     jboolean enabled, jboolean track_low) {
     std::lock_guard lock(active_mutex);
-    if (active && env->IsSameObject(self, active_owner))
+    if (auto* active = owner(env, self))
         active->enqueue({Input::Telemetry, enabled ? 1 : 0, track_low ? 1 : 0, 0, 0});
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_w57736e_walden_display_DesktopSurface_updateOutput(JNIEnv* env, jobject self, jobject surface,
-    jint width, jint height, jint view_width, jint view_height)
+    jint width, jint height, jint view_width, jint view_height, jint id)
 {
     std::future<void> cleared;
     {
         std::lock_guard lock(active_mutex);
-        if (!active || !env->IsSameObject(self, active_owner)) return;
+        auto* active = owner(env, self);
+        if (!active) return;
         auto* source = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
         if (surface && !source) return;
         auto window = source ? std::shared_ptr<ANativeWindow>(source, ANativeWindow_release) : nullptr;
         auto detached = surface ? nullptr : std::make_shared<std::promise<void>>();
         if (detached) cleared = detached->get_future();
-        active->enqueue({Input::Output, width, height, static_cast<double>(view_width),
-            static_cast<double>(view_height), {}, std::move(window), std::move(detached)});
+        Input output{Input::Output, width, height, static_cast<double>(view_width),
+            static_cast<double>(view_height), {}, std::move(window), std::move(detached)};
+        output.window_id = id;
+        active->enqueue(std::move(output));
     }
     // SurfaceHolder requires the render thread to stop using the old Surface before returning.
     if (cleared.valid()) cleared.wait();
@@ -313,22 +352,29 @@ Java_com_w57736e_walden_display_DesktopSurface_updateOutput(JNIEnv* env, jobject
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_w57736e_walden_display_DesktopSurface_event(JNIEnv* env, jobject self, jint type, jint action, jint code,
-    jdouble x, jdouble y)
+    jdouble x, jdouble y, jint id)
 {
     std::lock_guard lock(active_mutex);
-    if (active && env->IsSameObject(self, active_owner) && type >= Input::Stop && type <= Input::AxisStop)
-        active->enqueue({static_cast<Input::Type>(type), action, code, x, y});
+    if (auto* active = owner(env, self); active && ((type >= Input::Stop && type <= Input::AxisStop) ||
+        type == Input::Focus || type == Input::Close)) {
+        Input event{static_cast<Input::Type>(type), action, code, x, y};
+        event.window_id = id;
+        active->enqueue(std::move(event));
+    }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_w57736e_walden_display_DesktopSurface_editText(JNIEnv* env, jobject self, jbyteArray utf8, jboolean preedit) {
+Java_com_w57736e_walden_display_DesktopSurface_editText(JNIEnv* env, jobject self, jbyteArray utf8, jboolean preedit, jint id) {
     std::lock_guard lock(active_mutex);
-    if (!active || !env->IsSameObject(self, active_owner) || !active->accepts_text) return JNI_FALSE;
+    auto* active = owner(env, self);
+    if (!active || !active->accepts_text) return JNI_FALSE;
     const auto length = env->GetArrayLength(utf8);
     if (length > 16384) return JNI_FALSE;
     std::string text(static_cast<size_t>(length), '\0');
     env->GetByteArrayRegion(utf8, 0, length, reinterpret_cast<jbyte*>(text.data()));
     if (text.find('\0') != std::string::npos) return JNI_FALSE;
-    active->enqueue({Input::Text, preedit ? 1 : 0, 0, 0, 0, std::move(text)});
+    Input event{Input::Text, preedit ? 1 : 0, 0, 0, 0, std::move(text)};
+    event.window_id = id;
+    active->enqueue(std::move(event));
     return JNI_TRUE;
 }

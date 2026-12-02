@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wayland_session.h"
 #include "text-input-v3-server.h"
+#include "xdg-shell-server.h"
 
 namespace walden::wayland {
 void Host::input(Input event) {
@@ -21,6 +22,31 @@ void Host::input(Input event) {
         const auto deadline = Clock::time_point(std::chrono::nanoseconds(event.deadline));
         frame(Clock::now() < deadline ? event.vsync_id : 0);
         return;
+    }
+    if (event.window_id) {
+        auto it = windows.find(event.window_id);
+        if (it == windows.end()) {
+            if (event.detached) event.detached->set_value();
+            return;
+        }
+        auto* s = it->second;
+        if (event.type == Input::Output) {
+            window_output(*s, event);
+            if (event.detached) event.detached->set_value();
+            return;
+        }
+        if (event.type == Input::Close) {
+            if (s->popup) xdg_popup_send_popup_done(s->popup);
+            else if (s->toplevel) xdg_toplevel_send_close(s->toplevel);
+            return;
+        }
+        if (event.type == Input::Focus) {
+            if (event.action) focus(s);
+            else if (s == shown) focus(nullptr);
+            return;
+        }
+        if (event.type == Input::Cancel && shown != s) return;
+        focus(s);
     }
     if (event.type == Input::Output) {
         change_output(event);

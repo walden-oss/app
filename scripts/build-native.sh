@@ -37,7 +37,8 @@ native="$repo/app/src/main/cpp/rootless"
 if [[ $abi == arm64-v8a ]]; then
     "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -pie -Wl,-z,relro,-z,now \
         "-DWORKSPACE_PACKAGE_ID=\"$app_package\"" \
-        "$repo/app/src/main/cpp/isolate.c" "$repo/app/src/main/cpp/shm_bridge.c" \
+        "$repo/app/src/main/cpp/isolate.c" "$repo/app/src/main/cpp/isolate_mounts.c" \
+        "$repo/app/src/main/cpp/isolate_policy.c" "$repo/app/src/main/cpp/isolate_rootfs.c" "$repo/app/src/main/cpp/shm_bridge.c" \
         "$repo/app/src/main/cpp/proc_view.c" -o "$out/libwalden_isolate.so"
     "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -ffreestanding -fno-stack-protector -nostdlib \
         "$repo/app/src/main/cpp/guest_exe.c" -o "$out/libwalden_guest_exe.so"
@@ -154,7 +155,7 @@ cpp="$repo/app/src/main/cpp"
 "$cxx" -std=c++20 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ \
     -I"$wayland/src" -I"$stage" -I"$vterm/include" \
     "$cpp/display.cpp" "$cpp/vulkan_display.cpp" "$cpp/vulkan_ahb.cpp" "$cpp/vulkan_dmabuf.cpp" "$cpp/terminal_screen.cpp" "$cpp/terminal_graphics.cpp" "$cpp/terminal_renderer.cpp" \
-    "$cpp/wayland_host.cpp" "$cpp/wayland_shm.cpp" "$cpp/wayland_ahb.cpp" "$cpp/wayland_memory.cpp" \
+    "$cpp/wayland_host.cpp" "$cpp/wayland_protocols.cpp" "$cpp/wayland_input.cpp" "$cpp/wayland_shm.cpp" "$cpp/wayland_ahb.cpp" "$cpp/wayland_memory.cpp" \
     "$stage/xdg-shell.o" "$stage/text-input-v3.o" "$stage/linux-dmabuf.o" "$stage"/libvterm-*.o \
     -L"$out" -lwayland-server -landroid -lnativewindow -ljnigraphics -lz -lEGL -lGLESv3 -lvulkan -ldl -llog \
     -Wl,-rpath,'$ORIGIN' -Wl,-soname,libwalden.so -o "$out/libwalden.so"

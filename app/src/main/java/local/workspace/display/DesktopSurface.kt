@@ -55,8 +55,20 @@ private class DesktopSurface(private val onFirstFrame: () -> Unit,
     @Keep fun firstFrame() = onFirstFrame()
     @Keep fun frameStats(fps: Float, low: Float, shm: Int, ahb: Int, superseded: Int, cost: Float, width: Int, height: Int) =
         onStats(FrameStatistics(fps, low, shm, ahb, superseded, cost, width, height, null))
+    private val frameHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    @Keep fun requestVsync(sequence: Long) {
+        frameHandler.post {
+            android.view.Choreographer.getInstance().postVsyncCallback { frame ->
+                val timeline = frame.preferredFrameTimeline
+                vsync(sequence, frame.frameTimeNanos, timeline.vsyncId, timeline.deadlineNanos)
+            }
+        }
+    }
+
+    private external fun vsync(sequence: Long, frameTime: Long, vsyncId: Long, deadline: Long)
     external fun run(surface: Surface?, socket: String, ahb: String, width: Int, height: Int, viewWidth: Int, viewHeight: Int, hz: Int,
-        cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int, guestUid: Int): String
+        cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int, guestUid: Int, graphicsOptions: Int): String
     external fun updateOutput(surface: Surface?, width: Int, height: Int, viewWidth: Int, viewHeight: Int)
     external fun event(type: Int, action: Int, code: Int, x: Double, y: Double)
     external fun editText(utf8: ByteArray, preedit: Boolean): Boolean
@@ -145,7 +157,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             val (width, height) = guestSize
             thread(name = "workspace-headless") {
                 val result = host.run(null, session.socket.path, "", width, height, 0, 0, settings.refreshHz,
-                    settings.frameCapHz, settings.buffers, false, true, session.keymap, settings.statisticsSeconds, session.guestUid)
+                    settings.frameCapHz, settings.buffers, false, true, session.keymap, settings.statisticsSeconds, session.guestUid, 0)
                 view.post { if (!stopped.get()) onEnd(result) }
             }
             onDispose {
@@ -274,7 +286,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                         val result = try {
                             host.run(surface, session.socket.path, session.ahbSocket?.path.orEmpty(),
                                 renderWidth, renderHeight, viewWidth, viewHeight, settings.refreshHz, settings.frameCapHz,
-                                settings.buffers, settings.acquireFence, true, session.keymap, settings.statisticsSeconds, session.guestUid)
+                                settings.buffers, settings.acquireFence, true, session.keymap, settings.statisticsSeconds, session.guestUid, settings.graphicsTuning.nativeFlags)
                         } catch (error: Exception) {
                             error.localizedMessage ?: tr(R.string.text_wayland_session_failed)
                         }

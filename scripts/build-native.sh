@@ -150,7 +150,7 @@ text_input="$protocols/unstable/text-input/text-input-unstable-v3.xml"
 cpp="$repo/app/src/main/cpp"
 "$cxx" -std=c++20 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ \
     -I"$wayland/src" -I"$stage" -I"$vterm/include" \
-    "$cpp/display.cpp" "$cpp/vulkan_display.cpp" "$cpp/vulkan_ahb.cpp" "$cpp/terminal_screen.cpp" \
+    "$cpp/display.cpp" "$cpp/vulkan_display.cpp" "$cpp/vulkan_ahb.cpp" "$cpp/vulkan_dmabuf.cpp" "$cpp/terminal_screen.cpp" \
     "$cpp/wayland_host.cpp" "$cpp/wayland_ahb.cpp" "$cpp/wayland_memory.cpp" \
     "$stage/xdg-shell.o" "$stage/text-input-v3.o" "$stage/linux-dmabuf.o" "$stage"/libvterm-*.o \
     -L"$out" -lwayland-server -landroid -lnativewindow -lEGL -lGLESv2 -lvulkan -ldl -llog \

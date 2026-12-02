@@ -304,4 +304,15 @@
     <string name="chroot_dma_heap_disabled_detail">Chroot 会话无法访问 DMA heap。部分硬件驱动可能无法初始化。</string>
     <string name="chroot_uncached_heap">无缓存 DMA heap</string>
     <string name="chroot_uncached_heap_detail">共享 system heap 时，一并要求提供 /dev/dma_heap/system-uncached。</string>
+    <string name="graphics_tuning">图形性能</string>
+    <string name="graphics_dmabuf">Vulkan DMA-BUF 导入</string>
+    <string name="graphics_dmabuf_detail">通过 Android Vulkan 导入线性 RGB 缓冲，在 GPU 上复制到显示缓冲。</string>
+    <string name="graphics_implicit_linear">将隐式布局视为线性</string>
+    <string name="graphics_implicit_linear_detail">适用于确认以线性布局导出缓冲、但未声明 modifier 的驱动。</string>
+    <string name="graphics_frame_timeline">跟随 Android 显示时序</string>
+    <string name="graphics_frame_timeline_detail">使用 Android FrameTimeline 调度桌面提交。</string>
+    <string name="graphics_pace_vulkan">限制 Mesa Vulkan 提交节奏</string>
+    <string name="graphics_pace_vulkan_detail">优先使用 FIFO 呈现，减少超前渲染的帧。</string>
+    <string name="graphics_faster_shm">共享内存向量化拷贝</string>
+    <string name="graphics_faster_shm_detail">在支持的架构上使用 CPU 向量指令转换颜色与复制像素。</string>
 </resources>

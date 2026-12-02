@@ -660,6 +660,29 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
             save(settings.copy(nestedDmaHeap = it))
         }
     }
+    if (settings.display != DisplayPath.Headless) {
+        val tuning = settings.graphicsTuning
+        SettingsPanel(tr(R.string.graphics_tuning)) {
+            ToggleRow(tr(R.string.graphics_dmabuf), tr(R.string.graphics_dmabuf_detail), tuning.vulkanDmaBuf) {
+                save(settings.copy(graphicsTuning = tuning.copy(vulkanDmaBuf = it)))
+            }
+            if (tuning.vulkanDmaBuf) {
+                ToggleRow(tr(R.string.graphics_implicit_linear), tr(R.string.graphics_implicit_linear_detail),
+                    tuning.implicitLinearDmaBuf) {
+                    save(settings.copy(graphicsTuning = tuning.copy(implicitLinearDmaBuf = it)))
+                }
+            }
+            ToggleRow(tr(R.string.graphics_frame_timeline), tr(R.string.graphics_frame_timeline_detail), tuning.frameTimeline) {
+                save(settings.copy(graphicsTuning = tuning.copy(frameTimeline = it)))
+            }
+            ToggleRow(tr(R.string.graphics_pace_vulkan), tr(R.string.graphics_pace_vulkan_detail), tuning.paceVulkan) {
+                save(settings.copy(graphicsTuning = tuning.copy(paceVulkan = it)))
+            }
+            ToggleRow(tr(R.string.graphics_faster_shm), tr(R.string.graphics_faster_shm_detail), tuning.fasterShm) {
+                save(settings.copy(graphicsTuning = tuning.copy(fasterShm = it)))
+            }
+        }
+    }
     when (dialogue) {
         LinuxDialog.Username -> GuestUsernameDialog(settings.guestUsername, close = { dialogue = null }) { name ->
             save(settings.copy(guestUsername = name))

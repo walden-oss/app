@@ -305,4 +305,15 @@
     <string name="chroot_dma_heap_disabled_detail">Hide DMA heaps from Chroot sessions. Some hardware drivers may fail to initialize.</string>
     <string name="chroot_uncached_heap">Uncached DMA heap</string>
     <string name="chroot_uncached_heap_detail">Also require /dev/dma_heap/system-uncached when sharing the system heap.</string>
+    <string name="graphics_tuning">Graphics performance</string>
+    <string name="graphics_dmabuf">Vulkan DMA-BUF import</string>
+    <string name="graphics_dmabuf_detail">Import linear RGB buffers into Android Vulkan and copy them to a display buffer on the GPU.</string>
+    <string name="graphics_implicit_linear">Assume linear layout</string>
+    <string name="graphics_implicit_linear_detail">Use for drivers known to export linear buffers without a modifier.</string>
+    <string name="graphics_frame_timeline">Follow Android display timing</string>
+    <string name="graphics_frame_timeline_detail">Schedule the desktop on Android FrameTimeline.</string>
+    <string name="graphics_pace_vulkan">Pace Mesa Vulkan clients</string>
+    <string name="graphics_pace_vulkan_detail">Use FIFO presentation to reduce frames rendered ahead of the display.</string>
+    <string name="graphics_faster_shm">Vectorized shared-memory copies</string>
+    <string name="graphics_faster_shm_detail">Use CPU vector instructions for color conversion and copies on supported architectures.</string>
 </resources>

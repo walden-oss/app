@@ -169,6 +169,10 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                 add("PROBE_WSI_NESTED_HEAP=1")
             }
         }
+        if (settings.graphicsTuning.paceVulkan && settings.display != DisplayPath.Headless &&
+            "MESA_VK_WSI_PRESENT_MODE" !in environment && preset == null) {
+            add("MESA_VK_WSI_PRESENT_MODE=fifo")
+        }
         for ((name, value) in environment) {
             val acceleration = name in accelerationVariables || name.startsWith("PROBE_WSI_")
             if ((!software && driver == null) || !acceleration) add("$name=$value")

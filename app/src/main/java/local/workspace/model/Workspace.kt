@@ -45,6 +45,32 @@ internal data class ChrootDevices(
     }
 }
 
+internal data class GraphicsTuning(
+    val frameTimeline: Boolean = false,
+    val paceVulkan: Boolean = false,
+    val fasterShm: Boolean = false,
+    val vulkanDmaBuf: Boolean = false,
+    val implicitLinearDmaBuf: Boolean = false,
+) {
+    // Keep these bits in sync with the Wayland host's GraphicsOption flags.
+    val nativeFlags get() = (if (frameTimeline) 1 else 0) or
+        (if (fasterShm) 2 else 0) or (if (vulkanDmaBuf) 4 else 0) or
+        (if (vulkanDmaBuf && implicitLinearDmaBuf) 8 else 0)
+
+    fun encode() = JSONObject().put("frameTimeline", frameTimeline).put("paceVulkan", paceVulkan)
+        .put("fasterShm", fasterShm).put("vulkanDmaBuf", vulkanDmaBuf).put("implicitLinearDmaBuf", implicitLinearDmaBuf)
+
+    companion object {
+        fun decode(record: JSONObject?) = GraphicsTuning(
+            frameTimeline = record?.optBoolean("frameTimeline") == true,
+            paceVulkan = record?.optBoolean("paceVulkan") == true,
+            fasterShm = record?.optBoolean("fasterShm") == true,
+            vulkanDmaBuf = record?.optBoolean("vulkanDmaBuf") == true,
+            implicitLinearDmaBuf = record?.optBoolean("implicitLinearDmaBuf") == true,
+        )
+    }
+}
+
 internal data class ExternalRootfs(val path: String, val user: String, val uid: Int, val home: String,
     val release: GuestRelease? = null)
 
@@ -103,6 +129,7 @@ internal data class Settings(
     val guestUsername: String = "",
     val driverCompatibleOnly: Boolean = false,
     val chrootDevices: ChrootDevices = ChrootDevices(),
+    val graphicsTuning: GraphicsTuning = GraphicsTuning(),
 ) {
     val dimensions: Pair<Int, Int>?
         get() = resolution.takeUnless { it == "native" }?.split('x')?.let { it[0].toInt() to it[1].toInt() }
@@ -163,6 +190,7 @@ internal data class Settings(
         put("guestUsername", guestUsername)
         put("driverCompatibleOnly", driverCompatibleOnly)
         put("chrootDevices", chrootDevices.encode())
+        put("graphicsTuning", graphicsTuning.encode())
     }
 
     companion object {
@@ -197,6 +225,7 @@ internal data class Settings(
                 json.optString("guestUsername"),
                 json.optBoolean("driverCompatibleOnly"),
                 ChrootDevices.decode(json.optJSONObject("chrootDevices")),
+                GraphicsTuning.decode(json.optJSONObject("graphicsTuning")),
             ).validate()
         }
     }

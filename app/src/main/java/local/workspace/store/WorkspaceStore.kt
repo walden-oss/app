@@ -762,6 +762,6 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
     companion object {
         const val logLimit = 120_000
         private const val logCount = 12
-        private val nestedSettings = setOf("desktop", "devices", "chrootDevices")
+        private val nestedSettings = setOf("desktop", "devices", "chrootDevices", "graphicsTuning")
     }
 }

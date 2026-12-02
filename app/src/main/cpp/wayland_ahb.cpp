@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wayland_ahb.h"
 #include "linux-dmabuf-server.h"
+#include "vulkan_dmabuf.h"
+#include <android/log.h>
 #include <android/data_space.h>
 #include <dlfcn.h>
 #include <linux/dma-buf.h>
@@ -45,6 +47,8 @@ struct Allocation {
 };
 struct GuestBuffer {
     std::shared_ptr<Allocation> allocation;
+    std::shared_ptr<VulkanDmaBuf::Image> imported;
+    uint32_t width, height;
     int fd;
     ~GuestBuffer() { close(fd); }
 };
@@ -83,6 +87,7 @@ struct Commit {
     wl_listener listener{};
     wl_resource* resource;
     wl_event_source* wait_source = nullptr;
+    std::optional<size_t> vulkan_slot{};
     std::shared_ptr<Release> released = std::make_shared<Release>();
     Commit(wl_resource* source, const std::shared_ptr<ReleaseSignal>& signal) : resource(source) {
         released->signal = signal;
@@ -125,6 +130,10 @@ struct WaylandAhb::Impl {
     ANativeWindow* window = nullptr;
     wl_global* protocol = nullptr;
     wl_global* fence_protocol = nullptr;
+    std::unique_ptr<VulkanDmaBuf> vulkan;
+    bool accept_implicit_linear = false;
+    bool broker = false;
+    int swapchain_buffers;
     wl_event_source* socket_source = nullptr;
     wl_event_source* release_timer = nullptr;
     wl_event_source* release_events = nullptr;
@@ -141,8 +150,8 @@ struct WaylandAhb::Impl {
     struct Parameters : BufferFields { Impl* self; explicit Parameters(Impl* parent) : self(parent) {} };
 
     Impl(wl_display* owner, ANativeWindow* window, int w, int h, int count, bool acquire, uid_t guest_uid) :
-        display(owner), loop(wl_display_get_event_loop(owner)), width(w), height(h),
-        limit(std::clamp(count * 4, 8, 32)), export_fence(acquire), guest(guest_uid) {
+        display(owner), loop(wl_display_get_event_loop(owner)), swapchain_buffers(count),
+        width(w), height(h), limit(std::clamp(count * 4, 8, 32)), export_fence(acquire), guest(guest_uid) {
         setTarget(window, w, h);
     }
 
@@ -259,24 +268,33 @@ struct WaylandAhb::Impl {
             return nullptr;
         }
         params->used = true;
-        if (params->fd < 0 || params->offset || flags ||
+        if (params->fd < 0 || params->offset || flags || w <= 0 || h <= 0 ||
             (params->modifier != implicit_modifier && params->modifier != 0)) return nullptr;
+        const bool rgba = format == abgr || format == xbgr;
+        if (!rgba && format != argb && format != xrgb) return nullptr;
         const auto key = key_for(params->fd);
         auto& pool = params->self->pool;
         auto candidate = std::find_if(pool.begin(), pool.end(), [&](const auto& element) {
             return element->key == key;
         });
-        if (candidate == pool.end()) return nullptr;
-        auto allocation = *candidate;
-        auto& desc = allocation->geometry;
-        if (w <= 0 || h <= 0 || static_cast<uint32_t>(w) != desc.width || static_cast<uint32_t>(h) != desc.height ||
-            params->stride != desc.stride * 4 || (desc.format == 1 ? (format != abgr && format != xbgr) :
-                (format != argb && format != xrgb))) return nullptr;
+        std::shared_ptr<Allocation> allocation;
+        std::shared_ptr<VulkanDmaBuf::Image> imported;
+        if (candidate != pool.end()) {
+            allocation = *candidate;
+            const auto& desc = allocation->geometry;
+            if (static_cast<uint32_t>(w) != desc.width || static_cast<uint32_t>(h) != desc.height ||
+                params->stride != desc.stride * 4 || (desc.format == 1) != rgba) return nullptr;
+        } else if (params->self->vulkan && (params->modifier == 0 || params->self->accept_implicit_linear)) {
+            imported = params->self->vulkan->import(params->fd, w, h, params->stride, rgba);
+        }
+        if (!allocation && !imported) return nullptr;
         auto* r = wl_resource_create(client, &wl_buffer_interface, 1, id);
         if (!r) { wl_client_post_no_memory(client); return nullptr; }
-        wl_resource_set_implementation(r, &buffer_methods, new GuestBuffer{std::move(allocation), params->fd},
+        wl_resource_set_implementation(r, &buffer_methods,
+            new GuestBuffer{std::move(allocation), std::move(imported), static_cast<uint32_t>(w),
+                static_cast<uint32_t>(h), params->fd},
             [](wl_resource* resource) { delete static_cast<GuestBuffer*>(wl_resource_get_user_data(resource)); });
-        pool.erase(candidate);
+        if (candidate != pool.end()) pool.erase(candidate);
         params->fd = -1;
         return r;
     }
@@ -299,7 +317,7 @@ struct WaylandAhb::Impl {
             },
             [](wl_client* c, wl_resource* r, uint32_t id, int w, int h, uint32_t format, uint32_t flags) {
                 if (!import(c, r, id, w, h, format, flags))
-                    wl_resource_post_error(r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER, "Buffer not supplied by the workspace pool");
+                    wl_resource_post_error(r, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER, "Unsupported DMA-BUF format, layout or import");
             }
         };
         static const struct zwp_linux_dmabuf_v1_interface methods = {
@@ -317,13 +335,18 @@ struct WaylandAhb::Impl {
                 auto* r = wl_resource_create(client, &zwp_linux_dmabuf_v1_interface, version, id);
                 if (!r) { wl_client_post_no_memory(client); return; }
                 wl_resource_set_implementation(r, &methods, data, nullptr);
+                auto& self = *static_cast<Impl*>(data);
                 for (uint32_t format : {argb, xrgb, abgr, xbgr}) {
-                    if (version >= 3) zwp_linux_dmabuf_v1_send_modifier(r, format, implicit_modifier >> 32,
-                        static_cast<uint32_t>(implicit_modifier));
-                    else zwp_linux_dmabuf_v1_send_format(r, format);
+                    const bool linear = self.vulkan && self.vulkan->supports(format == abgr || format == xbgr);
+                    if (version >= 3) {
+                        if (linear) zwp_linux_dmabuf_v1_send_modifier(r, format, 0, 0);
+                        if (self.broker || (linear && self.accept_implicit_linear))
+                            zwp_linux_dmabuf_v1_send_modifier(r, format, implicit_modifier >> 32,
+                                static_cast<uint32_t>(implicit_modifier));
+                    } else if (linear || self.broker) zwp_linux_dmabuf_v1_send_format(r, format);
                 }
             });
-        if (protocol && export_fence) {
+        if (protocol && broker && export_fence) {
             // The existing Mesa ICD discovers this marker by its wire name.
             static const wl_interface sync_marker{"piperella_dmabuf_acquire_v1", 1, 0, nullptr, 0, nullptr};
             auto sample = allocate(16, 16, 1);
@@ -350,18 +373,35 @@ void WaylandAhb::setTarget(ANativeWindow* window, int width, int height, bool re
     impl->setTarget(window, width, height, resize);
 }
 
-bool WaylandAhb::start(const std::string& path) {
+bool WaylandAhb::start(const std::string& path, bool vulkan, bool implicit_linear) {
     auto& self = *impl;
-    sockaddr_un address{};
-    if (!self.layer || path.size() >= sizeof(address.sun_path)) return false;
-    address.sun_family = AF_UNIX;
-    memcpy(address.sun_path, path.c_str(), path.size() + 1);
-    self.server = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (self.server < 0 || bind(self.server, reinterpret_cast<sockaddr*>(&address),
-        offsetof(sockaddr_un, sun_path) + path.size() + 1) || chmod(path.c_str(), 0666) || listen(self.server, 16)) return false;
-    self.socket_source = wl_event_loop_add_fd(self.loop, self.server, WL_EVENT_READABLE, [](int, uint32_t, void* data) {
-        static_cast<Impl*>(data)->accept(); return 0;
-    }, &self);
+    if (!self.layer) return false;
+    if (vulkan) {
+        auto bridge = std::make_unique<VulkanDmaBuf>(self.swapchain_buffers, self.export_fence);
+        if (bridge->supports(true) || bridge->supports(false)) {
+            self.vulkan = std::move(bridge);
+            self.accept_implicit_linear = implicit_linear;
+            __android_log_print(ANDROID_LOG_INFO, "WorkspaceWayland", "Vulkan DMA-BUF import enabled");
+        } else {
+            __android_log_print(ANDROID_LOG_WARN, "WorkspaceWayland", "Vulkan DMA-BUF import is unavailable");
+        }
+    }
+    if (!path.empty()) {
+        sockaddr_un address{};
+        if (path.size() >= sizeof(address.sun_path)) return false;
+        address.sun_family = AF_UNIX;
+        memcpy(address.sun_path, path.c_str(), path.size() + 1);
+        self.server = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (self.server < 0 || bind(self.server, reinterpret_cast<sockaddr*>(&address),
+            offsetof(sockaddr_un, sun_path) + path.size() + 1) || chmod(path.c_str(), 0666) || listen(self.server, 16))
+            return false;
+        self.socket_source = wl_event_loop_add_fd(self.loop, self.server, WL_EVENT_READABLE, [](int, uint32_t, void* data) {
+            static_cast<Impl*>(data)->accept(); return 0;
+        }, &self);
+        if (!self.socket_source) return false;
+        self.broker = true;
+    }
+    if (!self.broker && !self.vulkan) return false;
     self.release_timer = wl_event_loop_add_timer(self.loop, [](void* data) {
         static_cast<WaylandAhb*>(data)->retire(); return 0;
     }, this);
@@ -374,38 +414,54 @@ bool WaylandAhb::start(const std::string& path) {
                 return 0;
             }, this);
     }
-    return self.socket_source && self.release_timer && self.protocol_start();
+    return self.release_timer && self.protocol_start();
 }
 
-bool WaylandAhb::present(wl_resource* resource) {
+AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline) {
     auto& self = *impl;
-    if (!self.layer || !wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_methods)) return false;
+    if (!self.layer || !wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_methods))
+        return AhbPresentation::Rejected;
     auto* guest = static_cast<GuestBuffer*>(wl_resource_get_user_data(resource));
-    const auto& desc = guest->allocation->geometry;
     auto commit = std::make_unique<Commit>(resource, self.released);
-    const int fence = self.fence_protocol ? Impl::read_fence(guest->fd) : -1;
-    if (self.fence_protocol && fence < 0) return false;
+    AHardwareBuffer* buffer;
+    int fence = -1;
+    auto result = AhbPresentation::Direct;
+    if (guest->allocation) {
+        buffer = guest->allocation->buffer;
+        if (self.fence_protocol) {
+            fence = Impl::read_fence(guest->fd);
+            if (fence < 0) return AhbPresentation::Rejected;
+        }
+    } else {
+        auto frame = self.vulkan->copy(guest->imported, guest->fd);
+        if (!frame) return AhbPresentation::Rejected;
+        buffer = frame->buffer;
+        fence = frame->acquire_fence;
+        commit->vulkan_slot = frame->slot;
+        result = AhbPresentation::VulkanCopy;
+    }
     auto* change = ASurfaceTransaction_create();
-    if (self.layer_width != desc.width || self.layer_height != desc.height ||
+    if (self.layer_width != guest->width || self.layer_height != guest->height ||
         self.destination_width != self.width || self.destination_height != self.height) {
-        const ARect source{0, 0, static_cast<int>(desc.width), static_cast<int>(desc.height)};
+        const ARect source{0, 0, static_cast<int>(guest->width), static_cast<int>(guest->height)};
         const ARect destination{0, 0, self.width, self.height};
         ASurfaceTransaction_setGeometry(change, self.layer, source, destination, 0);
         ASurfaceTransaction_setBufferDataSpace(change, self.layer, ADATASPACE_SRGB);
         ASurfaceTransaction_setBufferTransparency(change, self.layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
         ASurfaceTransaction_setVisibility(change, self.layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
-        self.layer_width = desc.width;
-        self.layer_height = desc.height;
+        self.layer_width = guest->width;
+        self.layer_height = guest->height;
         self.destination_width = self.width;
         self.destination_height = self.height;
     }
-    self.submit(change, self.layer, guest->allocation->buffer, fence,
+    if (timeline) ASurfaceTransaction_setFrameTimeline(change, timeline);
+    self.submit(change, self.layer, buffer, fence,
         new std::shared_ptr<Release>(commit->released), Release::ready);
     ASurfaceTransaction_apply(change);
     ASurfaceTransaction_delete(change);
     self.queued.push_back(std::move(commit));
     if (!self.release_events) wl_event_source_timer_update(self.release_timer, 2);
-    return true;
+    return result;
 }
 
 void WaylandAhb::retire() {
@@ -425,6 +481,7 @@ void WaylandAhb::retire() {
             }
             return false;
         }
+        if (commit->vulkan_slot) self.vulkan->release(*commit->vulkan_slot);
         if (commit->resource) {
             wl_buffer_send_release(commit->resource);
             sent = true;

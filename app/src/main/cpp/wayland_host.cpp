@@ -26,9 +26,15 @@
 #include <set>
 #include <string>
 #include <vector>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace {
 using Clock = std::chrono::steady_clock;
+enum GraphicsOption { AndroidTimeline = 1, FastShm = 2, VulkanDmaBufOutput = 4, ImplicitLinearDmaBuf = 8 };
 void destroy(wl_client*, wl_resource* resource) { wl_resource_destroy(resource); }
 void no_request(wl_client*, wl_resource*) {}
 void no_region(wl_client*, wl_resource*, int32_t, int32_t, int32_t, int32_t) {}
@@ -42,7 +48,7 @@ uint32_t timestamp(Clock::time_point now = Clock::now()) {
 }
 
 struct Input {
-    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text, Output, Telemetry } type;
+    enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text, Output, Telemetry, Vsync } type;
     int action;
     int code;
     double x;
@@ -50,10 +56,46 @@ struct Input {
     std::string text{};
     std::shared_ptr<ANativeWindow> window{};
     std::shared_ptr<std::promise<void>> detached{};
+    int64_t sequence = 0, frame_time = 0, vsync_id = 0, deadline = 0;
 };
+
+void copy_rgbx(uint32_t* target, const uint32_t* row, int count) {
+    for (int x = 0; x < count; ++x) {
+        uint32_t rgb = row[x];
+        target[x] = ((rgb & 0xffu) << 16) | ((rgb & 0xff0000u) >> 16) | (rgb & 0xff00u) | 0xff000000u;
+    }
+}
+
+void copy_rgbx_vector(uint32_t* target, const uint32_t* row, int count) {
+    int x = 0;
+#if defined(__ARM_NEON)
+    const auto alpha = vdupq_n_u8(255);
+    for (; x + 16 <= count; x += 16) {
+        auto channels = vld4q_u8(reinterpret_cast<const uint8_t*>(row + x));
+        std::swap(channels.val[0], channels.val[2]);
+        channels.val[3] = alpha;
+        vst4q_u8(reinterpret_cast<uint8_t*>(target + x), channels);
+    }
+#elif defined(__SSE2__)
+    const auto blue = _mm_set1_epi32(0xff);
+    const auto red = _mm_set1_epi32(0xff0000);
+    const auto green = _mm_set1_epi32(0xff00);
+    const auto alpha = _mm_set1_epi32(static_cast<int>(0xff000000u));
+    for (; x + 4 <= count; x += 4) {
+        auto pixels = _mm_loadu_si128(reinterpret_cast<const __m128i*>(row + x));
+        auto swapped = _mm_or_si128(_mm_slli_epi32(_mm_and_si128(pixels, blue), 16),
+            _mm_srli_epi32(_mm_and_si128(pixels, red), 16));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(target + x),
+            _mm_or_si128(swapped, _mm_or_si128(_mm_and_si128(pixels, green), alpha)));
+    }
+#endif
+    copy_rgbx(target + x, row + x, count - x);
+}
 
 struct WindowTarget {
     std::shared_ptr<ANativeWindow> window;
+    using Copy = decltype(&copy_rgbx);
+    Copy copy = copy_rgbx;
     void set(std::shared_ptr<ANativeWindow> source, int width, int height, int hz) {
         window = std::move(source);
         if (window) {
@@ -77,10 +119,7 @@ struct WindowTarget {
             }
             auto* row = reinterpret_cast<const uint32_t*>(from + static_cast<size_t>(stride) * y);
             int copied = std::min(width, output.width);
-            for (int x = 0; x < copied; ++x) {
-                uint32_t rgb = row[x];
-                target[x] = ((rgb & 0xffu) << 16) | ((rgb & 0xff0000u) >> 16) | (rgb & 0xff00u) | 0xff000000u;
-            }
+            copy(target, row, copied);
             std::fill(target + copied, target + output.width, 0xff000000u);
         }
         wl_shm_buffer_end_access(source);
@@ -176,13 +215,15 @@ public:
     double cursor_x = 0, cursor_y = 0;
     bool caps = false, pointer_inside = false;
     bool button_down = false;
-    Clock::time_point next_frame{};
+    Clock::time_point next_frame{}, last_vsync{};
     bool frame_scheduled = false;
-    size_t submitted = 0, interval_shm = 0, interval_ahb = 0, interval_skipped = 0;
+    size_t submitted = 0, interval_shm = 0, interval_ahb = 0, interval_dmabuf = 0, interval_skipped = 0;
     JNIEnv* callback_env = nullptr;
     jobject callback_view = nullptr;
     jmethodID first_frame = nullptr;
     jmethodID frame_stats = nullptr;
+    jmethodID request_vsync = nullptr;
+    int64_t frame_sequence = 0;
     double interval_milliseconds = 0;
     Clock::time_point last_stats = Clock::now();
     const int stats_seconds;
@@ -210,7 +251,7 @@ public:
     void configure(Surface& surface);
     void commit(Surface& surface);
     void forget(Surface& surface);
-    void frame();
+    void frame(int64_t timeline = 0);
     void stats();
     void set_telemetry(bool enabled, bool track_low);
     void publish_telemetry();
@@ -247,6 +288,13 @@ public:
         const wl_interface& interface, const void* methods, Input::Type kind);
     void schedule() {
         if (frame_scheduled) return;
+        if (request_vsync && target.window) {
+            frame_scheduled = wl_event_source_timer_update(frame_source, 100) == 0;
+            if (frame_scheduled) {
+                callback_env->CallVoidMethod(callback_view, request_vsync, static_cast<jlong>(++frame_sequence));
+                return;
+            }
+        }
         // Mailbox clients can commit faster than the timer resolution. Keep the first deadline.
         auto remaining = std::chrono::ceil<std::chrono::milliseconds>(next_frame - Clock::now()).count();
         frame_scheduled = wl_event_source_timer_update(frame_source, std::max<int64_t>(1, remaining)) == 0;
@@ -578,8 +626,9 @@ void Host::commit(Surface& surface) {
     else finish_callbacks(surface.active_callbacks, true);
 }
 
-void Host::frame() {
+void Host::frame(int64_t timeline) {
     frame_scheduled = false;
+    ++frame_sequence;
     if (!shown) return;
     if (auto* resource = shown->ready.resource) {
         auto started = Clock::now();
@@ -591,12 +640,16 @@ void Host::frame() {
                 ++interval_shm;
             }
             shown->ready.release();
-        } else if (ahb && ahb->present(resource)) {
-            ++submitted;
-            ++interval_ahb;
-            hardware_buffer = true;
-            shown->ready.set(nullptr);
-        } else shown->ready.release();
+        } else {
+            const auto result = ahb ? ahb->present(resource, timeline) : AhbPresentation::Rejected;
+            if (result != AhbPresentation::Rejected) {
+                ++submitted;
+                if (result == AhbPresentation::VulkanCopy) ++interval_dmabuf;
+                else ++interval_ahb;
+                hardware_buffer = true;
+                shown->ready.set(nullptr);
+            } else shown->ready.release();
+        }
         const auto finished = Clock::now();
         const auto cost = std::chrono::duration<double, std::milli>(finished - started).count();
         interval_milliseconds += cost;
@@ -609,19 +662,20 @@ void Host::frame() {
     finish_callbacks(shown->active_callbacks, true);
     const auto now = Clock::now();
     next_frame = std::max(next_frame + frame_interval, now);
+    if (timeline) next_frame = std::max(next_frame, last_vsync + frame_interval);
     wl_display_flush_clients(display);
 }
 
 void Host::stats() {
     const auto now = Clock::now();
     const auto seconds = std::chrono::duration<double>(now - last_stats).count();
-    const auto frames = interval_shm + interval_ahb;
+    const auto frames = interval_shm + interval_ahb + interval_dmabuf;
     if (frames || interval_skipped) __android_log_print(ANDROID_LOG_INFO, "WorkspaceWayland",
-        "%dx%d %.1f submitted/s, SHM=%zu AHB=%zu superseded=%zu, %.2f ms/submit",
-        width, height, frames / seconds, interval_shm, interval_ahb, interval_skipped,
+        "%dx%d %.1f submitted/s, SHM=%zu AHB=%zu DMA-BUF=%zu superseded=%zu, %.2f ms/submit",
+        width, height, frames / seconds, interval_shm, interval_ahb, interval_dmabuf, interval_skipped,
         frames ? interval_milliseconds / frames : 0);
     last_stats = now;
-    interval_shm = interval_ahb = interval_skipped = 0;
+    interval_shm = interval_ahb = interval_dmabuf = interval_skipped = 0;
     interval_milliseconds = 0;
     wl_event_source_timer_update(stats_source, stats_seconds * 1000);
 }
@@ -653,6 +707,20 @@ void Host::publish_telemetry() {
 void Host::input(Input event) {
     if (event.type == Input::Stop) { wl_display_terminate(display); return; }
     if (event.type == Input::Telemetry) { set_telemetry(event.action != 0, event.code != 0); return; }
+    if (event.type == Input::Vsync) {
+        if (!frame_scheduled || frame_sequence != event.sequence) return;
+        wl_event_source_timer_update(frame_source, 0);
+        const auto tick = Clock::time_point(std::chrono::nanoseconds(event.frame_time));
+        if (last_vsync != Clock::time_point{} && tick + std::chrono::milliseconds(1) < last_vsync + frame_interval) {
+            frame_scheduled = false;
+            schedule();
+            return;
+        }
+        last_vsync = tick;
+        const auto deadline = Clock::time_point(std::chrono::nanoseconds(event.deadline));
+        frame(Clock::now() < deadline ? event.vsync_id : 0);
+        return;
+    }
     if (event.type == Input::Output) {
         change_output(event);
         if (event.detached) event.detached->set_value();
@@ -833,7 +901,7 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobject surface, jstring socket_path,
     jstring ahb_path, jint width, jint height, jint view_width, jint view_height, jint hz, jint cap, jint buffers,
     jboolean acquire, jboolean fullscreen,
-    jstring keymap, jint stats_seconds, jint guest_uid)
+    jstring keymap, jint stats_seconds, jint guest_uid, jint graphics_options)
 {
     auto* source = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
     auto window = source ? std::shared_ptr<ANativeWindow>(source, ANativeWindow_release) : nullptr;
@@ -857,6 +925,7 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
     }
     Host host(width, height, hz, cap, fullscreen, std::move(text), stats_seconds);
     host.headless = !surface;
+    if (graphics_options & FastShm) host.target.copy = copy_rgbx_vector;
     host.target_width = view_width;
     host.target_height = view_height;
     host.target.set(window, width, height, hz);
@@ -869,10 +938,14 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
     if (!pool_path) return nullptr;
     std::string pool_socket = pool_path;
     env->ReleaseStringUTFChars(ahb_path, pool_path);
-    if (!pool_socket.empty()) {
+    if (!pool_socket.empty() || (surface && (graphics_options & VulkanDmaBufOutput))) {
         host.ahb = std::make_unique<WaylandAhb>(host.display, window.get(), view_width, view_height,
             buffers, acquire, guest_uid);
-        if (!host.ahb->start(pool_socket)) return env->NewStringUTF("无法启动 AHardwareBuffer 会话");
+        if (!host.ahb->start(pool_socket, graphics_options & VulkanDmaBufOutput, graphics_options & ImplicitLinearDmaBuf)) {
+            if (!pool_socket.empty()) return env->NewStringUTF("无法启动 AHardwareBuffer 会话");
+            host.ahb.reset();
+            __android_log_print(ANDROID_LOG_WARN, "WorkspaceWayland", "Using SHM because the DMA-BUF presenter is unavailable");
+        }
     }
     {
         std::lock_guard lock(active_mutex);
@@ -887,6 +960,10 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
         if (!host.first_frame && env->ExceptionCheck()) env->ExceptionClear();
         if (surface) host.frame_stats = env->GetMethodID(env->GetObjectClass(self), "frameStats", "(FFIIIFII)V");
         if (!host.frame_stats && env->ExceptionCheck()) env->ExceptionClear();
+        if (surface && (graphics_options & AndroidTimeline)) {
+            host.request_vsync = env->GetMethodID(env->GetObjectClass(self), "requestVsync", "(J)V");
+            if (!host.request_vsync && env->ExceptionCheck()) env->ExceptionClear();
+        }
         host.callback_env = env;
         host.callback_view = self;
     }
@@ -899,6 +976,20 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
         active_owner = nullptr;
     }
     return env->NewStringUTF(("Wayland 已关闭 · " + std::to_string(host.submitted) + " 个已提交帧").c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_local_workspace_display_DesktopSurface_vsync(JNIEnv* env, jobject self, jlong sequence, jlong frame_time,
+    jlong vsync_id, jlong deadline) {
+    std::lock_guard lock(active_mutex);
+    if (active && env->IsSameObject(self, active_owner)) {
+        Input tick{Input::Vsync, 0, 0, 0, 0};
+        tick.sequence = sequence;
+        tick.frame_time = frame_time;
+        tick.vsync_id = vsync_id;
+        tick.deadline = deadline;
+        active->enqueue(std::move(tick));
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -148,14 +149,13 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
         DesktopHandle(iconRevision, grip.graphicsLayer { this.alpha = alpha }) { expand(!expanded) }
     }
     val panelWidth = minOf(maxWidth, 238.dp)
-    val panelHeight = maxHeight
     val left = handlePlacement.onLeft
     AnimatedVisibility(expanded,
         Modifier.align(if (left) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight),
         enter = slideInHorizontally { if (left) -it / 3 else it / 3 } + fadeIn(),
         exit = slideOutHorizontally { if (left) -it / 3 else it / 3 } + fadeOut()) {
         var editStats by remember { mutableStateOf(false) }
-        Surface(Modifier.width(panelWidth).heightIn(max = panelHeight).semantics { paneTitle = title },
+        Surface(Modifier.width(panelWidth).fillMaxHeight().semantics { paneTitle = title },
             color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.large, shadowElevation = 6.dp) {
             Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -170,7 +170,7 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
                         Icon(Icons.Filled.Close, tr(R.string.desktop_close_controls), Modifier.size(18.dp))
                     }
                 }
-                if (canDisplay) Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                if (canDisplay) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         val padding = PaddingValues(horizontal = 5.dp)

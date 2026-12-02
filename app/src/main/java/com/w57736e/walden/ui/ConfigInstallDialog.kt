@@ -112,7 +112,7 @@ internal fun ConfigInstallDialog(state: WorkspaceState, controller: WorkspaceCon
                     }
                     val actions = manifest.configuration.launch.orderedActions
                     if (actions.isNotEmpty()) SettingsPanel(tr(R.string.container_config_launch)) {
-                        for (action in actions) Text("${action.label}  ${action.command.argv.joinToString(" ")}",
+                        for (action in actions) Text(listOfNotNull(action.label, action.command?.argv?.joinToString(" ")).joinToString("  "),
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (recipe != null) ConfigInstallPlan(recipe)

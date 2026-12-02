@@ -201,7 +201,7 @@ private fun LaunchConfiguration(launch: GuestLaunch, hasNonRootAccount: Boolean,
         val original = launch.actions.firstOrNull { it.id == id }
         if (id.isEmpty() || original != null) ActionEditor(original, { editing = null }) { edited ->
             val actions = if (original == null) launch.actions + edited else launch.actions.map { if (it.id == id) edited else it }
-            if (save(launch.copy(actions = actions, primaryId = if (launch.actions.isEmpty()) edited.id else launch.primaryId))) {
+            if (save(launch.copy(actions = actions, primaryId = if (launch.actions.isEmpty() || launch.primaryId == id) edited.id else launch.primaryId))) {
                 editing = null
                 true
             } else false
@@ -210,6 +210,7 @@ private fun LaunchConfiguration(launch: GuestLaunch, hasNonRootAccount: Boolean,
 }
 
 internal fun GuestActionKind.label() = when (this) {
+    GuestActionKind.Launcher -> tr(R.string.launcher_kind)
     GuestActionKind.Terminal -> tr(R.string.container_action_terminal)
     GuestActionKind.Wayland -> "Wayland"
 }
@@ -217,18 +218,23 @@ internal fun GuestActionKind.label() = when (this) {
 @Composable
 private fun ActionEditor(original: GuestAction?, close: () -> Unit, save: (GuestAction) -> Boolean) {
     var label by rememberSaveable { mutableStateOf(original?.label.orEmpty()) }
+    var identifier by rememberSaveable { mutableStateOf(original?.id ?: "action-${UUID.randomUUID()}") }
     var kind by rememberSaveable { mutableStateOf(original?.kind ?: GuestActionKind.Wayland) }
     var sessionBus by rememberSaveable { mutableStateOf(original?.sessionBus ?: true) }
     var required by rememberSaveable { mutableStateOf(original?.requiredFiles.orEmpty().joinToString("\n")) }
     val command = remember { CommandDraft(original?.command) }
     ConfigurationDialog(tr(if (original == null) R.string.container_action_add else R.string.container_action_edit), close, {
-        val action = GuestAction(original?.id ?: "action-${UUID.randomUUID()}", label.trim(), kind,
-            command.value(), sessionBus, required.trimmedLines())
+        val action = GuestAction(identifier.trim(), label.trim(), kind,
+            if (kind == GuestActionKind.Launcher) null else command.value(), sessionBus,
+            if (kind == GuestActionKind.Launcher) emptyList() else required.trimmedLines())
         save(GuestAction.decode(action.encode()))
     }) {
         Input(label, { label = it }, tr(R.string.container_action_name))
         ChoiceGroup(GuestActionKind.entries, kind, { kind = it }) { Text(it.label(), maxLines = 1) }
-        CommandFields(command) {
+        if (kind == GuestActionKind.Launcher) {
+            Input(identifier, { identifier = it }, tr(R.string.launcher_action_id))
+            ToggleRow(tr(R.string.container_action_dbus), "", sessionBus) { sessionBus = it }
+        } else CommandFields(command) {
             if (kind == GuestActionKind.Wayland) ToggleRow(tr(R.string.container_action_dbus), "", sessionBus) { sessionBus = it }
             Input(required, { required = it }, tr(R.string.container_action_required_files), multiline = true, hint = tr(R.string.container_one_absolute_path_per_line))
         }

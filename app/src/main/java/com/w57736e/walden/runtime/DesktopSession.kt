@@ -227,7 +227,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         }
         if (hardwareIcd && !software) addAll(listOf("/bin/sh", "-c", PREPARE_DRIVER, "walden-driver"))
         if (action != null) {
-            val launch = action.command
+            val launch = requireNotNull(action.command)
             if (hardwareIcd && !software) add("/usr/bin/env")
             add("XDG_RUNTIME_DIR=$runtime")
             add("WAYLAND_DISPLAY=${socket.name}")

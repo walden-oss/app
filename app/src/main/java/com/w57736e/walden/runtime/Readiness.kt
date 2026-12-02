@@ -78,9 +78,10 @@ internal class GuestReadiness(private val cache: File) {
             check("disk", R.string.workspace_check_disk, R.string.workspace_check_disk_detail),
             ReadinessCheck("cpuinfo", "/proc/cpuinfo", null, tr(R.string.workspace_check_cpuinfo_detail)),
             ReadinessCheck("shm", "/dev/shm", null, tr(R.string.workspace_check_shm_detail)),
-        ) + actions.map { action ->
+        ) + actions.mapNotNull { action ->
+            val command = action.command ?: return@mapNotNull null
             ReadinessCheck("action:" + action.id, action.label, null,
-                tr(R.string.workspace_check_action_detail, action.command.argv.first(), action.command.workingDirectory),
+                tr(R.string.workspace_check_action_detail, command.argv.first(), command.workingDirectory),
                 required = true)
         }
     }
@@ -90,10 +91,11 @@ internal class GuestReadiness(private val cache: File) {
         val id = request.distribution.id
         val checks = checks(actions)
         val paths = actions.flatMap { action ->
-            val config = action.command.argv.zipWithNext().firstOrNull { (flag, path) ->
+            val command = action.command ?: return@flatMap emptyList()
+            val config = command.argv.zipWithNext().firstOrNull { (flag, path) ->
                 flag == "--config" && path.startsWith('/') && path.none(Char::isISOControl)
             }?.second
-            listOf("action:" + action.id, action.command.argv.first(), action.command.workingDirectory,
+            listOf("action:" + action.id, command.argv.first(), command.workingDirectory,
                 (action.requiredFiles + listOfNotNull(config)).distinct().joinToString("\n"))
         }
         val directory = java.nio.file.Files.createTempDirectory(cache.toPath(), "readiness-").toFile()

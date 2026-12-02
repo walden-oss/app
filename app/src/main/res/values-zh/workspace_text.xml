@@ -454,4 +454,6 @@
     <string name="container_one_absolute_path_per_line">每行一个绝对路径</string>
     <string name="container_one_entry_per_line">每行一个</string>
     <string name="text_android_keycode">Android 键码 %1$d</string>
+    <string name="launcher_kind">应用</string>
+    <string name="launcher_action_id">操作 ID</string>
 </resources>

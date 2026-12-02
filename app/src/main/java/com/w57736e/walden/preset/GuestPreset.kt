@@ -49,11 +49,11 @@ internal data class GuestFile(val path: String, val text: String?, val asset: St
     }
 }
 
-internal enum class GuestActionKind(val id: String) { Terminal("terminal"), Wayland("wayland") }
+internal enum class GuestActionKind(val id: String) { Terminal("terminal"), Wayland("wayland"), Launcher("launcher") }
 
 internal data class GuestAction(val id: String, val label: String, val kind: GuestActionKind,
-    val command: GuestCommand, val sessionBus: Boolean = true, val requiredFiles: List<String> = emptyList()) {
-    fun encode() = command.encode().put("id", id).put("label", label).put("kind", kind.id)
+    val command: GuestCommand?, val sessionBus: Boolean = true, val requiredFiles: List<String> = emptyList()) {
+    fun encode() = (command?.encode() ?: JSONObject()).put("id", id).put("label", label).put("kind", kind.id)
         .put("dbusSession", sessionBus).put("requiresFiles", JSONArray(requiredFiles))
 
     companion object {
@@ -65,7 +65,11 @@ internal data class GuestAction(val id: String, val label: String, val kind: Gue
                 ?: error("Unknown guest action type")
             val required = json.optJSONArray("requiresFiles")?.strings(32).orEmpty()
             require(required.all(::guestPath))
-            return GuestAction(id, label, kind, GuestCommand.decode(json), json.optBoolean("dbusSession", true), required)
+            val command = if (kind == GuestActionKind.Launcher) {
+                require(listOf("argv", "workingDirectory", "environment").none(json::has) && required.isEmpty())
+                null
+            } else GuestCommand.decode(json)
+            return GuestAction(id, label, kind, command, json.optBoolean("dbusSession", true), required)
         }
     }
 }

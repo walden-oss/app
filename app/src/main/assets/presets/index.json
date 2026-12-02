@@ -25,6 +25,11 @@
               "requiresFiles": [
                 "/etc/niri/config.kdl"
               ]
+            },
+            {
+              "id": "apps",
+              "label": "Applications",
+              "kind": "launcher"
             }
           ]
         },

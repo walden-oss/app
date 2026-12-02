@@ -102,7 +102,7 @@ private data class PresetEntry(
         .any { it.contains(query, ignoreCase = true) }
 }
 
-private val GuestAction.program get() = command.argv.first().substringAfterLast('/')
+private val GuestAction.program get() = command?.argv?.first()?.substringAfterLast('/') ?: label
 
 private fun GuestPreset.toCatalogEntry(): PresetEntry {
     val launch = configuration.launch

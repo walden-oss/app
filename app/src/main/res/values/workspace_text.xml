@@ -454,4 +454,6 @@
     <string name="container_one_absolute_path_per_line">One absolute path per line</string>
     <string name="container_one_entry_per_line">One per line</string>
     <string name="text_android_keycode">Android keycode %1$d</string>
+    <string name="launcher_kind">Applications</string>
+    <string name="launcher_action_id">Action ID</string>
 </resources>

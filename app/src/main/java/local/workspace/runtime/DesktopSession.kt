@@ -86,6 +86,15 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             }
             if (File(target, "lib/libEGL_mesa.so.0").isFile) File(target, "egl.json").writeText(
                 """{"file_format_version":"1.0.0","ICD":{"library_path":"${MesaInstall.guestDirectory}/lib/libEGL_mesa.so.0"}}""")
+            else if (stageLoader && driver?.gpu == MesaGpu.PanVk) {
+                val egl = File(target, "egl-compat/libEGL_mesa.so.0")
+                egl.parentFile?.mkdir()
+                assets.open("guest-egl/mesa-26.2.7-aarch64.so").use { input ->
+                    egl.outputStream().use { input.copyTo(it) }
+                }
+                File(target, "egl-compat.json").writeText(
+                    """{"file_format_version":"1.0.0","ICD":{"library_path":"${MesaInstall.guestDirectory}/egl-compat/libEGL_mesa.so.0"}}""")
+            }
             return target
         } catch (error: Exception) {
             target.deleteRecursively()
@@ -237,6 +246,16 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                 if ! has_vulkan_loader; then
                     echo "Walden: the Vulkan loader could not be opened in this guest. Reinstall it with the guest package manager." >&2
                     exit 1
+                fi
+            fi
+            # Keep Zink when EGL has a Wayland SHM surface without a DRM render node.
+            egl_compat="${'$'}driver/egl-compat/libEGL_mesa.so.0"
+            if [ -z "${'$'}__EGL_VENDOR_LIBRARY_FILENAMES" ] && [ -r "${'$'}egl_compat" ] &&
+               /lib/ld-linux-aarch64.so.1 --list "${'$'}egl_compat" >/dev/null 2>&1; then
+                if ! command -v python3 >/dev/null 2>&1 ||
+                   python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1]).__egl_Main' "${'$'}egl_compat" >/dev/null 2>&1; then
+                    export __EGL_VENDOR_LIBRARY_FILENAMES="${'$'}driver/egl-compat.json"
+                    echo 'Walden: using Mesa 26.2.7 Wayland EGL compatibility for PanVK'
                 fi
             fi
             exec "${'$'}@"

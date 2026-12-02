@@ -52,6 +52,15 @@ Debian and Alpine packages. Driver injection leaves the root filesystem
 untouched. Select the container's existing driver for an in-place Mesa
 or AHB configuration.
 
+For a PanVK package without its own EGL library, Walden can use a Mesa
+26.2.7 EGL vendor library built with the [Wayland SHM patch](../scripts/mesa-egl/wayland-zink-kopper.patch).
+The patch keeps Zink's Vulkan presentation available when Wayland has no
+DRM render node. Walden checks that the guest's linker can load the vendor
+and its exact Gallium dependency before selecting it. A configured or
+driver-supplied EGL vendor takes precedence. The library is built from
+[Mesa 26.2.7](https://archive.mesa3d.org/mesa-26.2.7.tar.xz) with the
+[build script](../scripts/mesa-egl/build.sh) for Fedora ARM64.
+
 Fedora, Debian, Ubuntu, Devuan and Alpine installs offer **Install required
 packages**, on by default. Walden checks for D-Bus and a loadable Vulkan
 loader, then installs missing packages with the container's package manager.

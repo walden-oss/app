@@ -1,0 +1,35 @@
+--- a/src/egl/main/eglapi.c
++++ b/src/egl/main/eglapi.c
+@@ -692,7 +692,7 @@
+
+       /**
+        * Initialize the display using the driver's function.
+-       * If the initialisation fails, try again using only software rendering.
++       * If initialisation fails, fall back to software presentation.
+        */
+       if (!_eglDriver.Initialize(disp)) {
+          if (disp->Options.ForceSoftware)
+@@ -704,10 +704,20 @@
+                success = _eglDriver.Initialize(disp);
+             }
+             if (!success) {
+-               disp->Options.Zink = EGL_FALSE;
+                disp->Options.ForceSoftware = EGL_TRUE;
+-               if (!_eglDriver.Initialize(disp))
+-                  RETURN_EGL_ERROR(disp, EGL_NOT_INITIALIZED, EGL_FALSE);
++               /* An explicitly selected Zink renderer can present through
++                * Vulkan WSI even if Wayland has no DRM render node. The
++                * software display path provides the wl_shm formats and the
++                * Kopper loader lets Vulkan handle the frame copy.
++                */
++               if (disp->Platform == _EGL_PLATFORM_WAYLAND &&
++                   env && !strcmp(env, "zink"))
++                  success = _eglDriver.Initialize(disp);
++               if (!success) {
++                  disp->Options.Zink = EGL_FALSE;
++                  if (!_eglDriver.Initialize(disp))
++                     RETURN_EGL_ERROR(disp, EGL_NOT_INITIALIZED, EGL_FALSE);
++               }
+             }
+          }
+       }

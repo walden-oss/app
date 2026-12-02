@@ -48,6 +48,8 @@ class WaylandWindowActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         request = WindowRequest.from(intent) ?: run { finishAndRemoveTask(); return }
+        if (intent.action == pinnedAction) request = request.copy(session = savedInstanceState?.getString("session")
+            ?: java.util.UUID.randomUUID().toString())
         requestedWindow = intent.data?.lastPathSegment?.toIntOrNull() ?: 0
         val service = Intent(this, WaylandWindowService::class.java)
         startForegroundService(service)
@@ -83,6 +85,11 @@ class WaylandWindowActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("session", request.session)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = keyboard.dispatch(event) || super.dispatchKeyEvent(event)

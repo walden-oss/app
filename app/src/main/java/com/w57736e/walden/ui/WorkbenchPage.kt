@@ -49,6 +49,9 @@ internal fun Home(state: WorkspaceState, controller: WorkspaceController, modifi
     val selected = state.selected
     val report = state.readiness?.takeIf { it.distributionId == selected?.id }
     var details by rememberSaveable(selected?.id) { mutableStateOf(false) }
+    var launcherId by rememberSaveable(selected?.id) { mutableStateOf<String?>(null) }
+    selected?.configuration?.launch?.actions?.firstOrNull { it.kind == GuestActionKind.Launcher && it.id == launcherId }
+        ?.let { AppLauncherDialog(selected, it, controller) { launcherId = null } }
     if (details && selected != null && !state.importing) {
         ReadinessDialog(state, refresh = controller::refreshReadiness, connectShizuku = controller::shizuku,
             close = { details = false })
@@ -84,6 +87,7 @@ internal fun Home(state: WorkspaceState, controller: WorkspaceController, modifi
                         val launch = {
                             when {
                                 action == null -> controller.start(admin = admin)
+                                action.kind == GuestActionKind.Launcher -> launcherId = action.id
                                 action.kind == GuestActionKind.Wayland -> onDesktop(action)
                                 else -> controller.start(action = action)
                             }

@@ -1,0 +1,159 @@
+package com.w57736e.walden.ui
+
+import android.content.Context
+import android.content.pm.ShortcutManager
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.w57736e.walden.R
+import com.w57736e.walden.WorkspaceController
+import com.w57736e.walden.launcher.LauncherApp
+import com.w57736e.walden.launcher.WindowRequest
+import com.w57736e.walden.launcher.pinApp
+import com.w57736e.walden.model.Distribution
+import com.w57736e.walden.preset.GuestAction
+import com.w57736e.walden.tr
+import kotlinx.coroutines.CancellationException
+import java.util.Locale
+
+@Composable
+internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, controller: WorkspaceController,
+                              dismiss: () -> Unit) {
+    val context = LocalContext.current
+    val preferences = remember { context.getSharedPreferences("app-launcher", Context.MODE_PRIVATE) }
+    var grid by remember { mutableStateOf(preferences.getBoolean("grid", false)) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var index by rememberSaveable { mutableIntStateOf(0) }
+    var apps by remember { mutableStateOf<List<LauncherApp>?>(null) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(distribution.id, distribution.storageId) {
+        try { apps = controller.desktopApps(distribution) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (error: Exception) { failure = error.localizedMessage ?: tr(R.string.launcher_scan_failed) }
+    }
+    val results = remember(apps, query) {
+        val words = query.lowercase(Locale.ROOT).split(Regex("\\s+")).filter(String::isNotEmpty)
+        if (words.isEmpty()) apps.orEmpty() else apps.orEmpty().mapNotNull { app ->
+            app.entry.score(words)?.let { it to app }
+        }.sortedBy { it.first }.map { it.second }
+    }
+    fun launch(app: LauncherApp) {
+        context.startActivity(WindowRequest.create(distribution.id, action.id, app.entry.id).intent(context))
+        dismiss()
+    }
+    val focus = remember { FocusRequester() }
+    val scroll = rememberLazyGridState()
+    LaunchedEffect(index, query, grid) {
+        if (index in results.indices && (index == 0 || scroll.layoutInfo.visibleItemsInfo.none { it.index == index }))
+            scroll.scrollToItem(index)
+    }
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.padding(16.dp).widthIn(max = 620.dp).fillMaxWidth().heightIn(max = 600.dp)
+            .fillMaxHeight(.78f).semantics { paneTitle = action.label }, shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainer) {
+            BoxWithConstraints(Modifier.padding(16.dp)) {
+                val columns = if (grid) (maxWidth.value / 104).toInt().coerceAtLeast(2) else 1
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SettingsField(query, { query = it; index = 0 }, Modifier.weight(1f).focusRequester(focus)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionDown -> index = (index + columns).coerceAtMost(results.lastIndex.coerceAtLeast(0))
+                                    Key.DirectionUp -> index = (index - columns).coerceAtLeast(0)
+                                    Key.Enter, Key.NumPadEnter -> results.getOrNull(index)?.let(::launch)
+                                    Key.Escape -> dismiss()
+                                    else -> return@onPreviewKeyEvent false
+                                }
+                                true
+                            }, label = { Text(tr(R.string.launcher_search), maxLines = 1) },
+                            leadingIcon = { Icon(Icons.Default.Search, null) },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false),
+                            keyboardActions = KeyboardActions(onGo = { results.getOrNull(index)?.let(::launch) }))
+                        ChoiceGroup(listOf(false, true), grid, {
+                            grid = it
+                            preferences.edit().putBoolean("grid", it).apply()
+                        }, Modifier.width(100.dp), accessibleLabel = {
+                            tr(if (it) R.string.launcher_grid else R.string.launcher_list)
+                        }, contentPadding = PaddingValues(0.dp)) {
+                            Icon(painterResource(if (it) R.drawable.ic_app_grid else R.drawable.ic_app_list), null)
+                        }
+                    }
+                    if (results.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        if (apps == null && failure == null) CircularProgressIndicator()
+                        else Text(failure ?: tr(if (query.isBlank()) R.string.launcher_empty else R.string.launcher_no_match),
+                            style = MaterialTheme.typography.bodyMedium)
+                    } else LazyVerticalGrid(GridCells.Fixed(columns), state = scroll,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        itemsIndexed(results, key = { _, app -> app.entry.id }) { i, app ->
+                            AppItem(app, grid, i == index, { launch(app) },
+                                if (context.getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported) ({
+                                    pinApp(context, distribution.id, action.id, app)
+                                }) else null)
+                        }
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+    }
+}
+
+@Composable
+private fun AppItem(app: LauncherApp, grid: Boolean, selected: Boolean, launch: () -> Unit, pin: (() -> Unit)?) {
+    var menu by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.medium
+    Box {
+        Surface(modifier = Modifier.fillMaxWidth().clip(shape).combinedClickable(onClick = launch,
+            onLongClick = pin?.let { { menu = true } }, onLongClickLabel = pin?.let { tr(R.string.launcher_pin) }),
+            shape = shape, color = if (selected) colors.secondaryContainer else colors.surfaceContainerHigh) {
+            val icon: @Composable () -> Unit = {
+                val size = Modifier.size(if (grid) 44.dp else 34.dp)
+                if (app.icon != null) Image(app.icon.asImageBitmap(), null, size)
+                else Icon(painterResource(R.drawable.ic_app_grid), null, size.padding(5.dp), tint = colors.primary)
+            }
+            if (grid) Column(Modifier.fillMaxWidth().heightIn(min = 96.dp).padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
+                icon()
+                Text(app.entry.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, textAlign = TextAlign.Center,
+                    overflow = TextOverflow.Ellipsis)
+            } else Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                icon()
+                Text(app.entry.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text(tr(R.string.launcher_pin)) }, onClick = { menu = false; pin?.invoke() })
+        }
+    }
+}

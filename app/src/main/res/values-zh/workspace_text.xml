@@ -460,4 +460,11 @@
     <string name="launcher_app_missing">此应用或启动器操作已不可用</string>
     <string name="launcher_no_window">应用在打开窗口前已退出</string>
     <string name="launcher_notification">Linux 应用正在运行</string>
+    <string name="launcher_search">搜索应用</string>
+    <string name="launcher_grid">网格</string>
+    <string name="launcher_list">列表</string>
+    <string name="launcher_empty">未找到图形应用</string>
+    <string name="launcher_no_match">没有匹配的应用</string>
+    <string name="launcher_scan_failed">无法读取应用列表</string>
+    <string name="launcher_pin">固定到主屏幕</string>
 </resources>

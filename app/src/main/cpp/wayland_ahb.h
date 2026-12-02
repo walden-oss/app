@@ -13,13 +13,25 @@
 
 enum class AhbPresentation { Rejected, Direct, VulkanCopy };
 
+class WaylandLayer {
+public:
+    ~WaylandLayer();
+    void set(ANativeWindow* target, int w, int h, bool resize);
+    ASurfaceControl* control = nullptr;
+    uint64_t revision = 0, lastPosted = 0;
+    int width = 0, height = 0;
+    uint32_t bufferWidth = 0, bufferHeight = 0;
+private:
+    ANativeWindow* window = nullptr;
+};
+
 class WaylandAhb {
 public:
     WaylandAhb(wl_display* display, ANativeWindow* window, int width, int height, int image_limit, bool acquire, uid_t guest);
     ~WaylandAhb();
     bool start(const std::string& path, bool vulkan, bool implicit_linear);
     void setTarget(ANativeWindow* window, int width, int height, bool resize);
-    AhbPresentation present(wl_resource* buffer, int64_t timeline);
+    AhbPresentation present(wl_resource* buffer, int64_t timeline, const std::shared_ptr<WaylandLayer>& layer = {});
     void retire();
 
 private:

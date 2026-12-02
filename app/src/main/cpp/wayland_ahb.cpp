@@ -159,6 +159,25 @@ public:
 };
 }
 
+WaylandLayer::~WaylandLayer() { set(nullptr, 0, 0, false); }
+
+void WaylandLayer::set(ANativeWindow* target, int w, int h, bool resize) {
+    if (target == window && width == w && height == h && !resize) return;
+    ++revision;
+    width = w;
+    height = h;
+    if (control) {
+        auto* change = ASurfaceTransaction_create();
+        ASurfaceTransaction_reparent(change, control, nullptr);
+        ASurfaceTransaction_apply(change);
+        ASurfaceTransaction_delete(change);
+        ASurfaceControl_release(control);
+    }
+    window = target;
+    bufferWidth = bufferHeight = 0;
+    control = target ? ASurfaceControl_createFromWindow(target, "Workspace Wayland AHB") : nullptr;
+}
+
 struct WaylandAhb::Impl {
     using Inspect = const NativeAllocation*(*)(const AHardwareBuffer*);
     using Submit = void(*)(ASurfaceTransaction*, ASurfaceControl*, AHardwareBuffer*, int, void*, void(*)(void*, int));
@@ -166,8 +185,7 @@ struct WaylandAhb::Impl {
     Submit submit = reinterpret_cast<Submit>(dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setBufferWithRelease"));
     wl_display* display;
     wl_event_loop* loop;
-    ASurfaceControl* layer = nullptr;
-    ANativeWindow* window = nullptr;
+    std::shared_ptr<WaylandLayer> target = std::make_shared<WaylandLayer>();
     wl_global* protocol = nullptr;
     wl_global* fence_protocol = nullptr;
     std::unique_ptr<VulkanDmaBuf> vulkan;
@@ -178,7 +196,7 @@ struct WaylandAhb::Impl {
     wl_event_source* release_timer = nullptr;
     wl_event_source* release_events = nullptr;
     std::shared_ptr<ReleaseSignal> released = std::make_shared<ReleaseSignal>();
-    int server = -1, width, height, limit;
+    int server = -1, limit;
     bool export_fence;
     uid_t guest;
     std::vector<std::unique_ptr<Connection>> connections;
@@ -188,19 +206,18 @@ struct WaylandAhb::Impl {
         std::unique_ptr<Commit> commit;
         AHardwareBuffer* buffer;
         uint32_t width, height;
+        std::weak_ptr<WaylandLayer> target;
         uint64_t targetRevision, sequence;
     };
     std::vector<DeferredCopy> deferred;
-    uint64_t targetRevision = 0, nextSequence = 0, lastPosted = 0;
-    uint32_t layer_width = 0, layer_height = 0;
-    int destination_width = 0, destination_height = 0;
+    uint64_t nextSequence = 0;
 
     struct Parameters : BufferFields { Impl* self; explicit Parameters(Impl* parent) : self(parent) {} };
 
     Impl(wl_display* owner, ANativeWindow* window, int w, int h, int count, bool acquire, uid_t guest_uid) :
         display(owner), loop(wl_display_get_event_loop(owner)), swapchain_buffers(count),
-        width(w), height(h), limit(std::clamp(count * 4, 8, 32)), export_fence(acquire), guest(guest_uid) {
-        setTarget(window, w, h);
+        limit(std::clamp(count * 4, 8, 32)), export_fence(acquire), guest(guest_uid) {
+        target->set(window, w, h, false);
     }
 
     ~Impl() {
@@ -210,41 +227,22 @@ struct WaylandAhb::Impl {
         if (release_events) wl_event_source_remove(release_events);
         if (socket_source) wl_event_source_remove(socket_source);
         if (server >= 0) close(server);
-        setTarget(nullptr, 0, 0);
+
     }
 
-    void setTarget(ANativeWindow* target, int w, int h, bool resize = false) {
-        if (target != window || width != w || height != h || resize) ++targetRevision;
-        width = w;
-        height = h;
-        if (target == window && layer && !resize) return;
-        if (layer) {
-            auto* change = ASurfaceTransaction_create();
-            ASurfaceTransaction_reparent(change, layer, nullptr);
-            ASurfaceTransaction_apply(change);
-            ASurfaceTransaction_delete(change);
-            ASurfaceControl_release(layer);
-        }
-        window = target;
-        layer_width = layer_height = 0;
-        layer = target && inspect && submit ? ASurfaceControl_createFromWindow(target, "Workspace Wayland AHB") : nullptr;
-    }
-
-    void post(std::unique_ptr<Commit> commit, AHardwareBuffer* buffer, int fence,
+    void post(WaylandLayer& target, std::unique_ptr<Commit> commit, AHardwareBuffer* buffer, int fence,
               uint32_t w, uint32_t h, int64_t timeline, uint64_t sequence) {
         auto* change = ASurfaceTransaction_create();
-        if (layer_width != w || layer_height != h ||
-            destination_width != width || destination_height != height) {
+        auto* layer = target.control;
+        if (target.bufferWidth != w || target.bufferHeight != h) {
             const ARect source{0, 0, static_cast<int>(w), static_cast<int>(h)};
-            const ARect destination{0, 0, width, height};
+            const ARect destination{0, 0, target.width, target.height};
             ASurfaceTransaction_setGeometry(change, layer, source, destination, 0);
             ASurfaceTransaction_setBufferDataSpace(change, layer, ADATASPACE_SRGB);
             ASurfaceTransaction_setBufferTransparency(change, layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
             ASurfaceTransaction_setVisibility(change, layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
-            layer_width = w;
-            layer_height = h;
-            destination_width = width;
-            destination_height = height;
+            target.bufferWidth = w;
+            target.bufferHeight = h;
         }
         if (timeline) ASurfaceTransaction_setFrameTimeline(change, timeline);
         submit(change, layer, buffer, fence,
@@ -253,7 +251,7 @@ struct WaylandAhb::Impl {
         ASurfaceTransaction_delete(change);
         queued.push_back(std::move(commit));
         if (!release_events) wl_event_source_timer_update(release_timer, 2);
-        lastPosted = sequence;
+        target.lastPosted = sequence;
     }
 
     void post_completed_copies() {
@@ -262,9 +260,10 @@ struct WaylandAhb::Impl {
             const auto status = vulkan->copy_status(slot);
             if (status == VulkanDmaBuf::CopyStatus::Pending) continue;
             copy.commit->copy_complete();
-            if (status == VulkanDmaBuf::CopyStatus::Ready && layer &&
-                copy.targetRevision == targetRevision && copy.sequence > lastPosted) {
-                post(std::move(copy.commit), copy.buffer, -1, copy.width, copy.height, 0, copy.sequence);
+            auto dest = copy.target.lock();
+            if (status == VulkanDmaBuf::CopyStatus::Ready && dest && dest->control &&
+                copy.targetRevision == dest->revision && copy.sequence > dest->lastPosted) {
+                post(*dest, std::move(copy.commit), copy.buffer, -1, copy.width, copy.height, 0, copy.sequence);
             } else {
                 vulkan->release(slot);
                 copy.commit.reset();
@@ -462,12 +461,12 @@ WaylandAhb::~WaylandAhb() = default;
 
 void WaylandAhb::setTarget(ANativeWindow* window, int width, int height, bool resize) {
     // Release the last presented buffer before the guest recreates its swapchain.
-    impl->setTarget(window, width, height, resize);
+    impl->target->set(window, width, height, resize);
 }
 
 bool WaylandAhb::start(const std::string& path, bool vulkan, bool implicit_linear) {
     auto& self = *impl;
-    if (!self.layer) return false;
+    if (!self.inspect || !self.submit) return false;
     if (vulkan) {
         auto bridge = std::make_unique<VulkanDmaBuf>(self.swapchain_buffers, self.export_fence);
         if (bridge->supports(true) || bridge->supports(false)) {
@@ -509,9 +508,10 @@ bool WaylandAhb::start(const std::string& path, bool vulkan, bool implicit_linea
     return self.release_timer && self.protocol_start();
 }
 
-AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline) {
+AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline, const std::shared_ptr<WaylandLayer>& layer) {
     auto& self = *impl;
-    if (!self.layer || !wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_methods))
+    const auto& dest = layer ? layer : self.target;
+    if (!dest->control || !wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_methods))
         return AhbPresentation::Rejected;
     auto* guest = static_cast<GuestBuffer*>(wl_resource_get_user_data(resource));
     auto commit = std::make_unique<Commit>(resource, self.released);
@@ -533,14 +533,14 @@ AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline) {
         commit->vulkan = self.vulkan.get();
         if (frame->pending) {
             self.deferred.push_back({std::move(commit), buffer, guest->width, guest->height,
-                self.targetRevision, ++self.nextSequence});
+                dest, dest->revision, ++self.nextSequence});
             wl_event_source_timer_update(self.release_timer, 2);
             return AhbPresentation::VulkanCopy;
         }
         commit->watch_copy(self.loop, fence);
         result = AhbPresentation::VulkanCopy;
     }
-    self.post(std::move(commit), buffer, fence, guest->width, guest->height, timeline, ++self.nextSequence);
+    self.post(*dest, std::move(commit), buffer, fence, guest->width, guest->height, timeline, ++self.nextSequence);
     return result;
 }
 

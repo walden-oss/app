@@ -16,7 +16,8 @@ void Host::input(Input event) {
         (!pending_edits.empty() && (event.type == Input::Key || event.type == Input::Focus)))) {
         if (event.type == Input::Text && !pending_edits.empty()) {
             auto& last = pending_edits.back();
-            if (last.type == Input::Text && last.window_id == event.window_id && last.action == event.action) {
+            if (last.type == Input::Text && last.window_id == event.window_id && last.action == event.action &&
+                (event.action != 0 || last.text.size() + event.text.size() <= Input::max_text_bytes)) {
                 if (event.action == 0) last.text += event.text;
                 else last.text = std::move(event.text);
                 return;

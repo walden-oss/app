@@ -382,8 +382,19 @@ Java_com_w57736e_walden_display_DesktopSurface_editText(JNIEnv* env, jobject sel
     std::string text(static_cast<size_t>(length), '\0');
     env->GetByteArrayRegion(utf8, 0, length, reinterpret_cast<jbyte*>(text.data()));
     if (text.find('\0') != std::string::npos) return JNI_FALSE;
-    Input event{Input::Text, preedit ? 1 : 0, 0, 0, 0, std::move(text)};
-    event.window_id = id;
-    active->enqueue(std::move(event));
+    const auto send = [&](std::string part) {
+        Input event{Input::Text, preedit ? 1 : 0, 0, 0, 0, std::move(part)};
+        event.window_id = id;
+        active->enqueue(std::move(event));
+    };
+    while (text.size() > Input::max_text_bytes) {
+        auto end = Input::max_text_bytes;
+        while (end && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) --end;
+        if (!end) return JNI_FALSE;
+        send(text.substr(0, end));
+        if (preedit) return JNI_TRUE;
+        text.erase(0, end);
+    }
+    send(std::move(text));
     return JNI_TRUE;
 }

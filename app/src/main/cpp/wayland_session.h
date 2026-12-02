@@ -29,6 +29,7 @@ inline uint32_t timestamp(Clock::time_point now = Clock::now()) {
 }
 
 struct Input {
+    static constexpr size_t max_text_bytes = 4000;
     enum Type { Stop, Key, Pointer, Button, Touch, Axis, Cancel, AxisStop, Text, Output, Telemetry, Vsync, Focus, Close, Visibility } type;
     int action;
     int code;

@@ -715,7 +715,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
             require(Files.isRegularFile(target, NOFOLLOW_LINKS)) { tr(R.string.text_invalid_hard_link_target) }
             target
         }
-        val helper = File(nativeDirectory, "libworkspace_archive_links.so")
+        val helper = File(nativeDirectory, "libwalden_archive_links.so")
         val process = ProcessBuilder(helper.path, root.toString())
             .redirectErrorStream(true).start()
         try {

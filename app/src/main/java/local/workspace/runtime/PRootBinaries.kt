@@ -44,8 +44,8 @@ internal class PRootBinaries(private val context: Context) {
         if (host == GuestArchitecture.ARM64) "host-proot" else "host-proot-${host.nameOnLinux}")
     private val preferences = context.getSharedPreferences("host-proot", Context.MODE_PRIVATE)
     private val versionPattern = Regex("""\b\d+\.\d+\.\d+(?:[.\w+-]*)""")
-    private val nativeBinary = File(native, "libworkspace_proot.so")
-    private val loader = File(native, "libworkspace_proot_loader.so")
+    private val nativeBinary = File(native, "libwalden_proot.so")
+    private val loader = File(native, "libwalden_proot_loader.so")
     private val dependencies = File(context.cacheDir, "proot-libs")
 
     private fun file(source: PRootSource) = File(storage, source.name.lowercase())
@@ -75,7 +75,7 @@ internal class PRootBinaries(private val context: Context) {
         // The Termux package asks for the upstream libtalloc SONAME.
         val talloc = File(dependencies, "libtalloc.so.2")
         synchronized(this) {
-            val bundled = File(native, "libworkspace_talloc.so")
+            val bundled = File(native, "libwalden_talloc.so")
             if (runCatching { Os.readlink(talloc.path) }.getOrNull() != bundled.path) {
                 talloc.delete()
                 Os.symlink(bundled.path, talloc.path)
@@ -83,7 +83,7 @@ internal class PRootBinaries(private val context: Context) {
         }
         val linker = if (host.bits == 2) "/system/bin/linker64" else "/system/bin/linker"
         return PRootExecutable(listOf(linker, binary.path), "${dependencies.path}:${native.path}",
-            File(native, "libworkspace_proot_links.so").path)
+            File(native, "libwalden_proot_links.so").path)
     }
 
     fun latest(): PRootRelease = repository.latest()
@@ -121,7 +121,7 @@ internal class PRootBinaries(private val context: Context) {
             // The matching loader stays in the signed APK. Check its protocol
             // before making the downloaded executable available.
             val probeRoot = File(context.cacheDir, "proot-verify").apply { mkdirs() }
-            val probe = File(native, "libworkspace_proot_probe.so")
+            val probe = File(native, "libwalden_proot_probe.so")
             check(candidate, "--rootfs=${probeRoot.path}", "--cwd=/", "--change-id=0:0",
                 "--bind=${probe.path}:/probe!", "/probe")
             val name = file(source)

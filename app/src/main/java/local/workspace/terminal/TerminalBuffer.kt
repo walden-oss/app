@@ -197,6 +197,6 @@ internal class TerminalBuffer(
         const val initialColumns = 100
         const val header = 12
         const val fields = 10
-        init { System.loadLibrary("workspace_terminal") }
+        init { System.loadLibrary("walden") }
     }
 }

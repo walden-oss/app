@@ -57,8 +57,8 @@ internal class QemuBinaries(private val context: Context) {
         try {
             candidate.writeBytes(bytes)
             Os.chmod(candidate.path, 0b101000000)
-            val loader = File(native, "libworkspace_proot_loader.so")
-            val proot = File(native, "libworkspace_proot.so")
+            val loader = File(native, "libwalden_proot_loader.so")
+            val proot = File(native, "libwalden_proot.so")
             val process = ProcessBuilder(proot.path, "--kill-on-exit", "--rootfs=${root.path}", "--cwd=/",
                 "--bind=${candidate.path}:/qemu!", "/qemu", "-version")
                 .redirectErrorStream(true).redirectOutput(output).apply {

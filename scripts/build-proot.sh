@@ -62,18 +62,18 @@ CC="$compiler" STRIP="$toolchain/llvm-strip" OBJCOPY="$toolchain/llvm-objcopy" \
     LDFLAGS="-L$from/lib -Wl,-z,max-page-size=16384" \
     make -C "$source/src" -j2 PROOT_WITH_LIBANDROID_SHMEM=true PROOT_UNBUNDLE_LOADER=/nonexistent proot
 
-install -m 755 "$source/src/proot" "$out/libworkspace_proot.so"
-install -m 755 "$source/src/loader/loader" "$out/libworkspace_proot_loader.so"
-install -m 755 "$from/lib/libtalloc.so.2" "$out/libworkspace_talloc.so"
+install -m 755 "$source/src/proot" "$out/libwalden_proot.so"
+install -m 755 "$source/src/loader/loader" "$out/libwalden_proot_loader.so"
+install -m 755 "$from/lib/libtalloc.so.2" "$out/libwalden_talloc.so"
 install -m 755 "$from/lib/libandroid-shmem.so" "$out/libandroid-shmem.so"
-patchelf --set-soname libworkspace_talloc.so "$out/libworkspace_talloc.so"
-patchelf --replace-needed libtalloc.so.2 libworkspace_talloc.so "$out/libworkspace_proot.so"
-for library in libworkspace_proot.so libworkspace_talloc.so libandroid-shmem.so; do
+patchelf --set-soname libwalden_talloc.so "$out/libwalden_talloc.so"
+patchelf --replace-needed libtalloc.so.2 libwalden_talloc.so "$out/libwalden_proot.so"
+for library in libwalden_proot.so libwalden_talloc.so libandroid-shmem.so; do
     patchelf --set-rpath '$ORIGIN' "$out/$library"
 done
 "$compiler" -std=c17 -Wall -Wextra -Werror -O2 -fPIE -fomit-frame-pointer -ffreestanding -fno-stack-protector -nostdlib \
-    -Wl,--no-dynamic-linker,-e,_start -pie "$repo/app/src/main/cpp/proot_probe.c" -o "$out/libworkspace_proot_probe.so"
-"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -shared -fPIC     "$repo/app/src/main/cpp/proot_links.c" -o "$out/libworkspace_proot_links.so"
+    -Wl,--no-dynamic-linker,-e,_start -pie "$repo/app/src/main/cpp/proot_probe.c" -o "$out/libwalden_proot_probe.so"
+"$compiler" -std=c17 -Wall -Wextra -Werror -O2 -shared -fPIC     "$repo/app/src/main/cpp/proot_links.c" -o "$out/libwalden_proot_links.so"
 install -m 644 "$source/COPYING" "$assets/proot-COPYING"
 mkdir -p "$stage/source"
 install -m 644 "$stage/proot.zip" "$stage/talloc-2.5.0.tar.gz" "$stage/libandroid-shmem-0.7.tar.gz" \

@@ -50,7 +50,7 @@ import kotlin.concurrent.thread
 
 private class DesktopSurface(private val onFirstFrame: () -> Unit,
     private val onStats: (FrameStatistics) -> Unit = {}, private val onReady: () -> Unit) {
-    init { System.loadLibrary("workspace_wayland") }
+    init { System.loadLibrary("walden") }
     @Keep fun ready() = onReady()
     @Keep fun firstFrame() = onFirstFrame()
     @Keep fun frameStats(fps: Float, low: Float, shm: Int, ahb: Int, superseded: Int, cost: Float, width: Int, height: Int) =

@@ -36,6 +36,6 @@ internal data class DriverDevice(
 
 @Keep
 private class DriverGpuProbe {
-    init { System.loadLibrary("workspace_display") }
+    init { System.loadLibrary("walden") }
     external fun renderer(): String?
 }

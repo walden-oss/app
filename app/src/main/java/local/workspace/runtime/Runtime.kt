@@ -51,7 +51,7 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
     }
 
     private fun command(id: String, arguments: List<String>): String {
-        val runner = File(context.applicationInfo.nativeLibraryDir, "libworkspace_isolate.so")
+        val runner = File(context.applicationInfo.nativeLibraryDir, "libwalden_isolate.so")
         return "exec " + (listOf(runner.path, context.packageName, id, Process.myUid().toString()) + arguments)
             .joinToString(" ") { "'" + it.replace("'", "'\\''") + "'" }
     }
@@ -132,7 +132,7 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
             addAll(listOf("/bin/sh", "-c", selectDirectory, "walden-cwd", request.workingDirectory))
             addAll(guest)
         }
-        val pty = File(context.applicationInfo.nativeLibraryDir, "libworkspace_pty.so")
+        val pty = File(context.applicationInfo.nativeLibraryDir, "libwalden_pty.so")
         val su = listOf(requireSuperuser(), "-c", command(request.distribution.storageId, arguments))
         return ProcessBuilder(if (tty) listOf(pty.path, "--framed") + su else su).redirectErrorStream(true)
     }
@@ -175,7 +175,7 @@ internal class RootlessEngine(
         val links = File(rootfs, if (request.distribution.legacyLinks) ".l2s" else ".walden-l2s")
         if (upstream) check(links.mkdir() || Files.isDirectory(links.toPath(), NOFOLLOW_LINKS))
         val arguments = buildList {
-            if (interactive) addAll(listOf(File(bin, "libworkspace_pty.so").path, "--framed"))
+            if (interactive) addAll(listOf(File(bin, "libwalden_pty.so").path, "--framed"))
             if (upstream) {
                 addAll(checkNotNull(executable).command)
                 addAll(listOf("--kill-on-exit", "--link2symlink", "--sysvipc", "-H", "-L",
@@ -240,7 +240,7 @@ internal class RootlessEngine(
         if (emulator != null) arguments += "--qemu=${emulator.path}"
         val guestCommand = if (upstream) {
             val wrapper = "/run/walden/proot-exec"
-            mount(wrapper, File(bin, "libworkspace_proot_probe.so"))
+            mount(wrapper, File(bin, "libwalden_proot_probe.so"))
             listOf(wrapper) + guest
         } else guest
         return ProcessBuilder(arguments + guestCommand).redirectErrorStream(true).apply {
@@ -255,7 +255,7 @@ internal class RootlessEngine(
                 put("container", if (upstream) "proot-distro" else "walden-rootless")
                 if (upstream) {
                     put("PD_CONTAINER", request.distribution.id)
-                    put("PROOT_LOADER", File(bin, "libworkspace_proot_loader.so").path)
+                    put("PROOT_LOADER", File(bin, "libwalden_proot_loader.so").path)
                     put("PROOT_TMP_DIR", context.cacheDir.path)
                     put("WALDEN_SCOPED_PROC", "1")
                     put("PROOT_L2S_DIR", links.path)

@@ -423,7 +423,7 @@ static void mount_guest_compatibility(int root)
     if (fstat(source, &installed)) fail("check launcher directory");
     require((installed.st_uid == 0 || installed.st_uid == 1000) && !(installed.st_mode & 0022),
             "Launcher directory must be Android-managed");
-    bind_file(source, target, "libworkspace_guest_exe.so", installed.st_uid, executable_file);
+    bind_file(source, target, "libwalden_guest_exe.so", installed.st_uid, executable_file);
     close(target);
     close(source);
 }
@@ -557,7 +557,7 @@ static void launch_guest(int container, const struct options *options, int gate,
     setenv("TERM", "xterm-256color", 1);
     setenv("LANG", "C.UTF-8", 1);
     setenv("container", "workspace-chroot", 1);
-    setenv("LD_PRELOAD", "/tmp/libworkspace_guest_exe.so", 1);
+    setenv("LD_PRELOAD", "/tmp/libwalden_guest_exe.so", 1);
     fputs("\036WALDEN:CHROOT_READY\037", stderr);
     execv(options->command[0], options->command);
     fail("execute guest command");

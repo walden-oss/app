@@ -30,7 +30,7 @@ internal fun interface ProbeSample {
 }
 
 internal object NativeDisplay {
-    init { System.loadLibrary("workspace_display") }
+    init { System.loadLibrary("walden") }
     external fun run(surface: Surface, path: Int, width: Int, height: Int, hz: Int,
         cap: Int, buffers: Int, acquire: Boolean, seconds: Int, statistics: Int, sample: ProbeSample, token: Long): String
     external fun begin(): Long

@@ -31,15 +31,16 @@ compiler="$toolchain/${target}34-clang"
 cxx="$toolchain/${target}34-clang++"
 
 mkdir -p "$out"
+rm -f -- "$out"/libworkspace_*.so
 native="$repo/app/src/main/cpp/rootless"
 # These launchers implement ARM64-specific ptrace and seccomp behavior.
 if [[ $abi == arm64-v8a ]]; then
     "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -pie -Wl,-z,relro,-z,now \
         "-DWORKSPACE_PACKAGE_ID=\"$app_package\"" \
         "$repo/app/src/main/cpp/isolate.c" "$repo/app/src/main/cpp/shm_bridge.c" \
-        "$repo/app/src/main/cpp/proc_view.c" -o "$out/libworkspace_isolate.so"
+        "$repo/app/src/main/cpp/proc_view.c" -o "$out/libwalden_isolate.so"
     "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -ffreestanding -fno-stack-protector -nostdlib \
-        "$repo/app/src/main/cpp/guest_exe.c" -o "$out/libworkspace_guest_exe.so"
+        "$repo/app/src/main/cpp/guest_exe.c" -o "$out/libwalden_guest_exe.so"
 
     "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -fPIE -pie -Wl,-z,relro,-z,now \
         "$native/supervisor.c" "$native/syscalls.c" "$native/path.c" "$native/exec.c" "$native/proc.c" "$native/links.c" \
@@ -49,7 +50,7 @@ if [[ $abi == arm64-v8a ]]; then
         -Wl,--no-dynamic-linker,-e,_start -pie "$native/loader.c" -o "$out/libwalden_elf.so"
 fi
 "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -pie -DWALDEN_ARCHIVE_LINKS_STANDALONE \
-    "$native/archive_links.c" "$native/portable_links.c" -o "$out/libworkspace_archive_links.so"
+    "$native/archive_links.c" "$native/portable_links.c" -o "$out/libwalden_archive_links.so"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 rm -f -- "$out/libandroid-support.so" "$out/libffi.so"
@@ -118,12 +119,8 @@ mkdir -p "$3"
 install -m 644 "$ffi/LICENSE" "$3/libffi-LICENSE"
 install -m 644 "$wayland/COPYING" "$3/wayland-LICENSE"
 
-"$cxx" -std=c++20 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ \
-    "$repo/app/src/main/cpp/display.cpp" "$repo/app/src/main/cpp/vulkan_display.cpp" "$repo/app/src/main/cpp/vulkan_ahb.cpp" \
-    -landroid -lnativewindow -lEGL -lGLESv2 -lvulkan -ldl \
-    -o "$out/libworkspace_display.so"
 "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -pie \
-    "$repo/app/src/main/cpp/terminal.c" -o "$out/libworkspace_pty.so"
+    "$repo/app/src/main/cpp/terminal.c" -o "$out/libwalden_pty.so"
 
 curl -fsSL --retry 2 'https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz' -o "$stage/libvterm.tar.gz"
 printf '%s  %s\n' 09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226e0 "$stage/libvterm.tar.gz" | sha256sum -c -
@@ -134,8 +131,6 @@ for source in "$vterm"/src/*.c; do
     "$compiler" -std=c99 -D_GNU_SOURCE "${compile_flags[@]}" -fPIC -I"$vterm/include" -I"$vterm/src" \
         -c "$source" -o "$stage/libvterm-$(basename "$source" .c).o"
 done
-"$cxx" -std=c++20 "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ -I"$vterm/include" \
-    "$repo/app/src/main/cpp/terminal_screen.cpp" "$stage"/libvterm-*.o -o "$out/libworkspace_terminal.so"
 mkdir -p "$3"
 install -m 644 "$vterm/LICENSE" "$3/libvterm-LICENSE"
 
@@ -152,12 +147,14 @@ text_input="$protocols/unstable/text-input/text-input-unstable-v3.xml"
 "$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/xdg-shell.c" -o "$stage/xdg-shell.o"
 "$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/text-input-v3.c" -o "$stage/text-input-v3.o"
 "$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/linux-dmabuf.c" -o "$stage/linux-dmabuf.o"
+cpp="$repo/app/src/main/cpp"
 "$cxx" -std=c++20 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ \
-    -I"$wayland/src" -I"$stage" "$repo/app/src/main/cpp/wayland_host.cpp" "$repo/app/src/main/cpp/wayland_ahb.cpp" \
-    "$repo/app/src/main/cpp/wayland_memory.cpp" \
-    "$stage/xdg-shell.o" "$stage/text-input-v3.o" "$stage/linux-dmabuf.o" -L"$out" -lwayland-server -landroid -lnativewindow -ldl -llog \
-    -Wl,-rpath,'$ORIGIN' \
-    -o "$out/libworkspace_wayland.so"
+    -I"$wayland/src" -I"$stage" -I"$vterm/include" \
+    "$cpp/display.cpp" "$cpp/vulkan_display.cpp" "$cpp/vulkan_ahb.cpp" "$cpp/terminal_screen.cpp" \
+    "$cpp/wayland_host.cpp" "$cpp/wayland_ahb.cpp" "$cpp/wayland_memory.cpp" \
+    "$stage/xdg-shell.o" "$stage/text-input-v3.o" "$stage/linux-dmabuf.o" "$stage"/libvterm-*.o \
+    -L"$out" -lwayland-server -landroid -lnativewindow -lEGL -lGLESv2 -lvulkan -ldl -llog \
+    -Wl,-rpath,'$ORIGIN' -Wl,-soname,libwalden.so -o "$out/libwalden.so"
 mkdir -p "$3"
 python3 "$repo/scripts/generate-keymap.py" > "$3/workspace-us.xkb"
 

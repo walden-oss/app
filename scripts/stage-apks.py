@@ -17,15 +17,18 @@ ELF_ABIS = {
     "x86_64": (2, 62),
 }
 REQUIRED_LIBRARIES = {
-    "libworkspace_proot.so",
-    "libworkspace_proot_probe.so",
-    "libworkspace_proot_loader.so",
-    "libworkspace_archive_links.so",
-    "libworkspace_pty.so",
-    "libworkspace_terminal.so",
-    "libworkspace_display.so",
-    "libworkspace_wayland.so",
+    "libwalden_proot.so",
+    "libwalden_proot_probe.so",
+    "libwalden_proot_loader.so",
+    "libwalden_archive_links.so",
+    "libwalden_pty.so",
+    "libwalden.so",
+    "libwalden_proot_links.so",
+    "libwalden_talloc.so",
+    "libwayland-server.so",
+    "libandroid-shmem.so",
 }
+ARM64_LAUNCHERS = {"libwalden_isolate.so", "libwalden_guest_exe.so", "libwalden_rootless.so", "libwalden_elf.so"}
 
 
 def verify_apk(path: Path, target: str) -> None:
@@ -39,6 +42,8 @@ def verify_apk(path: Path, target: str) -> None:
             _, abi, library = parts
             if abi not in installed:
                 raise ValueError(f"{path.name} unexpectedly contains {abi} libraries")
+            if library.startswith("libworkspace_"):
+                raise ValueError(f"{path.name} contains the obsolete native library {name}")
             with archive.open(name) as elf:
                 header = elf.read(20)
             bits, machine = ELF_ABIS[abi]
@@ -46,7 +51,8 @@ def verify_apk(path: Path, target: str) -> None:
                 raise ValueError(f"{path.name} contains an invalid {abi} ELF file at {name}")
             installed[abi].add(library)
     for abi, libraries in installed.items():
-        missing = REQUIRED_LIBRARIES - libraries
+        required = REQUIRED_LIBRARIES | ARM64_LAUNCHERS if abi == "arm64-v8a" else REQUIRED_LIBRARIES
+        missing = required - libraries
         if missing:
             raise ValueError(f"{path.name} is missing {abi} libraries: {', '.join(sorted(missing))}")
 

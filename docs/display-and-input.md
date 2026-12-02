@@ -70,8 +70,10 @@ container. The tuning switches are off by default.
 - **Vulkan DMA-BUF import** accepts single-plane linear RGB buffers that the
   Android Vulkan driver can import. Walden caches imports for the lifetime of
   each Wayland buffer, then copies on the GPU into reusable Android hardware
-  buffers. Existing direct AHB swapchains keep their direct path. If the
-  Android driver does not support the bridge, the session can still use SHM.
+  buffers. The client can reuse its buffer once the GPU copy finishes. The
+  output slot stays leased until Android releases it. Existing AHB
+  swapchains keep their direct path. SHM remains available on devices
+  without a compatible Vulkan importer.
 - **Assume linear layout** also accepts implicit modifiers. Use it with
   drivers that are known to export linear images, such as the current
   Alhkxsj PanVK kbase build. Explicitly tiled buffers need their own importer.

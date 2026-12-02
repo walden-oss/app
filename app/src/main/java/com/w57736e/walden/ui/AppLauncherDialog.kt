@@ -59,8 +59,9 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
         catch (cancel: CancellationException) { throw cancel }
         catch (error: Exception) { failure = error.localizedMessage ?: tr(R.string.launcher_scan_failed) }
     }
+    val whitespace = remember { Regex("\\s+") }
     val results = remember(apps, query) {
-        val words = query.lowercase(Locale.ROOT).split(Regex("\\s+")).filter(String::isNotEmpty)
+        val words = query.lowercase(Locale.ROOT).split(whitespace).filter(String::isNotEmpty)
         if (words.isEmpty()) apps.orEmpty() else apps.orEmpty().mapNotNull { app ->
             app.entry.score(words)?.let { it to app }
         }.sortedBy { it.first }.map { it.second }
@@ -77,12 +78,14 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
             scroll.scrollToItem(index)
     }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.padding(16.dp).widthIn(max = 620.dp).fillMaxWidth().heightIn(max = 600.dp)
-            .fillMaxHeight(.78f).semantics { paneTitle = action.label }, shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainer) {
-            BoxWithConstraints(Modifier.padding(16.dp)) {
-                val columns = if (grid) (maxWidth.value / 104).toInt().coerceAtLeast(2) else 1
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        BoxWithConstraints(Modifier.padding(16.dp).widthIn(max = 620.dp).fillMaxWidth()) {
+            val columns = if (grid) ((maxWidth - 32.dp).value / 104).toInt().coerceAtLeast(1) else 1
+            val rows = ((apps?.size ?: 3).coerceAtLeast(1) + columns - 1) / columns
+            val rowHeight = if (grid) 100.dp else 58.dp
+            val height = minOf(100.dp + rowHeight * rows, maxHeight * .88f, 600.dp)
+            Surface(Modifier.fillMaxWidth().height(height).semantics { paneTitle = action.label },
+                shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SettingsField(query, { query = it; index = 0 }, Modifier.weight(1f).focusRequester(focus)
                             .onPreviewKeyEvent { event ->

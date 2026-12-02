@@ -18,7 +18,6 @@ internal class TerminalGpuSurface(context: Context, private val repaint: () -> U
     private val font = TerminalGlyphRasterizer()
     private val viewport = FloatArray(9)
     private var waitingForTexture = true
-    private var lastTextureTimestamp = 0L
     var renderer = 0L
         private set
     var generation = 0
@@ -42,7 +41,10 @@ internal class TerminalGpuSurface(context: Context, private val repaint: () -> U
         if (renderer == 0L) return if (isAvailable) -1 else 0
         val ready = readyAt(renderer)
         if (ready < 0L) return -1
-        if (waitingForTexture && ready > 0L && lastTextureTimestamp >= ready) waitingForTexture = false
+        // TextureView dispatches its listener before RenderThread acquires the buffer. Read the
+        // live timestamp on the next draw so a single frame suffices to uncover the terminal.
+        if (waitingForTexture && ready > 0L && (surfaceTexture?.timestamp ?: 0L) >= ready)
+            waitingForTexture = false
         return if (waitingForTexture) 0 else 1
     }
 
@@ -65,7 +67,6 @@ internal class TerminalGpuSurface(context: Context, private val repaint: () -> U
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
         waitingForTexture = true
-        lastTextureTimestamp = 0
         val surface = Surface(texture)
         try {
             renderer = attach(surface, font, width, height)
@@ -89,10 +90,7 @@ internal class TerminalGpuSurface(context: Context, private val repaint: () -> U
     }
 
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
-        if (waitingForTexture) {
-            lastTextureTimestamp = texture.timestamp
-            repaint()
-        }
+        if (waitingForTexture) repaint()
     }
 
     private external fun attach(surface: Surface, rasterizer: TerminalGlyphRasterizer, width: Int, height: Int): Long

@@ -64,6 +64,7 @@ import local.workspace.preset.GuestAction
 import local.workspace.preset.GuestActionKind
 import local.workspace.preset.GuestCommand
 import local.workspace.preset.GuestPreset
+import local.workspace.preset.RuntimePackages
 import local.workspace.store.RootfsSource
 import local.workspace.tr
 
@@ -106,6 +107,7 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
     var detailOpen by rememberSaveable { mutableStateOf(false) }
     var runtime by rememberSaveable { mutableStateOf(state.defaults.runtime.takeUnless { it == RuntimeMode.Auto } ?: RuntimeMode.PRoot) }
     var dropPrivileges by rememberSaveable { mutableStateOf(true) }
+    var runtimePackages by rememberSaveable { mutableStateOf(true) }
     var username by rememberSaveable { mutableStateOf(state.defaults.guestUsername.ifEmpty { defaultGuestUsername }) }
 
     val repository = source == PresetSource.Repository
@@ -131,6 +133,8 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
                     if (item.builtin != null) SettingsPanel(tr(R.string.preset_install_options)) {
                         RuntimePicker(runtime) { runtime = it }
                         InstallAccountFields(dropPrivileges, { dropPrivileges = it }, username, { username = it })
+                        if (RuntimePackages.forDistribution(item.builtin.rootfs.distroId) != null)
+                            RuntimePackagesOption(runtimePackages) { runtimePackages = it }
                     }
                 }
             }
@@ -171,7 +175,8 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
                 if (showingDetails && preset != null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Button(onClick = {
-                            if (controller.downloadRootfs(preset.rootfs, preset, runtime, username.takeIf { dropPrivileges }.orEmpty()))
+                            if (controller.downloadRootfs(preset.rootfs, preset, runtime, username.takeIf { dropPrivileges }.orEmpty(),
+                                    runtimePackages))
                                 close()
                         }, enabled = !state.running && !state.importing && state.rootfs.install == null &&
                             (!dropPrivileges || validGuestUsername(username))) { Text(tr(R.string.text_download_and_install)) }

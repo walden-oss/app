@@ -67,6 +67,7 @@ import local.workspace.model.RuntimeMode
 import local.workspace.model.defaultGuestUsername
 import local.workspace.model.validGuestUsername
 import local.workspace.store.RootfsSource
+import local.workspace.preset.RuntimePackages
 import local.workspace.terminal.TerminalBuffer
 import local.workspace.terminal.TerminalPane
 import local.workspace.terminal.TerminalProgress
@@ -80,6 +81,8 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
     var runtime by rememberSaveable { mutableStateOf(state.defaults.runtime.takeUnless { it == RuntimeMode.Auto } ?: RuntimeMode.PRoot) }
     var dropPrivileges by rememberSaveable { mutableStateOf(true) }
     var username by rememberSaveable { mutableStateOf(state.defaults.guestUsername.ifEmpty { defaultGuestUsername }) }
+    var runtimePackages by rememberSaveable { mutableStateOf(true) }
+    val support = RuntimePackages.forDistribution(source.id)
     val listing = state.rootfs
     val versions = listing.releases[source].orEmpty()
     val selected = versions.firstOrNull { it.version == selectedVersion } ?: versions.firstOrNull()
@@ -106,11 +109,13 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
                     style = MaterialTheme.typography.bodySmall)
                 RuntimePicker(runtime) { runtime = it }
                 InstallAccountFields(dropPrivileges, { dropPrivileges = it }, username, { username = it })
+                if (support != null) RuntimePackagesOption(runtimePackages) { runtimePackages = it }
             }
         },
         confirmButton = {
             Button(onClick = {
-                if (selected != null && controller.downloadRootfs(selected, null, runtime, username.takeIf { dropPrivileges }.orEmpty()))
+                if (selected != null && controller.downloadRootfs(selected, null, runtime, username.takeIf { dropPrivileges }.orEmpty(),
+                        runtimePackages))
                     close()
             }, enabled = selected != null && (!dropPrivileges || validGuestUsername(username)) &&
                 !state.importing && !state.running && listing.install == null) {
@@ -122,6 +127,11 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
 }
 
 @Composable
+internal fun RuntimePackagesOption(value: Boolean, update: (Boolean) -> Unit) {
+    ToggleRow(tr(R.string.workspace_install_runtime_packages), tr(R.string.workspace_runtime_packages_desc), value, update)
+}
+
+@Composable
 internal fun InstallAccountFields(enabled: Boolean, updateEnabled: (Boolean) -> Unit,
     username: String, updateUsername: (String) -> Unit) {
     ToggleRow(tr(R.string.guest_install_account), tr(R.string.guest_install_account_detail), enabled, updateEnabled)
@@ -129,8 +139,9 @@ internal fun InstallAccountFields(enabled: Boolean, updateEnabled: (Boolean) -> 
 }
 
 @Composable
-internal fun RootfsImportDialog(initialName: String, defaultUsername: String, close: () -> Unit, choose: (String, String) -> Unit) {
+internal fun RootfsImportDialog(initialName: String, defaultUsername: String, close: () -> Unit, choose: (String, String, Boolean) -> Unit) {
     var name by rememberSaveable { mutableStateOf(initialName) }
+    var runtimePackages by rememberSaveable { mutableStateOf(true) }
     var dropPrivileges by rememberSaveable { mutableStateOf(true) }
     var username by rememberSaveable { mutableStateOf(defaultUsername.ifEmpty { defaultGuestUsername }) }
     AlertDialog(
@@ -142,10 +153,11 @@ internal fun RootfsImportDialog(initialName: String, defaultUsername: String, cl
                     label = { Text(tr(R.string.text_distribution_name)) },
                     supportingText = { Text(tr(R.string.text_choose_a_tar_or_tar_gz_file)) })
                 InstallAccountFields(dropPrivileges, { dropPrivileges = it }, username, { username = it })
+                RuntimePackagesOption(runtimePackages) { runtimePackages = it }
             }
         },
         confirmButton = {
-            Button(onClick = { choose(name.trim(), username.takeIf { dropPrivileges }.orEmpty()) },
+            Button(onClick = { choose(name.trim(), username.takeIf { dropPrivileges }.orEmpty(), runtimePackages) },
                 enabled = name.trim().length in 1..80 && (!dropPrivileges || validGuestUsername(username))) {
                 Text(tr(R.string.text_choose_file))
             }

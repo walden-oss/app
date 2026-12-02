@@ -12,6 +12,7 @@ import local.workspace.preset.GuestConfiguration
 import local.workspace.preset.GuestAction
 import local.workspace.preset.GuestActionKind
 import local.workspace.preset.PresetInstaller
+import local.workspace.preset.RuntimePackages
 import local.workspace.driver.DriverDevice
 import local.workspace.driver.MesaDepot
 import local.workspace.driver.MesaGpu
@@ -233,10 +234,13 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    fun downloadRootfs(release: RootfsRelease, preset: GuestPreset?, runtime: RuntimeMode, username: String): Boolean {
+    fun downloadRootfs(release: RootfsRelease, preset: GuestPreset?, runtime: RuntimeMode, username: String,
+        installRuntimePackages: Boolean,
+    ): Boolean {
         if (!canStartRootfsWork() || state.value.rootfs.install != null) return false
         installRootfs(RootfsInstall(preset?.name ?: release.name, RootfsImage.from(release),
-            preset?.configuration ?: GuestConfiguration(), runtime, guestUsername = username))
+            preset?.configuration ?: GuestConfiguration(), runtime, guestUsername = username,
+            installRuntimePackages = installRuntimePackages && RuntimePackages.forDistribution(release.distroId) != null))
         return true
     }
 
@@ -248,7 +252,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         val previous = state.value.rootfs.installTerminal
         val output = if (resume && previous != null) previous else newInstallTerminal()
         if (output !== previous) previous?.close()
-        val total = 4 + (plan.configuration.recipe?.steps ?: 0)
+        val guestSteps = (plan.configuration.recipe?.steps ?: 0) + if (plan.installRuntimePackages) 1 else 0
+        val total = 4 + guestSteps
         var nextStage = 0
         var reachedGuest = false
         fun stage(label: String, guestCommand: Boolean = false) {
@@ -274,7 +279,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 val installed = runInterruptible(Dispatchers.IO) {
                     val alreadyInstalled = store.publishedRootfs(plan)
                     if (alreadyInstalled != null) return@runInterruptible alreadyInstalled
-                    if (plan.runtimePin == RuntimeMode.Chroot && (plan.configuration.recipe?.steps ?: 0) > 0)
+                    if (plan.runtimePin == RuntimeMode.Chroot && guestSteps > 0)
                         chroot.requireSuperuser()
                     stage(tr(R.string.workspace_install_download))
                     var lastPercent = -1
@@ -295,7 +300,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                             installer.install(engines.getValue(mode), distribution, rootfs, output, ::record) { step ->
                                 stage(tr(R.string.workspace_guest_preset_provisioning, step), guestCommand = true)
                             }
-                            if (mode == RuntimeMode.Chroot && checkNotNull(plan.configuration.recipe).steps > 0)
+                            if (mode == RuntimeMode.Chroot && guestSteps > 0)
                                 rootConfirmed = true
                         },
                         onPublish = { stage(tr(R.string.workspace_install_publish)) })
@@ -541,6 +546,38 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
+    fun installDriverRuntimePackages(distribution: Distribution) {
+        if (!canStartRootfsWork() || state.value.rootfs.install != null ||
+            RuntimePackages.forDistribution(distribution.release?.id) == null) return
+        driverWork(tr(R.string.workspace_install_runtime_packages)) {
+            state.update { it.copy(importing = true) }
+            val output = newInstallTerminal()
+            val log = StringBuilder()
+            try {
+                runInterruptible(Dispatchers.IO) {
+                    val preferred = distribution.runtime(store.settings(distribution).runtime)
+                    val mode = if (preferred == RuntimeMode.Auto) RuntimeMode.PRoot else preferred
+                    installer.installRuntimePackages(engines.getValue(mode), distribution, store.rootfs(distribution),
+                        output, { bytes, length ->
+                            synchronized(log) {
+                                log.append(String(bytes, 0, length, Charsets.UTF_8))
+                                if (log.length > 8192) log.delete(0, log.length - 8192)
+                            }
+                        })
+                }
+                message(tr(R.string.workspace_runtime_packages_installed))
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val detail = synchronized(log) { log.lineSequence().filter(String::isNotBlank).toList().takeLast(5).joinToString("\n") }
+                throw IllegalStateException(detail.ifBlank { error.localizedMessage }, error)
+            } finally {
+                output.close()
+                state.update { it.copy(importing = false) }
+            }
+        }
+    }
+
     fun exportDriver(uri: Uri, install: MesaInstall) {
         val archive = install.downloadFile ?: return
         scope.launch {
@@ -714,9 +751,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    fun importRootfs(uri: Uri, name: String, username: String) {
+    fun importRootfs(uri: Uri, name: String, username: String, installRuntimePackages: Boolean) {
         if (!canStartRootfsWork() || state.value.rootfs.install != null) return
-        captureRootfs(uri) { image -> RootfsInstall(name, image, guestUsername = username) }
+        captureRootfs(uri) { image -> RootfsInstall(name, image, guestUsername = username,
+            installRuntimePackages = installRuntimePackages) }
     }
 
     fun deleteContainer(distribution: Distribution) {
@@ -751,7 +789,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         val current = state.value.distributions.firstOrNull { it.id == distribution.id } ?: return
         fun resetPlan(image: RootfsImage) = RootfsInstall(current.name, image, current.configuration, current.runtimePin,
             targetId = current.id, retiredStorageId = current.storageId,
-            expectedDistro = image.remote?.distroId ?: current.release?.id, guestUsername = current.guestUsername)
+            expectedDistro = image.remote?.distroId ?: current.release?.id, guestUsername = current.guestUsername,
+            installRuntimePackages = current.installRuntimePackages)
         val original = current.configuration.recipe?.rootfs?.let(RootfsImage::from) ?: current.image
         when {
             original != null -> installRootfs(resetPlan(original))

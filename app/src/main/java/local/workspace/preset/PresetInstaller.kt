@@ -1,6 +1,8 @@
 package local.workspace.preset
 
 import android.content.Context
+import local.workspace.R
+import local.workspace.tr
 import local.workspace.model.Distribution
 import local.workspace.runtime.GuestEngine
 import local.workspace.runtime.GuestOutput
@@ -21,8 +23,10 @@ internal class PresetInstaller(private val context: Context) {
 
     fun install(engine: GuestEngine, distribution: Distribution, rootfs: File, terminal: TerminalBuffer,
                 output: (ByteArray, Int) -> Unit, step: (String) -> Unit) {
-        val preset = checkNotNull(distribution.configuration.recipe)
-        for (command in preset.prepare) run(engine, distribution, rootfs, command, terminal, output, step)
+        val preset = distribution.configuration.recipe
+        for (command in preset?.prepare.orEmpty()) run(engine, distribution, rootfs, command, terminal, output, step)
+        if (distribution.installRuntimePackages) installRuntimePackages(engine, distribution, rootfs, terminal, output, step)
+        if (preset == null) return
         preset.packageCommand?.let { run(engine, distribution, rootfs, it, terminal, output, step) }
         for (file in preset.files) {
             val content = file.text?.toByteArray() ?: context.assets.open(checkNotNull(file.asset)).use {
@@ -35,6 +39,20 @@ internal class PresetInstaller(private val context: Context) {
         for (commands in listOf(preset.setup, preset.verify, preset.cleanup)) {
             for (command in commands) run(engine, distribution, rootfs, command, terminal, output, step)
         }
+    }
+
+    fun installRuntimePackages(engine: GuestEngine, distribution: Distribution, rootfs: File, terminal: TerminalBuffer,
+        output: (ByteArray, Int) -> Unit, step: (String) -> Unit = {},
+    ) {
+        val label = tr(R.string.workspace_runtime_packages)
+        val packages = RuntimePackages.forDistribution(distribution.release?.id)
+        if (packages == null) {
+            step(label)
+            val notice = (tr(R.string.workspace_runtime_packages_unsupported) + "\r\n").encodeToByteArray()
+            output(notice, notice.size)
+            return
+        }
+        run(engine, distribution, rootfs, packages.command(), terminal, output, step, label)
     }
 
     private fun run(engine: GuestEngine, distribution: Distribution, rootfs: File, command: GuestCommand, terminal: TerminalBuffer,

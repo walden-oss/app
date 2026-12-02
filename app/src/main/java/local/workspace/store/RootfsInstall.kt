@@ -38,6 +38,7 @@ internal data class RootfsInstall(
     val expectedDistro: String? = image.remote?.distroId,
     val generation: String = UUID.randomUUID().toString(),
     val guestUsername: String? = null,
+    val installRuntimePackages: Boolean = false,
 ) {
     init { require(guestUsername.isNullOrEmpty() || validGuestUsername(guestUsername)) }
 
@@ -47,6 +48,7 @@ internal data class RootfsInstall(
         .put("image", image.encode()).put("configuration", configuration.encode()).put("runtime", runtimePin?.name)
         .put("targetId", targetId)
         .put("retiredStorageId", retiredStorageId).put("expectedDistro", expectedDistro).put("guestUsername", guestUsername)
+        .put("installRuntimePackages", installRuntimePackages)
 
     companion object {
         fun decode(json: JSONObject): RootfsInstall {
@@ -57,7 +59,7 @@ internal data class RootfsInstall(
             return RootfsInstall(name, RootfsImage.decode(json.getJSONObject("image")), configuration,
                 json.optString("runtime").takeIf(String::isNotEmpty)?.let(RuntimeMode::valueOf), json.optString("targetId").ifEmpty { null },
                 json.optString("retiredStorageId").ifEmpty { null }, json.optString("expectedDistro").ifEmpty { null },
-                json.getString("generation"), json.optString("guestUsername").takeUnless { json.isNull("guestUsername") })
+                json.getString("generation"), json.optString("guestUsername").takeUnless { json.isNull("guestUsername") }, json.optBoolean("installRuntimePackages"))
         }
     }
 }

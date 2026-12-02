@@ -453,4 +453,9 @@
     <string name="driver_remove">移除驱动</string>
     <string name="driver_remove_message">从缓存移除 %1$s？使用它的容器将恢复使用容器内的驱动。</string>
     <string name="driver_removing">正在移除驱动</string>
+    <string name="workspace_runtime_packages">运行所需软件包</string>
+    <string name="workspace_install_runtime_packages">一并安装所需软件包</string>
+    <string name="workspace_runtime_packages_desc">通过容器的包管理器补装缺失的 D-Bus 和 Vulkan loader。</string>
+    <string name="workspace_runtime_packages_unsupported">此发行版没有预设的软件包安装方案。</string>
+    <string name="workspace_runtime_packages_installed">容器所需软件包已就绪</string>
 </resources>

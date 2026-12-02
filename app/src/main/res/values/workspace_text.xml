@@ -453,4 +453,9 @@
     <string name="driver_remove">Remove driver</string>
     <string name="driver_remove_message">Remove %1$s from the driver cache? Containers using it will return to their own drivers.</string>
     <string name="driver_removing">Removing driver</string>
+    <string name="workspace_runtime_packages">Runtime packages</string>
+    <string name="workspace_install_runtime_packages">Install required packages</string>
+    <string name="workspace_runtime_packages_desc">Use the container’s package manager to install D-Bus and the Vulkan loader if missing.</string>
+    <string name="workspace_runtime_packages_unsupported">No package recipe is available for this distribution.</string>
+    <string name="workspace_runtime_packages_installed">Container runtime packages are ready</string>
 </resources>

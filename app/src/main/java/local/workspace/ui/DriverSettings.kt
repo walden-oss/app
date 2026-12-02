@@ -15,6 +15,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -46,6 +48,7 @@ import local.workspace.driver.MesaSource
 import local.workspace.model.Settings
 import local.workspace.model.GuestArchitecture
 import local.workspace.model.Distribution
+import local.workspace.preset.RuntimePackages
 
 private fun distributionName(id: String) = when (id) {
     "archlinux" -> "Arch Linux"
@@ -163,6 +166,24 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
             select = { save(settings.copy(mesaPackage = it?.id.orEmpty())) }, remove = controller::removeDriver)
         if (selected.isNotEmpty() && drivers.installed.none { it.id == selected })
             Text(tr(R.string.text_selected_driver_is_missing_from_the_cache), color = MaterialTheme.colorScheme.error)
+    }
+
+    if (distribution != null && RuntimePackages.forDistribution(distribution.release?.id) != null) {
+        var installPackages by rememberSaveable(distribution.id) { mutableStateOf(false) }
+        val enabled = ready && !state.running && !state.importing && state.rootfs.install == null
+        FilledTonalButton(onClick = { installPackages = true }, enabled = enabled) {
+            Text(tr(R.string.workspace_install_runtime_packages))
+        }
+        if (installPackages) AlertDialog(onDismissRequest = { installPackages = false },
+            title = { Text(tr(R.string.workspace_install_runtime_packages)) },
+            text = { Text(tr(R.string.workspace_runtime_packages_desc)) },
+            confirmButton = {
+                Button(onClick = {
+                    installPackages = false
+                    controller.installDriverRuntimePackages(distribution)
+                }, enabled = enabled) { Text(tr(R.string.workspace_install_runtime_packages)) }
+            },
+            dismissButton = { TextButton(onClick = { installPackages = false }) { Text(tr(R.string.text_cancel)) } })
     }
 
     SettingsPanel(tr(R.string.text_driver_releases), action = {

@@ -735,12 +735,13 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
     configure: (Distribution) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     var importUsername by rememberSaveable { mutableStateOf("") }
+    var importRuntimePackages by rememberSaveable { mutableStateOf(true) }
     var naming by rememberSaveable { mutableStateOf(false) }
     var attaching by rememberSaveable { mutableStateOf(false) }
     var downloading by rememberSaveable { mutableStateOf(false) }
     var downloadingPreset by rememberSaveable { mutableStateOf(false) }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { controller.importRootfs(it, name, importUsername) }
+        uri?.let { controller.importRootfs(it, name, importUsername, importRuntimePackages) }
     }
     val canCreate = !state.running && !state.importing && state.rootfs.install == null
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -762,9 +763,10 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
     }
     if (downloading) RootfsDownloadDialog(state, controller) { downloading = false }
     if (downloadingPreset) PresetCatalogDialog(state, controller) { downloadingPreset = false }
-    if (naming) RootfsImportDialog(name, state.defaults.guestUsername, close = { naming = false }) { value, username ->
+    if (naming) RootfsImportDialog(name, state.defaults.guestUsername, close = { naming = false }) { value, username, packages ->
         name = value
         importUsername = username
+        importRuntimePackages = packages
         naming = false
         open.launch(arrayOf("*/*"))
     }

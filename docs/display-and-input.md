@@ -52,6 +52,12 @@ Debian and Alpine packages. Driver injection leaves the root filesystem
 untouched. Select the container's existing driver for an in-place Mesa
 or AHB configuration.
 
+Fedora, Debian, Ubuntu, Devuan and Alpine installs offer **Install required
+packages**, on by default. Walden checks for D-Bus and a loadable Vulkan
+loader, then installs missing packages with the container's package manager.
+The same action is available in driver settings for an existing supported
+container.
+
 ## Input
 
 The **Keyboard mapping** editor has an ANSI 104-key layout and extra

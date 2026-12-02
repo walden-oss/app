@@ -294,7 +294,8 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
                 architecture = if (external == null) GuestArchitecture.detect(root) else null,
                 runtimePin = savedRuntime.takeIf(String::isNotEmpty)?.let(RuntimeMode::valueOf),
                 guestUsername = info.optString("guestUsername",
-                    if (info.optBoolean("managedUser", info.has("preset"))) "workspace-${Process.myUid()}" else defaultGuestUsername))
+                    if (info.optBoolean("managedUser", info.has("preset"))) "workspace-${Process.myUid()}" else defaultGuestUsername),
+                installRuntimePackages = info.optBoolean("installRuntimePackages"))
             val configuration = configured?.let { GuestConfiguration.decode(it, name) }
                 ?: info.optJSONObject("preset")?.let(GuestPreset::decode)?.configuration
                 ?: migrateLegacyDesktop(distribution, root, settings(distribution))
@@ -472,16 +473,18 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
             if (username.isNotEmpty()) guestAccount(root, username)
             val distribution = Distribution(plan.logicalId, plan.name.trim(), release = release,
                 configuration = plan.configuration, image = plan.image, storageId = plan.generation,
-                architecture = GuestArchitecture.detect(root.toFile()), runtimePin = plan.runtimePin, guestUsername = username)
+                architecture = GuestArchitecture.detect(root.toFile()), runtimePin = plan.runtimePin, guestUsername = username,
+                installRuntimePackages = plan.installRuntimePackages)
             require(!distribution.prootOnly || plan.runtimePin in listOf(null, RuntimeMode.Auto, RuntimeMode.PRoot)) {
                 tr(R.string.container_runtime_incompatible)
             }
-            if (plan.configuration.recipe != null) provision(distribution, root.toFile())
+            if (plan.configuration.recipe != null || plan.installRuntimePackages) provision(distribution, root.toFile())
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             onPublish()
             val metadata = JSONObject().put("name", distribution.name).put("configuration", plan.configuration.encode())
                 .put("image", plan.image.encode()).put("storageId", distribution.storageId)
                 .put("runtime", plan.runtimePin?.name).put("guestUsername", username)
+                .put("installRuntimePackages", plan.installRuntimePackages)
             val registration = AtomicFile(File(distros, "${distribution.id}/metadata.json"))
             publishing = true
             registration.write(metadata.toString())

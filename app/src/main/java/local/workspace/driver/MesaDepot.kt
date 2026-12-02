@@ -145,11 +145,15 @@ internal class MesaDepot(files: File) {
         return runCatching {
             val receipt = JSONObject(File(directory, "package.json").readText())
             val original = receipt.optString("originalName")
-            val legacy = legacySource(original, receipt.getString("label"))
+            val storedLabel = receipt.getString("label")
+            val legacy = legacySource(original, storedLabel)
+            val source = MesaSource.identify(receipt.optString("source")) ?: legacy?.source
+            // Older receipts used this separator for both the source and the variant.
+            val label = if (source == null) storedLabel.replace(legacyLabelSeparator, " ")
+                else storedLabel.removePrefix(source.label + legacyLabelSeparator).substringBefore(legacyLabelSeparator)
             val target = legacy?.target ?: receipt.getString("target")
             val gpu = MesaGpu.valueOf(receipt.getString("gpu"))
-            val install = MesaInstall(id, receipt.getString("label"), target, gpu, directory, original,
-                MesaSource.identify(receipt.optString("source")) ?: legacy?.source,
+            val install = MesaInstall(id, label, target, gpu, directory, original, source,
                 receipt.optJSONObject("match")?.let(DriverMatch::decode) ?: legacy?.match ?: DriverMatch(),
                 receipt.optString("architecture").takeIf(String::isNotEmpty)?.let(GuestArchitecture::valueOf) ?: GuestArchitecture.ARM64,
                 receipt.optInt("layout", 1), receipt.optJSONObject("presentation")?.let(DriverPresentation::decode))
@@ -159,11 +163,13 @@ internal class MesaDepot(files: File) {
         }.getOrNull()
     }
 
+    private val legacyLabelSeparator = " \u00b7 "
+
     private fun legacySource(name: String, label: String): MesaRelease? {
         val tag = when {
             name.startsWith("Turnip-v") -> Regex("Turnip-(v[0-9.]+-[0-9]{8}(?:-r[0-9]+)?)").find(name)?.groupValues?.get(1)
             name.startsWith("mesa-turnip-android-") -> name.removePrefix("mesa-turnip-android-").removeSuffix(".zip")
-            name.startsWith("libvulkan_panfrost-") -> label.substringAfter(" · ")
+            name.startsWith("libvulkan_panfrost-") -> label.substringAfter(legacyLabelSeparator).substringBefore(legacyLabelSeparator)
             else -> label
         } ?: return null
         val file = DriverAsset(name, "", 0, "")
@@ -189,9 +195,8 @@ internal class MesaDepot(files: File) {
     fun download(release: MesaRelease, progress: (Long) -> Unit): MesaInstall {
         find(release.digest)?.takeUnless { it.needsPayloadUpdate(release) }?.let { return it }
         val manifest = release.manifest?.let(::downloadManifest)
-        val label = "${release.source.label} · ${release.title}"
         return open(release.file.url) { input ->
-            install(input, label, release.target, release.gpu, release.digest, release.bytes, release.format, manifest,
+            install(input, release.tag, release.target, release.gpu, release.digest, release.bytes, release.format, manifest,
                 release.file.name, release.source, release.architecture, release.match, progress)
         }
     }

@@ -229,8 +229,8 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
                     },
                     enabled = ready && (downloaded == null || pendingExport != null),
                     shapes = ListItemDefaults.segmentedShapes(index, shown.size),
-                    content = { Text(release.title) },
-                    supportingContent = { DriverSummary(release.target, release.architecture, release.bytes) },
+                    content = { Text(release.tag) },
+                    supportingContent = { DriverSummary(release.target, release.architecture, release.bytes, variant = release.match.variant) },
                     trailingContent = {
                         Icon(if (downloaded == null) Icons.Default.Add else Icons.Default.Check,
                             when {
@@ -277,10 +277,12 @@ private fun DriverFilterCheckbox(label: String, checked: Boolean, onCheckedChang
 }
 
 @Composable
-internal fun DriverSummary(target: String, architecture: GuestArchitecture, bytes: Long? = null) {
+internal fun DriverSummary(target: String, architecture: GuestArchitecture, bytes: Long? = null, source: String? = null, variant: String = "") {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(targetLabel(target), style = MaterialTheme.typography.labelMedium)
-        Text(architecture.nameOnLinux, style = MaterialTheme.typography.labelMedium)
+        source?.let { MetadataBadge(it) }
+        if (variant.isNotEmpty()) MetadataBadge(variant)
+        MetadataBadge(targetLabel(target))
+        MetadataBadge(architecture.nameOnLinux)
         bytes?.let { Text(tr(R.string.driver_size_mib, it / (1024.0 * 1024)), style = MaterialTheme.typography.labelMedium) }
     }
 }

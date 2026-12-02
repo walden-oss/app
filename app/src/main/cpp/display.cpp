@@ -225,7 +225,7 @@ Java_local_workspace_display_NativeDisplay_run(JNIEnv* env, jobject, jobject sur
                 const double slice = std::chrono::duration<double>(now - sample_time).count();
                 const int frames = submitted - sample_frames;
                 char text[96];
-                snprintf(text, sizeof(text), "%d submitted in %.2f s · %.1f submissions/s", frames, slice, frames / slice);
+                snprintf(text, sizeof(text), "%d submitted in %.2f s (%.1f submissions/s)", frames, slice, frames / slice);
                 jstring line = env->NewStringUTF(text);
                 if (!line) return nullptr;
                 env->CallVoidMethod(callback, report, line);
@@ -239,7 +239,7 @@ Java_local_workspace_display_NativeDisplay_run(JNIEnv* env, jobject, jobject sur
     }
     const double elapsed = std::chrono::duration<double>(Clock::now() - begin).count();
     char summary[160];
-    snprintf(summary, sizeof(summary), "%dx%d · %d submitted in %.2f s · %.1f submissions/s",
+    snprintf(summary, sizeof(summary), "%dx%d display, %d submitted in %.2f s (%.1f submissions/s)",
         width, height, submitted, elapsed, elapsed > 0 ? submitted / elapsed : 0);
     return env->NewStringUTF(summary);
 }

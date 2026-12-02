@@ -98,7 +98,7 @@ internal fun GraphicsProbe(settings: Settings, onEvent: (String) -> Unit, onComp
             setOnTouchListener { _, event ->
                 if (settings.touch == TouchMode.Disabled) false else {
                     if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN)
-                        onEvent("${settings.touch.label} · ${event.x.toInt()}, ${event.y.toInt()}")
+                        onEvent("${settings.touch.label} (${event.x.toInt()}, ${event.y.toInt()})")
                     true
                 }
             }

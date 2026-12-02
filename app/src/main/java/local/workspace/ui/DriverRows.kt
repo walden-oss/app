@@ -132,7 +132,7 @@ private fun CachedDriverRow(item: MesaInstall, first: Boolean, last: Boolean, ac
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(item.label, style = MaterialTheme.typography.titleSmall)
-                    DriverSummary(item.target, item.architecture)
+                    DriverSummary(item.target, item.architecture, source = item.source?.label, variant = item.match.variant)
                 }
                 if (active) Icon(Icons.Default.Check, tr(R.string.text_active))
             }

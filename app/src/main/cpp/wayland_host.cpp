@@ -980,7 +980,7 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
         env->DeleteGlobalRef(active_owner);
         active_owner = nullptr;
     }
-    return env->NewStringUTF(("Wayland 已关闭 · " + std::to_string(host.submitted) + " 个已提交帧").c_str());
+    return env->NewStringUTF(("Wayland 已关闭，" + std::to_string(host.submitted) + " 个已提交帧").c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL

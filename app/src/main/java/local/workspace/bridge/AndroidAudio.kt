@@ -37,7 +37,7 @@ internal object AudioRoutes {
         AudioDeviceInfo.TYPE_BUILTIN_MIC -> tr(R.string.text_built_in_microphone_1, device.id)
         AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> tr(R.string.text_earpiece)
         else -> (device.productName?.toString()?.filterNot(Char::isISOControl)?.take(60))
-            .orEmpty().ifEmpty { tr(R.string.text_android_audio_device) } + " · ${device.id}"
+            .orEmpty().ifEmpty { tr(R.string.text_android_audio_device) } + " (${device.id})"
     }
 }
 

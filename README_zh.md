@@ -2,7 +2,7 @@
   <img src="https://socialify.dev/walden-oss/app/image?name=0&amp;owner=0&amp;language=1&amp;custom_language=Kotlin&amp;description=1&amp;custom_description=Walden&amp;font=Inter&amp;pattern=Overlapping%20Hexagons&amp;theme=Auto&amp;logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDggMTA4Ij48cmVjdCB3aWR0aD0iMTA4IiBoZWlnaHQ9IjEwOCIgcng9IjI1IiBmaWxsPSIjMTkyMDM5Ii8%2BPHBhdGggZD0iTTI1IDQzVjMyYzAtNSA0LTkgOS05aDI3YTkgOSAwIDAgMSA5IDl2NGgtN3YtNGEyIDIgMCAwIDAtMi0ySDM0YTIgMiAwIDAgMC0yIDJ2MTFaIiBmaWxsPSIjNzdkOGM4Ii8%2BPHBhdGggZmlsbD0iI2M1ZDFmZiIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNNDIgMzhoMzRhOCA4IDAgMCAxIDggOHYyOWE4IDggMCAwIDEtOCA4SDQyYTggOCAwIDAgMS04LThWNDZhOCA4IDAgMCAxIDgtOFptMCA3Yy0uNiAwLTEgLjQtMSAxdjI5YzAgLjYuNCAxIDEgMWgzNGMuNiAwIDEtLjQgMS0xVjQ2YzAtLjYtLjQtMS0xLTFaIi8%2BPHBhdGggZD0ibTQ4IDU1IDQtNCAxMCA5LTEwIDktNC00IDYtNVptMTYgOWg4djVoLThaIiBmaWxsPSIjZWZmM2ZmIi8%2BPC9zdmc%2B" alt="Walden 与 Kotlin" width="820">
 </p>
 
-<p align="center"><a href="README.md">English</a> · 简体中文</p>
+<p align="center"><a href="README.md">English</a> &nbsp; 简体中文</p>
 
 <p align="center">
   <a href=".github/workflows/dev.yml"><img src="https://img.shields.io/badge/CI-Android%20build-5856D6?style=for-the-badge" alt="构建流程"></a>
@@ -81,7 +81,7 @@ Walden 在 Android 上运行 Linux 终端和 Wayland 应用。可以从最小镜
 1. 从仓库的 Actions 页面找到成功的 **Dev** 构建并
    下载对应设备架构的调试 APK 或 universal APK，也可参照[开发文档](docs/development.md)自行构建。
    设备需运行 Android 14 或更新版本。
-2. 在 ARM64 设备上可用「容器 → 客户端预设 → Fedora 45 · Niri」安装桌面。
+2. 在 ARM64 设备上可用「容器 → 客户端预设 → Fedora 45 (Niri)」安装桌面。
    选择「下载发行版」可安装本机架构的 Shell 环境。
 3. 选中容器后回到工作台。点「Niri」进入桌面，或点「启动终端」进入 Shell。
    点击就绪状态可以查看每项检查。

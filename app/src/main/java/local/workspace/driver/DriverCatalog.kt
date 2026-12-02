@@ -5,8 +5,8 @@ import local.workspace.model.GuestArchitecture
 import org.json.JSONObject
 
 internal enum class MesaGpu(val label: String, val library: String, val manifest: String, val deviceNode: String) {
-    PanVk("Mali · PanVK", "libvulkan_panfrost.so", "panfrost_icd.aarch64.json", "/dev/mali0"),
-    Turnip("Adreno · Turnip", "libvulkan_freedreno.so", "freedreno_icd.aarch64.json", "/dev/kgsl-3d0");
+    PanVk("Mali (PanVK)", "libvulkan_panfrost.so", "panfrost_icd.aarch64.json", "/dev/mali0"),
+    Turnip("Adreno (Turnip)", "libvulkan_freedreno.so", "freedreno_icd.aarch64.json", "/dev/kgsl-3d0");
 
     fun isManifestPath(path: String) = path.startsWith("usr/share/vulkan/icd.d/" + manifest.substringBefore('.')) &&
         path.substringAfter("usr/share/vulkan/icd.d/").let { '/' !in it && it.endsWith(".json") }
@@ -63,7 +63,6 @@ internal data class MesaRelease(
 ) {
     val digest get() = file.digest
     val bytes get() = file.bytes
-    val title get() = if (match.variant.isEmpty()) tag else "$tag · ${match.variant}"
     fun accepts(device: DriverDevice) = device.accepts(gpu, architecture) && match.accepts(device)
     fun supports(guest: Distribution?) = supportsLinuxDriver(target, architecture, guest)
 }

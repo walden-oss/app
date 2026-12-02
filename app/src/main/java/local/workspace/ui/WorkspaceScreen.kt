@@ -771,10 +771,10 @@ private fun Containers(state: WorkspaceState, controller: WorkspaceController,
         open.launch(arrayOf("*/*"))
     }
     if (attaching) EditDialog(tr(R.string.text_link_existing_root_filesystem), listOf(
-        EditField(tr(R.string.text_distribution_name), "Fedora"),
-        EditField(tr(R.string.text_root_filesystem_path), "/data/local/fedora-chroot/rootfs", tr(R.string.text_linux_root_filesystem_under_data_local)),
-        EditField(tr(R.string.text_linux_username), "w57736e", tr(R.string.text_use_an_existing_non_root_account_chroot_only),
-            linkedAccount = true),
+        EditField(tr(R.string.text_distribution_name), ""),
+        EditField(tr(R.string.text_root_filesystem_path), "", tr(R.string.text_linux_root_filesystem_under_data_local)),
+        EditField(tr(R.string.text_linux_username), state.defaults.guestUsername,
+            tr(R.string.text_use_an_existing_non_root_account_chroot_only), linkedAccount = true),
     ), { attaching = false }, confirmLabel = tr(R.string.text_connect)) { (label, path, user) ->
         controller.attachRootfs(label, path, user)
     }

@@ -95,7 +95,7 @@ void copy_rgbx_vector(uint32_t* target, const uint32_t* row, int count) {
 struct WindowTarget {
     std::shared_ptr<ANativeWindow> window;
     using Copy = decltype(&copy_rgbx);
-    Copy copy = copy_rgbx;
+    bool vectorized = false;
     void set(std::shared_ptr<ANativeWindow> source, int width, int height, int hz) {
         window = std::move(source);
         if (window) {
@@ -104,6 +104,10 @@ struct WindowTarget {
         }
     }
     bool present(wl_shm_buffer* source) {
+        return vectorized ? present_with<copy_rgbx_vector>(source) : present_with<copy_rgbx>(source);
+    }
+private:
+    template <Copy copy> bool present_with(wl_shm_buffer* source) {
         if (!window) return false;
         ANativeWindow_Buffer output{};
         if (ANativeWindow_lock(window.get(), &output, nullptr)) return false;
@@ -628,7 +632,7 @@ void Host::commit(Surface& surface) {
 
 void Host::frame(int64_t timeline) {
     frame_scheduled = false;
-    ++frame_sequence;
+    if (request_vsync) ++frame_sequence;
     if (!shown) return;
     if (auto* resource = shown->ready.resource) {
         auto started = Clock::now();
@@ -925,7 +929,7 @@ Java_local_workspace_display_DesktopSurface_run(JNIEnv* env, jobject self, jobje
     }
     Host host(width, height, hz, cap, fullscreen, std::move(text), stats_seconds);
     host.headless = !surface;
-    if (graphics_options & FastShm) host.target.copy = copy_rgbx_vector;
+    host.target.vectorized = graphics_options & FastShm;
     host.target_width = view_width;
     host.target_height = view_height;
     host.target.set(window, width, height, hz);

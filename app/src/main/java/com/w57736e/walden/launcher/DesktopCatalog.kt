@@ -71,7 +71,7 @@ internal fun scanDesktopApps(files: CatalogFiles, home: String, environment: Map
             if ((onlyId != null && id != onlyId) || !seen.add(id)) continue
             val guestPath = "$directory/$leaf"
             val source = files.read(guestPath)?.decodeToString() ?: continue
-            DesktopEntry.parse(id, guestPath, source, locale, desktops, ::executable)?.let(entries::add)
+            DesktopEntry.parse(id, guestPath, source, locale, desktops, home, ::executable)?.let(entries::add)
         }
     }
     roots.forEach { visit(it, "", 0) }

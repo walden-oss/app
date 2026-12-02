@@ -13,7 +13,7 @@ class DesktopEntryTest {
             Name[zh_CN]=示例
             Icon=example
             Exec=$exec
-        """.trimIndent() + "\n" + fields, Locale.SIMPLIFIED_CHINESE, emptySet()) {
+        """.trimIndent() + "\n" + fields, Locale.SIMPLIFIED_CHINESE, emptySet(), "/home/guest") {
             if (it == "example") "/usr/bin/example" else null
         }
 
@@ -34,6 +34,8 @@ class DesktopEntryTest {
     @Test fun rejectsMalformedCommandsAndIgnoresDesktopActions() {
         assertNull(parse("example \"unterminated"))
         assertNull(parse("example %z"))
+        assertNull(parse("example bad\u0000arg"))
+        assertEquals("/home/guest", parse("example")?.command?.workingDirectory)
         assertNull(parse("example", "Path=relative"))
         assertEquals(listOf("/usr/bin/example"), parse("example", "[Desktop Action Extra]\nExec=missing")?.command?.argv)
     }

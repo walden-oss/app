@@ -15,25 +15,29 @@ internal data class DesktopEntry(
     fun score(query: List<String>): Int? {
         var total = 0
         for (word in query) {
-            val best = terms.mapIndexedNotNull { field, term ->
+            var best = Int.MAX_VALUE
+            for ((field, term) in terms.withIndex()) {
                 val start = term.indexOf(word)
-                if (start >= 0) field * 16 + (if (start == 0) 0 else 4) + (if (term == word) 0 else 1)
+                val score = if (start >= 0) field * 16 + (if (start == 0) 0 else 4) + (if (term == word) 0 else 1)
                 else {
                     var offset = -1
                     for (letter in word) {
                         offset = term.indexOf(letter, offset + 1)
-                        if (offset < 0) return@mapIndexedNotNull null
+                        if (offset < 0) break
                     }
+                    if (offset < 0) continue
                     64 + field * 16 + offset
                 }
-            }.minOrNull() ?: return null
+                if (score < best) best = score
+            }
+            if (best == Int.MAX_VALUE) return null
             total += best
         }
         return total
     }
 
     companion object {
-        fun parse(id: String, path: String, source: String, locale: Locale, desktops: Set<String>,
+        fun parse(id: String, path: String, source: String, locale: Locale, desktops: Set<String>, home: String,
                   executable: (String) -> String?): DesktopEntry? {
             val fields = iniGroup(source, "Desktop Entry")
             if (fields["Type"] != "Application" || listOf("Hidden", "NoDisplay", "Terminal").any {
@@ -70,9 +74,9 @@ internal data class DesktopEntry(
                     }
                 }
             }
-            if (argv.isEmpty()) return null
+            if (argv.isEmpty() || argv.any { '\u0000' in it }) return null
             argv[0] = executable(argv.first()) ?: return null
-            val directory = fields["Path"]?.let(::unescape)?.takeIf(String::isNotBlank) ?: "/"
+            val directory = fields["Path"]?.let(::unescape)?.takeIf(String::isNotBlank) ?: home
             if (!directory.startsWith('/') || directory.any(Char::isISOControl)) return null
             return DesktopEntry(id, name, icon, listOfNotNull(local("GenericName"), local("Keywords")).joinToString(" "),
                 GuestCommand(argv, workingDirectory = directory))

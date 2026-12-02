@@ -88,6 +88,9 @@ struct Commit {
     wl_resource* resource;
     wl_event_source* wait_source = nullptr;
     std::optional<size_t> vulkan_slot{};
+    VulkanDmaBuf* vulkan = nullptr;
+    int copy_fence = -1;
+    wl_event_source* copy_source = nullptr;
     std::shared_ptr<Release> released = std::make_shared<Release>();
     Commit(wl_resource* source, const std::shared_ptr<ReleaseSignal>& signal) : resource(source) {
         released->signal = signal;
@@ -99,8 +102,45 @@ struct Commit {
         wl_resource_add_destroy_listener(source, &listener);
     }
     ~Commit() {
+        if (copy_source) wl_event_source_remove(copy_source);
+        if (copy_fence >= 0) close(copy_fence);
         if (wait_source) wl_event_source_remove(wait_source);
         if (resource) wl_list_remove(&listener.link);
+    }
+
+    void release_buffer() {
+        if (!resource) return;
+        auto* client = wl_resource_get_client(resource);
+        wl_buffer_send_release(resource);
+        wl_list_remove(&listener.link);
+        resource = nullptr;
+        wl_client_flush(client);
+    }
+
+    void copy_complete() {
+        vulkan->source_complete(*vulkan_slot);
+        release_buffer();
+        if (copy_source) {
+            wl_event_source_remove(copy_source);
+            copy_source = nullptr;
+        }
+        if (copy_fence >= 0) {
+            close(copy_fence);
+            copy_fence = -1;
+        }
+    }
+
+    void watch_copy(wl_event_loop* loop, int fence) {
+        if (fence < 0) {
+            copy_complete();
+            return;
+        }
+        copy_fence = fcntl(fence, F_DUPFD_CLOEXEC, 0);
+        if (copy_fence < 0) return; // Retire with the output release if duplicating the fence fails.
+        copy_source = wl_event_loop_add_fd(loop, copy_fence, WL_EVENT_READABLE, [](int, uint32_t, void* data) {
+            static_cast<Commit*>(data)->copy_complete();
+            return 0;
+        }, this);
     }
 };
 const struct wl_buffer_interface buffer_methods = {destroy};
@@ -438,6 +478,8 @@ AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline) {
         buffer = frame->buffer;
         fence = frame->acquire_fence;
         commit->vulkan_slot = frame->slot;
+        commit->vulkan = self.vulkan.get();
+        commit->watch_copy(self.loop, fence);
         result = AhbPresentation::VulkanCopy;
     }
     auto* change = ASurfaceTransaction_create();
@@ -467,7 +509,6 @@ AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline) {
 void WaylandAhb::retire() {
     auto& self = *impl;
     bool retry = !self.release_events;
-    bool sent = false;
     std::erase_if(self.queued, [&](const auto& commit) {
         if (!commit->released->done()) {
             int fd = commit->released->fence.load(std::memory_order_acquire);
@@ -482,12 +523,8 @@ void WaylandAhb::retire() {
             return false;
         }
         if (commit->vulkan_slot) self.vulkan->release(*commit->vulkan_slot);
-        if (commit->resource) {
-            wl_buffer_send_release(commit->resource);
-            sent = true;
-        }
+        commit->release_buffer();
         return true;
     });
-    if (sent) wl_display_flush_clients(self.display);
     if (retry && !self.queued.empty()) wl_event_source_timer_update(self.release_timer, 2);
 }

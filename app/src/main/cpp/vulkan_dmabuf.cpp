@@ -453,6 +453,10 @@ std::optional<VulkanDmaBuf::Frame> VulkanDmaBuf::copy(const std::shared_ptr<Imag
     return Frame{slot.buffer, -1, index};
 }
 
+void VulkanDmaBuf::source_complete(size_t index) {
+    impl->slots[index]->source.reset();
+}
+
 void VulkanDmaBuf::release(size_t index) {
     auto& slot = impl->slots[index];
     slot->leased = false;

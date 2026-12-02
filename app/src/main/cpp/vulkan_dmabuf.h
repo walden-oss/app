@@ -21,6 +21,7 @@ public:
     bool supports(bool rgba) const;
     std::shared_ptr<Image> import(int fd, uint32_t width, uint32_t height, uint32_t stride, bool rgba);
     std::optional<Frame> copy(const std::shared_ptr<Image>& source, int fd);
+    void source_complete(size_t slot);
     void release(size_t slot);
 
 private:

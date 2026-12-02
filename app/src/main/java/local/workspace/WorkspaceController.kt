@@ -53,6 +53,8 @@ import local.workspace.runtime.isBusStatus
 import local.workspace.runtime.systemBusCheck
 import local.workspace.store.WorkspaceStore
 import local.workspace.store.SessionLogEntry
+import local.workspace.store.SessionLogStore
+import local.workspace.runtime.SessionTranscript
 import local.workspace.store.InstallCheckpoint
 import local.workspace.store.InstallStep
 import local.workspace.store.RootfsInstall
@@ -92,7 +94,6 @@ internal data class WorkspaceState(
     val importing: Boolean = false,
     val shizuku: String = tr(R.string.text_shizuku_not_connected),
     val shizukuAuthorized: Boolean = false,
-    val logs: String = "",
     val drivers: DriverState = DriverState(),
     val rootfs: RootfsState = RootfsState(),
     val terminal: TerminalBuffer? = null,
@@ -140,6 +141,9 @@ internal data class DriverCatalog(
 
 internal class WorkspaceController(private val context: Context) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val transcript = SessionTranscript(scope, SessionLogStore.logLimit)
+    val liveLog get() = transcript.text
+    fun logSnapshot() = transcript.snapshot()
     private val chroot = ChrootEngine(context)
     private val store = WorkspaceStore(context.filesDir, File(context.applicationInfo.nativeLibraryDir), chroot::eraseManagedRootfs)
     private val depot = MesaDepot(context.filesDir)
@@ -361,9 +365,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private fun finishInstall(plan: RootfsInstall, installed: Distribution) {
         val before = state.value.selected
         if (plan.targetId == null && installed.guestUsername.isNotEmpty()) {
-            val settings = store.settings(installed)
+            val settings = store.preferences.settings(installed)
             if (settings.guestUsername.ifEmpty { defaultGuestUsername } != installed.guestUsername) {
-                store.save(settings.copy(guestUsername = installed.guestUsername), installed)
+                store.preferences.save(settings.copy(guestUsername = installed.guestUsername), installed)
             }
         }
         if (plan.targetId == null || before?.id == plan.targetId) store.select(installed)
@@ -371,7 +375,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         val selected = store.selected(distributions)
         store.forgetRootfs(plan)
         val output = state.value.rootfs.installTerminal
-        state.update { it.copy(distributions = distributions, selected = selected, settings = store.settings(selected),
+        state.update { it.copy(distributions = distributions, selected = selected, settings = store.preferences.settings(selected),
             readiness = null, desktopResult = it.desktopResult?.takeUnless { result -> result.first == installed.id },
             lastLaunch = it.lastLaunch?.takeUnless { launch -> launch.distributionId == installed.id },
             rootfs = it.rootfs.copy(install = null, installVisible = false, installStep = null, installTerminal = null)) }
@@ -443,16 +447,17 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             val distributions = store.distributions()
             val selected = store.selected(distributions)
             val installedDrivers = depot.installed()
-            val defaultDriver = store.settings().mesaPackage
+            val defaultDriver = store.preferences.settings().mesaPackage
             installedDrivers.firstOrNull { it.distributionSpecific && it.id == defaultDriver }?.let { legacy ->
-                store.scopeCachedDriver(legacy.id, distributions.filter(legacy::supports))
+                store.preferences.scopeCachedDriver(legacy.id, distributions.filter(legacy::supports))
             }
-            val defaults = store.settings()
+            val defaults = store.preferences.settings()
             val checkpoint = runCatching { store.pendingRootfs() }.getOrNull()
-            state.value = WorkspaceState(store.settings(selected), distributions, selected, shizuku = state.value.shizuku,
-                shizukuAuthorized = state.value.shizukuAuthorized, logs = store.lastLog(),
+            transcript.reset(store.sessionLogs.lastLog())
+            state.value = WorkspaceState(store.preferences.settings(selected), distributions, selected, shizuku = state.value.shizuku,
+                shizukuAuthorized = state.value.shizukuAuthorized,
                 drivers = DriverState(installed = installedDrivers), defaults = defaults,
-                logHistory = store.logs(), appearance = store.appearance(), fonts = fonts.installed(),
+                logHistory = store.sessionLogs.logs(), appearance = store.appearance(), fonts = fonts.installed(),
                 probeSettings = store.probeSettings(defaults), prootBinaries = prootBinaries.state(), qemu = qemu.state(),
                 rootfs = RootfsState(install = checkpoint?.plan, installStep = checkpoint?.step,
                     installFailed = checkpoint?.failed == true, installError = checkpoint?.error))
@@ -473,7 +478,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     }
 
     fun select(distribution: Distribution) {
-        runCatching { store.settings(distribution).also { store.select(distribution) } }
+        runCatching { store.preferences.settings(distribution).also { store.select(distribution) } }
             .onSuccess { settings -> state.update { it.copy(selected = distribution, settings = settings) } }
             .onFailure { message(it.localizedMessage) }
     }
@@ -544,7 +549,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             state.update { it.copy(drivers = it.drivers.copy(removing = true)) }
             try {
                 runInterruptible(Dispatchers.IO) {
-                    store.forgetDriver(install.id)
+                    store.preferences.forgetDriver(install.id)
                     depot.remove(install.id)
                 }
             } finally {
@@ -563,7 +568,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             val log = StringBuilder()
             try {
                 runInterruptible(Dispatchers.IO) {
-                    val preferred = distribution.runtime(store.settings(distribution).runtime)
+                    val preferred = distribution.runtime(store.preferences.settings(distribution).runtime)
                     val mode = if (preferred == RuntimeMode.Auto) RuntimeMode.PRoot else preferred
                     installer.installRuntimePackages(engines.getValue(mode), distribution, store.rootfs(distribution),
                         output, { bytes, length ->
@@ -682,17 +687,17 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     }
 
     fun beginDisplayProbe() {
-        state.update { it.copy(logs = "") }
+        transcript.reset()
     }
 
     fun completeDisplayProbe(started: Long, result: String) {
         append(result)
-        val entry = SessionLogEntry(started, tr(R.string.text_display_probe), state.value.logs)
+        val entry = SessionLogEntry(started, tr(R.string.text_display_probe), transcript.snapshot())
         scope.launch(Dispatchers.IO) { archive(entry) }
     }
 
     private fun archive(entry: SessionLogEntry) {
-        runCatching { store.saveLog(entry) }
+        runCatching { store.sessionLogs.saveLog(entry) }
             .onSuccess { history -> state.update { it.copy(logHistory = history) } }
             .onFailure { message(it.localizedMessage) }
     }
@@ -717,12 +722,12 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         save(state.value.defaults.copy(retainedProbeProfiles = profiles), announce = false)
     }
 
-    fun settingsFor(distribution: Distribution) = store.settings(distribution)
+    fun settingsFor(distribution: Distribution) = store.preferences.settings(distribution)
 
-    fun hasOverrides(distribution: Distribution) = store.hasOverrides(distribution)
+    fun hasOverrides(distribution: Distribution) = store.preferences.hasOverrides(distribution)
 
     fun save(settings: Settings, announce: Boolean = true, distribution: Distribution? = null) {
-        runCatching { store.save(settings, distribution) }
+        runCatching { store.preferences.save(settings, distribution) }
             .onSuccess {
                 reloadSettings()
                 if (announce) message(tr(R.string.text_configuration_saved))
@@ -743,18 +748,18 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             update()
             val entries = store.distributions()
             val selected = store.selected(entries)
-            state.update { it.copy(distributions = entries, selected = selected, settings = store.settings(selected),
+            state.update { it.copy(distributions = entries, selected = selected, settings = store.preferences.settings(selected),
                 settingsRevision = it.settingsRevision + 1, readiness = null) }
         }.onFailure { message(it.localizedMessage ?: tr(R.string.container_config_invalid)) }.isSuccess
     }
 
     fun resetContainerSettings(distribution: Distribution) {
-        runCatching { store.reset(distribution) }.onSuccess { reloadSettings() }.onFailure { message(it.localizedMessage) }
+        runCatching { store.preferences.reset(distribution) }.onSuccess { reloadSettings() }.onFailure { message(it.localizedMessage) }
     }
 
     private fun reloadSettings() {
         state.update { current ->
-            current.copy(settings = store.settings(current.selected), defaults = store.settings(),
+            current.copy(settings = store.preferences.settings(current.selected), defaults = store.preferences.settings(),
                 settingsRevision = current.settingsRevision + 1)
         }
     }
@@ -784,7 +789,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 val selected = store.selected(entries)
                 if (state.value.selected?.id == distribution.id && selected != null && selected.id != distribution.id)
                     runCatching { store.select(selected) }.onFailure { message(it.localizedMessage) }
-                state.update { it.copy(distributions = entries, selected = selected, settings = store.settings(selected),
+                state.update { it.copy(distributions = entries, selected = selected, settings = store.preferences.settings(selected),
                     importing = false, readiness = null, desktopResult = it.desktopResult?.takeUnless { result ->
                         result.first == distribution.id
                     }) }
@@ -831,7 +836,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         scope.launch {
             try {
                 val entry = withContext(Dispatchers.IO) { store.attach(name, chroot.inspect(path, user)).also(store::select) }
-                val settings = store.settings(entry)
+                val settings = store.preferences.settings(entry)
                 state.update { it.copy(distributions = store.distributions(), selected = entry, settings = settings) }
                 message(tr(R.string.text_root_filesystem_linked_chroot_only))
             } catch (error: Exception) {
@@ -1048,7 +1053,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             diagnostic(ReadinessCheck(key, label, false, error))
         val previous = state.value.terminal
         readinessJob?.cancel()
-        state.update { it.copy(running = true, logs = "", terminal = terminal,
+        transcript.reset()
+        state.update { it.copy(running = true, terminal = terminal,
             desktopResult = if (desktop != null) null else it.desktopResult,
             lastLaunch = LaunchReadiness(distribution.id, startedAt)) }
         previous?.close()
@@ -1169,21 +1175,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                             if (terminal == null) {
                                 output.bufferedReader().useLines { lines -> lines.forEach(::append) }
                             } else {
-                                val changed = Channel<Unit>(Channel.CONFLATED)
-                                val pending = StringBuilder()
-                                fun publishTranscript() = synchronized(pending) {
-                                    if (pending.isNotEmpty()) {
-                                        val text = pending.toString()
-                                        pending.setLength(0)
-                                        state.update { it.copy(logs = (it.logs + text).takeLast(WorkspaceStore.logLimit)) }
-                                    }
-                                }
-                                val publisher = launch(Dispatchers.Default) {
-                                    for (ignored in changed) {
-                                        delay(125)
-                                        publishTranscript()
-                                    }
-                                }
                                 val bytes = object : java.io.FilterInputStream(output) {
                                     override fun read(buffer: ByteArray, offset: Int, size: Int): Int {
                                         val count = super.read(buffer, offset, size)
@@ -1191,24 +1182,13 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                                         return count
                                     }
                                 }
-                                try {
-                                    bytes.reader().use { reader ->
-                                        val chunk = CharArray(4096)
-                                        while (true) {
-                                            val count = reader.read(chunk)
-                                            if (count < 0) break
-                                            synchronized(pending) {
-                                                pending.append(chunk, 0, count)
-                                                val excess = pending.length - WorkspaceStore.logLimit
-                                                if (excess > 0) pending.delete(0, excess)
-                                            }
-                                            changed.trySend(Unit)
-                                        }
+                                bytes.reader().use { reader ->
+                                    val chunk = CharArray(4096)
+                                    while (true) {
+                                        val count = reader.read(chunk)
+                                        if (count < 0) break
+                                        transcript.append(chunk, count)
                                     }
-                                } finally {
-                                    publisher.cancel()
-                                    changed.close()
-                                    publishTranscript()
                                 }
                             }
                         } finally {
@@ -1238,7 +1218,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             finally {
                 systemBus?.close()
                 terminal?.finish()
-                archive(SessionLogEntry(startedAt, distribution.name, state.value.logs, distribution.id))
+                archive(SessionLogEntry(startedAt, distribution.name, transcript.snapshot(), distribution.id))
                 if (state.getAndUpdate { it.copy(running = false) }.running && exitCode != 0)
                     message(exitCode?.let { tr(R.string.text_session_exited_with_status_1_see_log, it) }
                         ?: tr(R.string.text_unable_to_start_see_log))
@@ -1251,7 +1231,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         handle?.close()
     }
 
-    fun append(line: String) = state.update { it.copy(logs = (it.logs + line + "\n").takeLast(WorkspaceStore.logLimit)) }
+    fun append(line: String) = transcript.appendLine(line)
     fun message(value: String?) {
         if (!value.isNullOrBlank()) noticeQueue.trySend(value)
     }

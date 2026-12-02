@@ -15,7 +15,6 @@ import local.workspace.model.defaultGuestUsername
 import local.workspace.model.validGuestUsername
 import local.workspace.model.GuestArchitecture
 import local.workspace.model.Settings
-import local.workspace.model.StatisticsPreferences
 import local.workspace.model.RuntimeMode
 import local.workspace.preset.GuestConfiguration
 import local.workspace.preset.GuestPreset
@@ -24,7 +23,6 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import org.tukaani.xz.XZInputStream
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
@@ -40,18 +38,15 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
-internal data class SessionLogEntry(val time: Long, val distribution: String, val text: String, val distributionId: String? = null)
+private val distroId = Regex("[a-z0-9-]{1,48}")
 
 internal class WorkspaceStore(files: File, private val nativeDirectory: File,
     private val eraseManagedRootfs: (String) -> Unit = {}) {
     private val appearanceFile = AtomicFile(File(files, "appearance.json"))
     private val probeFile = AtomicFile(File(files, "probe-settings.json"))
-    private val settingsFile = AtomicFile(File(files, "workspace.json"))
-    private val oldProfiles = File(files, "profiles.json")
     private val distros = File(files, "distros").apply { mkdirs() }
     private val removedPrefix = ".removed-"
     private val selection = AtomicFile(File(files, "selected-distro"))
-    private val sessionLog = AtomicFile(File(files, "last-session.log"))
     private val pendingInstall = AtomicFile(File(files, "rootfs-install.json"))
     val installTranscript = InstallTranscript(File(files, "rootfs-install.log"))
     val images = RootfsImages(files)
@@ -68,51 +63,8 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
     }
 
 
-    private val logHistory = AtomicFile(File(files, "session-history.json"))
-
-    fun lastLog(): String = runCatching { sessionLog.readFully().toString(Charsets.UTF_8).takeLast(logLimit) }
-        .getOrDefault("")
-
-    @Synchronized
-    fun logs(): List<SessionLogEntry> {
-        val history = logHistory.readOrNull()?.let(::JSONArray)
-        if (history == null) return lastLog().takeIf(String::isNotBlank)?.let {
-            listOf(SessionLogEntry(sessionLog.baseFile.lastModified(), "", it))
-        }.orEmpty()
-        return List(minOf(history.length(), logCount)) { index ->
-            val entry = history.getJSONObject(index)
-            SessionLogEntry(entry.getLong("time"), entry.getString("distribution"), entry.getString("text"),
-                entry.optString("distributionId").takeIf(String::isNotBlank))
-        }
-    }
-
-    @Synchronized
-    fun saveLog(entry: SessionLogEntry): List<SessionLogEntry> {
-        val latest = entry.copy(text = entry.text.takeLast(logLimit))
-        val history = (listOf(latest) + logs()).take(logCount)
-        val json = JSONArray(history.map { JSONObject().put("time", it.time)
-            .put("distribution", it.distribution).put("text", it.text).put("distributionId", it.distributionId) })
-        logHistory.write(json.toString())
-        sessionLog.write(latest.text)
-        return history
-    }
-
-    private fun AtomicFile.readOrNull(): String? = try {
-        readFully().toString(Charsets.UTF_8)
-    } catch (_: java.io.FileNotFoundException) {
-        null
-    }
-
-    private fun AtomicFile.write(text: String) {
-        val output = startWrite()
-        try {
-            output.write(text.toByteArray(Charsets.UTF_8))
-            finishWrite(output)
-        } catch (error: Exception) {
-            failWrite(output)
-            throw error
-        }
-    }
+    val sessionLogs = SessionLogStore(files)
+    val preferences = WorkspaceSettingsStore(files)
 
     fun appearance(): Appearance = appearanceFile.readOrNull()?.let { Appearance.decode(JSONObject(it)) } ?: Appearance()
 
@@ -124,145 +76,6 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
 
     @Synchronized
     fun saveProbeSettings(value: Settings) = probeFile.write(value.validate().copy(retainedProbeProfiles = emptyList()).encode().toString())
-
-    private fun settingsRecord(): JSONObject {
-        if (settingsFile.baseFile.isFile || File(settingsFile.baseFile.path + ".bak").isFile)
-            return JSONObject(settingsFile.readFully().toString(Charsets.UTF_8)).apply {
-                fun migrateDesktop(settings: JSONObject?) {
-                    val desktop = settings?.optJSONObject("desktop") ?: return
-                    StatisticsPreferences.migrateDetails(desktop)
-                    if (desktop.has("backShowsKeyboard")) {
-                        if (!desktop.has("backAction"))
-                            desktop.put("backAction", if (desktop.optBoolean("backShowsKeyboard")) "Keyboard" else "Backspace")
-                        desktop.remove("backShowsKeyboard")
-                    }
-                }
-                migrateDesktop(this)
-                optJSONObject("distributionSettings")?.let { entries ->
-                    entries.keys().forEach { migrateDesktop(entries.optJSONObject(it)) }
-                }
-            }
-        if (!oldProfiles.isFile || oldProfiles.length() > 524288) return Settings().encode()
-        val profiles = JSONObject(oldProfiles.readText()).getJSONArray("profiles")
-        require(profiles.length() in 1..500)
-        return Settings(retainedProbeProfiles = List(profiles.length()) { profiles.getJSONObject(it).toString() }).encode()
-    }
-
-    fun settings(distribution: Distribution? = null): Settings {
-        val record = settingsRecord()
-        val defaults = Settings.decode(record)
-        val override = distribution?.let { overrides(record).optJSONObject(it.id) }
-        if (override == null) return defaults
-        val effective = merge(defaults.encode(), override)
-        effective.put("runtime", defaults.runtime.name)
-        return Settings.decode(effective)
-    }
-
-    fun hasOverrides(distribution: Distribution): Boolean =
-        overrides(settingsRecord()).has(distribution.id)
-
-    @Synchronized
-    fun save(settings: Settings, distribution: Distribution?) {
-        val previous = settingsRecord()
-        val distributions = overrides(previous)
-        val defaults = Settings.decode(previous).encode()
-        val edited = settings.validate().encode()
-        if (distribution != null) {
-            val stored = distributions.optJSONObject(distribution.id) ?: JSONObject()
-            val patch = updatePatch(defaults, merge(defaults, stored), edited, stored)
-            if (patch.length() == 0) distributions.remove(distribution.id) else distributions.put(distribution.id, patch)
-        }
-        writeSettings(if (distribution == null) edited else defaults, distributions)
-    }
-
-    @Synchronized
-    fun reset(distribution: Distribution) {
-        val record = settingsRecord()
-        val distributions = overrides(record)
-        distributions.remove(distribution.id)
-        writeSettings(Settings.decode(record).encode(), distributions)
-    }
-
-    @Synchronized
-    fun scopeCachedDriver(id: String, compatible: List<Distribution>) {
-        val record = settingsRecord()
-        val defaults = Settings.decode(record)
-        if (defaults.mesaPackage != id) return
-        val entries = overrides(record)
-        for (distribution in compatible) {
-            val patch = entries.optJSONObject(distribution.id) ?: JSONObject()
-            if (!patch.has("mesaPackage")) {
-                patch.put("mesaPackage", id)
-                entries.put(distribution.id, patch)
-            }
-        }
-        writeSettings(defaults.copy(mesaPackage = "").encode(), entries)
-    }
-
-    @Synchronized
-    fun forgetDriver(id: String) {
-        val record = settingsRecord()
-        val existing = Settings.decode(record)
-        val defaults = if (existing.mesaPackage == id) existing.copy(mesaPackage = "") else existing
-        val entries = overrides(record)
-        for (key in entries.keys().asSequence().toList()) {
-            val override = entries.optJSONObject(key) ?: continue
-            if (override.optString("mesaPackage") == id) {
-                if (defaults.mesaPackage.isEmpty()) override.remove("mesaPackage") else override.put("mesaPackage", "")
-                if (override.length() == 0) entries.remove(key)
-            }
-        }
-        writeSettings(defaults.encode(), entries)
-    }
-
-    private fun writeSettings(defaults: JSONObject, overrides: JSONObject) {
-        defaults.put("distributionSettings", overrides)
-        defaults.put("settingsOverrideVersion", 2)
-        settingsFile.write(defaults.toString(2))
-    }
-
-    private fun overrides(record: JSONObject): JSONObject {
-        val entries = record.optJSONObject("distributionSettings") ?: return JSONObject()
-        if (record.optInt("settingsOverrideVersion") == 2) return entries
-        // Older builds stored whole values for their limited set of distro options.
-        val defaults = Settings.decode(record).encode()
-        return JSONObject().apply {
-            for (id in entries.keys()) {
-                val value = entries.optJSONObject(id) ?: continue
-                val patch = updatePatch(defaults, defaults, merge(defaults, value), JSONObject())
-                if (patch.length() != 0) put(id, patch)
-            }
-        }
-    }
-
-    private fun merge(base: JSONObject, patch: JSONObject): JSONObject = JSONObject().apply {
-        for (key in base.keys()) {
-            val fallback = base.get(key)
-            val changed = patch.opt(key)
-            put(key, if (key in nestedSettings && fallback is JSONObject && changed is JSONObject)
-                merge(fallback, changed) else changed ?: fallback)
-        }
-    }
-
-    private fun updatePatch(defaults: JSONObject, current: JSONObject, edited: JSONObject, stored: JSONObject): JSONObject =
-        JSONObject().apply {
-            for (key in edited.keys()) {
-                if (key == "schema" || key == "probeProfiles") continue
-                val fallback = defaults.get(key)
-                val value = edited.get(key)
-                val prior = current.get(key)
-                if (key in nestedSettings && fallback is JSONObject && prior is JSONObject && value is JSONObject) {
-                    val children = updatePatch(fallback, prior, value, stored.optJSONObject(key) ?: JSONObject())
-                    if (children.length() != 0) put(key, children)
-                } else if (sameValue(prior, value)) {
-                    if (stored.has(key)) put(key, stored.get(key))
-                } else if (!sameValue(fallback, value)) put(key, value)
-            }
-        }
-
-    private fun sameValue(a: Any, b: Any): Boolean = if (a is JSONObject && b is JSONObject)
-        a.length() == b.length() && a.keys().asSequence().all { b.has(it) && sameValue(a.get(it), b.get(it)) }
-    else a == b
 
     @Synchronized
     fun distributions(): List<Distribution> = distros.listFiles().orEmpty()
@@ -290,7 +103,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
                 configured?.optJSONObject("install")?.optJSONObject("rootfs")?.optString("source") == "fedora" &&
                 configured?.optJSONObject("launch")?.optString("primaryId") == "niri") "Fedora 45 (Niri)" else storedName
             val savedRuntime = info.optString("runtime").ifEmpty {
-                if (configured == null) overrides(settingsRecord()).optJSONObject(it.name)?.optString("runtime").orEmpty() else ""
+                if (configured == null) preferences.legacyRuntime(it.name) else ""
             }
             val distribution = Distribution(it.name, name, external, release,
                 image = info.optJSONObject("image")?.let(RootfsImage::decode), storageId = storageId, legacyLinks = legacyLinks,
@@ -301,7 +114,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
                 installRuntimePackages = info.optBoolean("installRuntimePackages"))
             val configuration = configured?.let { GuestConfiguration.decode(it, name) }
                 ?: info.optJSONObject("preset")?.let(GuestPreset::decode)?.configuration
-                ?: migrateLegacyDesktop(distribution, root, settings(distribution))
+                ?: migrateLegacyDesktop(distribution, root, preferences.settings(distribution))
             if (configured == null) {
                 info.put("configuration", configuration.encode()).put("guestUsername", distribution.guestUsername)
                     .put("runtime", distribution.runtimePin?.name)
@@ -425,10 +238,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
                     removeManagedTree(File(distros, storageId).toPath())
                 }
             }
-            val record = settingsRecord()
-            val settings = overrides(record)
-            if (installed.none { it.id == id } && settings.remove(id) != null)
-                writeSettings(Settings.decode(record).encode(), settings)
+            if (installed.none { it.id == id }) preferences.removeOverride(id)
             removeManagedTree(entry.toPath())
         }
     }
@@ -762,11 +572,6 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
         }
     }
 
-    private fun validId(id: String) = Regex("[a-z0-9-]{1,48}").matches(id)
+    private fun validId(id: String) = distroId.matches(id)
 
-    companion object {
-        const val logLimit = 120_000
-        private const val logCount = 12
-        private val nestedSettings = setOf("desktop", "devices", "chrootDevices", "graphicsTuning")
-    }
 }

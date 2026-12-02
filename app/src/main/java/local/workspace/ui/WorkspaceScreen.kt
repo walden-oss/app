@@ -409,7 +409,9 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                     val active = navigation.current == WorkspaceTab.Home
                     // During a preview, only the foreground entry may own the live PTY view.
                     val preview = if (!active) {
-                        val transcript = if (sessionTerminal != null) state.logs else savedTranscript
+                        val transcript = remember(sessionTerminal, savedTranscript) {
+                            if (sessionTerminal != null) controller.logSnapshot() else savedTranscript
+                        }
                         rememberTerminalHistory(transcript?.takeLast(32 * 1024)?.takeIf(String::isNotEmpty))
                     } else null
                     val dockToKeyboard = active && homeTerminalFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -901,7 +903,7 @@ private fun SessionLogs(state: WorkspaceState, controller: WorkspaceController) 
     val date = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM) }
     val entries = state.logHistory
     val chosen = entries.firstOrNull { it.time == archive } ?: if (state.running) null else entries.firstOrNull()
-    val text = chosen?.text ?: state.logs
+    val text = chosen?.text ?: controller.liveLog.collectAsState().value
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (text.isBlank() && entries.isEmpty()) Text(tr(R.string.no_session_logs))
         else SettingsPanel(tr(R.string.text_session_log)) {

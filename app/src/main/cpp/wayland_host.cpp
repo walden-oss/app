@@ -28,7 +28,7 @@ void Host::commit(Surface& surface) {
     if (surface.attached) {
         surface.attached = false;
         if (surface.ready.resource) {
-            ++interval_skipped;
+            if (stats_seconds > 0) ++interval_skipped;
             if (telemetry) telemetry->supersede();
             surface.ready.release();
         }
@@ -61,7 +61,7 @@ void Host::frame(int64_t timeline) {
         if (auto* buffer = wl_shm_buffer_get(resource)) {
             if (target.present(buffer, shown->readyDamage) || headless) {
                 ++submitted;
-                ++interval_shm;
+                if (stats_seconds > 0) ++interval_shm;
             }
             shown->ready.release();
         } else {
@@ -69,8 +69,10 @@ void Host::frame(int64_t timeline) {
             const auto result = ahb ? ahb->present(resource, timeline) : AhbPresentation::Rejected;
             if (result != AhbPresentation::Rejected) {
                 ++submitted;
-                if (result == AhbPresentation::VulkanCopy) ++interval_dmabuf;
-                else ++interval_ahb;
+                if (stats_seconds > 0) {
+                    if (result == AhbPresentation::VulkanCopy) ++interval_dmabuf;
+                    else ++interval_ahb;
+                }
                 hardware_buffer = true;
                 shown->ready.set(nullptr);
             } else shown->ready.release();

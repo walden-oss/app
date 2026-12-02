@@ -169,7 +169,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             val (width, height) = guestSize
             thread(name = "workspace-headless") {
                 val result = host.run(null, session.socket.path, "", width, height, 0, 0, settings.refreshHz,
-                    settings.frameCapHz, settings.buffers, false, true, session.keymap, settings.statisticsSeconds, session.guestUid, 0)
+                    settings.frameCapHz, settings.buffers, false, true, session.keymap, session.frameLogInterval, session.guestUid, 0)
                 view.post { if (!stopped.get()) onEnd(result) }
             }
             onDispose {
@@ -327,7 +327,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                         val result = try {
                             host.run(surface, session.socket.path, session.ahbSocket?.path.orEmpty(),
                                 renderWidth, renderHeight, viewWidth, viewHeight, settings.refreshHz, settings.frameCapHz,
-                                settings.buffers, settings.acquireFence, true, session.keymap, settings.statisticsSeconds, session.guestUid, settings.graphicsTuning.nativeFlags)
+                                settings.buffers, settings.acquireFence, true, session.keymap, session.frameLogInterval, session.guestUid, settings.graphicsTuning.nativeFlags)
                         } catch (error: Exception) {
                             error.localizedMessage ?: tr(R.string.text_wayland_session_failed)
                         }

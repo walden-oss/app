@@ -278,7 +278,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
             val root = File(distros, "$storageId/rootfs")
             val baseline = if (external != null) external.release else GuestRelease.read(root)
             val detected = GuestRelease.decode(info.optJSONObject("detectedRelease"))
-            val release = baseline?.let {
+            val release = (baseline ?: detected)?.let {
                 if (detected != null && it.id == detected.id && it.version == detected.version)
                     it.copy(reportedVersion = detected.reportedVersion ?: it.reportedVersion)
                 else it

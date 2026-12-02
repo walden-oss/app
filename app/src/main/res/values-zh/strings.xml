@@ -314,4 +314,5 @@
     <string name="graphics_faster_shm_detail">在支持的架构上使用 CPU 向量指令转换颜色与复制像素。</string>
     <string name="workspace_check_chroot">Chroot 隔离</string>
     <string name="workspace_check_chroot_detail">通过系统 root 管理器授权，并确认启动器已进入隔离环境。</string>
+    <string name="workspace_check_probe_exit">预检以状态码 %1$d 退出。</string>
 </resources>

@@ -916,13 +916,15 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             if (rootConfirmed) RuntimeMode.Chroot else RuntimeMode.PRoot
         } else configured
         val requestId = ++readinessRequest
-        readinessJob?.cancel()
+        val previous = readinessJob
+        previous?.cancel()
         val launcher = launcherCheck(distribution, mode, passed = null)
         val actions = distribution.configuration.launch.orderedActions
         val pending = ReadinessReport(distribution.id, mode, checks = listOfNotNull(launcher,
             chrootCheck(null).takeIf { mode == RuntimeMode.Chroot }) + guestReadiness.checks(actions), checking = true)
         state.update { it.copy(readiness = pending) }
         readinessJob = scope.launch {
+            previous?.join()
             val result = try {
                 runInterruptible(Dispatchers.IO) {
                     val settings = current.settings

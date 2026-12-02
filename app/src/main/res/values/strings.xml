@@ -315,4 +315,5 @@
     <string name="graphics_faster_shm_detail">Use CPU vector instructions for color conversion and copies on supported architectures.</string>
     <string name="workspace_check_chroot">Chroot isolation</string>
     <string name="workspace_check_chroot_detail">Waits for the system root manager and verifies that the launcher entered the isolated guest.</string>
+    <string name="workspace_check_probe_exit">Preflight exited with status %1$d.</string>
 </resources>

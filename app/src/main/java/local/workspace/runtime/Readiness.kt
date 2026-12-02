@@ -123,7 +123,7 @@ internal class GuestReadiness(private val cache: File) {
                 !finished -> tr(R.string.workspace_check_timeout)
                 child.exitValue() != 0 || results["shell"]?.first != true ->
                     output.lineSequence().lastOrNull { it.isNotBlank() && !it.startsWith("WS_") }?.take(500)
-                        ?: tr(R.string.text_session_exited_with_status_1_see_log, child.exitValue())
+                        ?: tr(R.string.workspace_check_probe_exit, child.exitValue())
                 checks.any { it.required && it.key !in results } ->
                     tr(R.string.workspace_check_incomplete)
                 else -> null

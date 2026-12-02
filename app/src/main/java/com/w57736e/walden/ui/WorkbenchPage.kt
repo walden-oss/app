@@ -69,6 +69,9 @@ internal fun Home(state: WorkspaceState, controller: WorkspaceController, modifi
             } else if (state.running) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FilledTonalButton(onClick = controller::stop) { Text(tr(R.string.text_stop_session)) }
+                    for (action in state.selected.configuration.launch.orderedActions.filter { it.kind == GuestActionKind.Launcher }) {
+                        FilledTonalButton(onClick = { launcherId = action.id }) { Text(action.label) }
+                    }
                     if (state.terminal != null) TextButton(onClick = { details = true }, colors = statusColors) {
                         Text(tr(R.string.workspace_check_details))
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.padding(start = 6.dp).size(18.dp))

@@ -11,7 +11,7 @@ internal class CatalogFiles(command: ProcessBuilder) : Closeable {
     private val child = command.start()
     private val input = DataInputStream(child.inputStream.buffered())
     private val output = child.outputStream.bufferedWriter()
-    private val directories = HashMap<String, List<String>>()
+    private val directories = HashMap<String, Set<String>>()
 
     private fun request(op: Char, path: String): ByteArray? {
         if (Thread.interrupted()) throw InterruptedException()
@@ -26,7 +26,7 @@ internal class CatalogFiles(command: ProcessBuilder) : Closeable {
 
     fun read(path: String) = request('F', path)
     fun list(path: String) = directories.getOrPut(path) {
-        request('D', path)?.decodeToString()?.split('\u0000')?.filter(String::isNotEmpty).orEmpty()
+        request('D', path)?.decodeToString()?.split('\u0000')?.filter(String::isNotEmpty)?.toSet().orEmpty()
     }
     fun executable(path: String) = request('X', path) != null
 

@@ -73,8 +73,9 @@ class WaylandWindowService : Service() {
         }
         val session = AppWindowSession(request, workspace, newWindow = { id ->
             val task = request.intent(this, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (sessions[request.session]?.foreground == true) startActivity(task)
-            else notifications.notify(1, notification(task))
+            val visible = sessions[request.session]?.foreground == true
+            if (visible) startActivity(task) else notifications.notify(1, notification(task))
+            visible
         }, finished = { failure ->
             sessions.remove(request.session)
             workspace.releaseApp(request.container)
@@ -98,6 +99,11 @@ class WaylandWindowService : Service() {
             .addAction(Notification.Action.Builder(null, getString(R.string.text_stop_session),
                 PendingIntent.getService(this, 0, Intent(this, javaClass).setAction("stop"), flags)).build())
             .build()
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (sessions.isEmpty()) stopSelf()
+        return false
     }
 
     override fun onDestroy() {

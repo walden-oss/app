@@ -69,6 +69,7 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
         context.startActivity(WindowRequest.create(distribution.id, action.id, app.entry.id).intent(context))
         dismiss()
     }
+    val canPin = remember(context) { context.getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported }
     val focus = remember { FocusRequester() }
     val scroll = rememberLazyGridState()
     LaunchedEffect(index, query, grid) {
@@ -87,8 +88,8 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                             .onPreviewKeyEvent { event ->
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when (event.key) {
-                                    Key.DirectionDown -> index = (index + columns).coerceAtMost(results.lastIndex.coerceAtLeast(0))
-                                    Key.DirectionUp -> index = (index - columns).coerceAtLeast(0)
+                                    Key.DirectionDown -> index = (index + 1).coerceAtMost(results.lastIndex.coerceAtLeast(0))
+                                    Key.DirectionUp -> index = (index - 1).coerceAtLeast(0)
                                     Key.Enter, Key.NumPadEnter -> results.getOrNull(index)?.let(::launch)
                                     Key.Escape -> dismiss()
                                     else -> return@onPreviewKeyEvent false
@@ -115,7 +116,7 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         itemsIndexed(results, key = { _, app -> app.entry.id }) { i, app ->
                             AppItem(app, grid, i == index, { launch(app) },
-                                if (context.getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported) ({
+                                if (canPin) ({
                                     pinApp(context, distribution.id, action.id, app)
                                 }) else null)
                         }

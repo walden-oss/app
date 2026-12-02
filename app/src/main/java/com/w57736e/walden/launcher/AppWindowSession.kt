@@ -30,7 +30,7 @@ internal data class AppGuest(val app: LauncherApp, val desktop: DesktopSession, 
     val plan: GuestLaunch, val log: SessionTranscript)
 
 internal class AppWindowSession(val request: WindowRequest, private val workspace: WorkspaceController,
-    private val newWindow: (Int) -> Unit, private val finished: (String?) -> Unit) {
+    private val newWindow: (Int) -> Boolean, private val finished: (String?) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ready = CompletableDeferred<Unit>()
@@ -44,6 +44,7 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
     var ended by mutableStateOf(false)
         private set
     private val focused = mutableSetOf<Int>()
+    private val pending = linkedSetOf<Int>()
     val host: DesktopSurface = DesktopSurface({}, onWindow = { window -> main.post { changed(window) } }) {
         ready.complete(Unit)
         if (stopping) stopHost()
@@ -56,18 +57,23 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
             if (lastTop) main.postDelayed({
                 if (!ended && windows.values.none { it.parent == 0 }) stop()
             }, 500)
+            pending.remove(window.id)
             focus(window.id, false)
             return
         }
         val fresh = windows.put(window.id, window) == null
         if (fresh && window.parent == 0) {
-            if (firstId == 0) firstId = window.id else newWindow(window.id)
+            if (firstId == 0) firstId = window.id else if (!newWindow(window.id)) pending.add(window.id)
         }
     }
 
     fun focus(id: Int, active: Boolean) {
         if (active) focused.add(id) else focused.remove(id)
         foreground = focused.isNotEmpty()
+        if (active) {
+            pending.remove(id)
+            pending.removeAll { newWindow(it) }
+        }
         if (id > 0) host.event(DesktopSurface.FOCUS, if (active) 1 else 0, 0, 0.0, 0.0, id)
     }
 

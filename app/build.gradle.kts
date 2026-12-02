@@ -24,8 +24,8 @@ android {
         applicationId = waldenPackage
         minSdk = 34
         targetSdk = 36
-        versionCode = 30
-        versionName = "0.5.6"
+        versionCode = 31
+        versionName = "0.5.7"
     }
     splits {
         abi {

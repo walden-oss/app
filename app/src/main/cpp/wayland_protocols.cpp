@@ -151,7 +151,7 @@ const struct zwp_text_input_v3_interface text_methods = {
     [](wl_client*, wl_resource* r) { editor_of(r)->pending = 1; },
     [](wl_client*, wl_resource* r) { editor_of(r)->pending = 0; },
     [](wl_client*, wl_resource*, const char*, int32_t, int32_t) {},
-    no_serial,
+    [](wl_client*, wl_resource*, uint32_t) {},
     [](wl_client*, wl_resource*, uint32_t, uint32_t) {},
     no_region,
     [](wl_client*, wl_resource* r) {

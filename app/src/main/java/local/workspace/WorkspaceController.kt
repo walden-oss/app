@@ -1,7 +1,6 @@
 package local.workspace
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.net.Uri
 import local.workspace.bridge.ShizukuAccess
 import local.workspace.bridge.SystemBusBridge
@@ -59,6 +58,7 @@ import local.workspace.store.RootfsInstall
 import local.workspace.store.RootfsImage
 import local.workspace.store.RootfsDepot
 import local.workspace.store.RootfsRelease
+import local.workspace.store.RootfsProvisioner
 import local.workspace.store.RootfsSource
 import local.workspace.terminal.TerminalBuffer
 import local.workspace.update.AppUpdates
@@ -154,6 +154,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val experimental = RootlessEngine(context, RuntimeMode.Experimental)
     private val engines = listOf(chroot, proot, experimental).associateBy { it.mode }
     private val installer = PresetInstaller(context)
+    private val rootfsProvisioner = RootfsProvisioner(context, store, rootfsDepot, installer, engines, chroot::requireSuperuser)
     private val guestReadiness = GuestReadiness(context.cacheDir)
     private val desktopOverlayMemory = context.getSharedPreferences("desktop-overlays", Context.MODE_PRIVATE)
     private val workbenchVisible = MutableStateFlow(false)
@@ -316,33 +317,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 }
                 readinessJob?.cancelAndJoin()
                 val installed = runInterruptible(Dispatchers.IO) {
-                    val alreadyInstalled = store.publishedRootfs(plan)
-                    if (alreadyInstalled != null) return@runInterruptible alreadyInstalled
-                    if (plan.runtimePin == RuntimeMode.Chroot && guestSteps > 0)
-                        chroot.requireSuperuser()
-                    stage(tr(R.string.workspace_install_download))
-                    var lastPercent = -1
-                    val archive = rootfsDepot.acquire(store.images, plan.image, { count, size ->
-                        val percent = size?.let { (count * 100 / it).toInt().coerceIn(0, 100) }
-                        if (percent != null && lastPercent != percent) {
-                            lastPercent = percent
-                            state.update { it.copy(rootfs = it.rootfs.copy(progress = percent / 100f)) }
-                        }
-                    }, verifying = { stage(tr(R.string.workspace_install_verify)) })
-                    stage(tr(R.string.workspace_install_unpack))
-                    store.install(plan, archive, downloadNameservers(),
-                        provision = { distribution, rootfs ->
-                            val mode = when (val pin = distribution.runtime(RuntimeMode.PRoot)) {
-                                RuntimeMode.Auto -> RuntimeMode.PRoot
-                                else -> pin
-                            }
-                            installer.install(engines.getValue(mode), distribution, rootfs, output, ::record) { step ->
-                                stage(tr(R.string.workspace_guest_preset_provisioning, step), guestCommand = true)
-                            }
-                            if (mode == RuntimeMode.Chroot && guestSteps > 0)
-                                rootConfirmed = true
-                        },
-                        onPublish = { stage(tr(R.string.workspace_install_publish)) })
+                    rootfsProvisioner.install(plan, output, ::stage,
+                        { progress -> state.update { it.copy(rootfs = it.rootfs.copy(progress = progress)) } },
+                        ::record, onChrootReady = { rootConfirmed = true })
                 }
                 finishInstall(plan, installed)
             } catch (error: kotlinx.coroutines.CancellationException) {
@@ -430,15 +407,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    private fun downloadNameservers(): List<String> {
-        val addresses = runCatching {
-            val connectivity = context.getSystemService(ConnectivityManager::class.java)
-            connectivity.getLinkProperties(connectivity.activeNetwork)?.dnsServers.orEmpty()
-        }.getOrDefault(emptyList())
-        return addresses.filterNot { it.isLoopbackAddress || it.isAnyLocalAddress || it.isLinkLocalAddress }
-            .mapNotNull { it.hostAddress?.substringBefore('%') }.distinct().take(3)
-            .ifEmpty { listOf("1.1.1.1", "8.8.8.8") }
-    }
 
     init {
         scope.launch { state.map { it.settings.devices }.distinctUntilChanged().collect(usb::configure) }

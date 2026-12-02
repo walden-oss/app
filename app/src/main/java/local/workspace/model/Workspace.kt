@@ -96,6 +96,10 @@ internal data class Distribution(val id: String, val name: String, val external:
     }
 }
 
+private val resolutionPattern = Regex("[1-9][0-9]{0,3}x[1-9][0-9]{0,3}")
+private val driverIdPattern = Regex("[0-9a-f]{64}")
+private val environmentNamePattern = Regex("[A-Za-z_][A-Za-z_0-9]*")
+
 internal data class Settings(
     val runtime: RuntimeMode = RuntimeMode.Auto,
     val display: DisplayPath = DisplayPath.DirectSurface,
@@ -131,12 +135,15 @@ internal data class Settings(
     val chrootDevices: ChrootDevices = ChrootDevices(),
     val graphicsTuning: GraphicsTuning = GraphicsTuning(),
 ) {
-    val dimensions: Pair<Int, Int>?
-        get() = resolution.takeUnless { it == "native" }?.split('x')?.let { it[0].toInt() to it[1].toInt() }
+    val dimensions: Pair<Int, Int>? = resolution.indexOf('x').takeIf { it > 0 }?.let { separator ->
+        val width = resolution.substring(0, separator).toIntOrNull()
+        val height = resolution.substring(separator + 1).toIntOrNull()
+        if (width != null && height != null) width to height else null
+    }
 
     fun validate(): Settings {
         require(guestUsername.isEmpty() || validGuestUsername(guestUsername)) { tr(R.string.guest_username_invalid) }
-        require(resolution == "native" || Regex("[1-9][0-9]{0,3}x[1-9][0-9]{0,3}").matches(resolution)) {
+        require(resolution == "native" || resolutionPattern.matches(resolution)) {
             tr(R.string.text_use_native_or_widthxheight_for_resolution)
         }
         require(dimensions?.let { (w, h) -> w <= 8192 && h <= 8192 } != false)
@@ -145,9 +152,9 @@ internal data class Settings(
         require(androidKeyMap.all { (from, to) -> from in 1..65535 && to in 0..767 }) { tr(R.string.text_android_keycode_out_of_range) }
         require(displayModeId >= 0 && benchmarkSeconds in 1..300) { tr(R.string.text_invalid_android_display_mode_or_test_duration) }
         require(statisticsSeconds in 0..60) { tr(R.string.text_frame_statistics_interval_must_be_0_to_60_seconds) }
-        require(mesaPackage.isEmpty() || mesaPackage.matches(Regex("[0-9a-f]{64}"))) { tr(R.string.text_invalid_driver_package_id) }
+        require(mesaPackage.isEmpty() || driverIdPattern.matches(mesaPackage)) { tr(R.string.text_invalid_driver_package_id) }
         require(guestEnvironment.all { (name, value) ->
-            Regex("[A-Za-z_][A-Za-z_0-9]*").matches(name) && !value.contains('\u0000')
+            environmentNamePattern.matches(name) && !value.contains('\u0000')
         }) { tr(R.string.text_invalid_guest_environment_variable_name_or_value) }
         require(guestHome.startsWith('/') && niriProgram.startsWith('/') && listOf(niriConfig, panvkIcd, mesaEglVendor).all {
             it.isEmpty() || it.startsWith('/')

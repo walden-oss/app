@@ -614,12 +614,14 @@ private fun SetSystemBarAppearance(darkIcons: Boolean) {
 
 @Composable
 private fun FullscreenTerminalSurface(terminal: TerminalBuffer, active: Boolean, content: @Composable () -> Unit) {
-    val revision by terminal.revision.collectAsState()
+    val terminalBackground by terminal.background.collectAsState()
     val palette = LocalTerminalPalette.current
-    val background = remember(terminal, revision, palette) {
-        Color(terminal.viewportBackground().takeUnless { it == 0 } ?: palette.background)
-    }
+    val background = Color(terminalBackground.takeUnless { it == 0 } ?: palette.background)
     if (active) {
+        DisposableEffect(terminal) {
+            terminal.trackViewportBackground(true)
+            onDispose { terminal.trackViewportBackground(false) }
+        }
         SetSystemBarAppearance(darkIcons = background.luminance() > .179f)
         ImmersiveSystemBars()
     }

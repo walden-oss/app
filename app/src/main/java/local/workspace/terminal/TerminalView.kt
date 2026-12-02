@@ -1,6 +1,10 @@
 package local.workspace.terminal
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -26,6 +30,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.OverScroller
+import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -49,7 +54,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
@@ -87,7 +94,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.toArgb
@@ -135,7 +147,6 @@ internal fun TerminalPane(
     avoidCutout: Boolean = false,
     contentPadding: Dp = if (fullscreen) 0.dp else terminalPaddingDp.dp,
 ) {
-    val revision by terminal.revision.collectAsState()
     val focusColor = MaterialTheme.colorScheme.primary.toArgb()
     val typeface = LocalTerminalTypeface.current
     val palette = LocalTerminalPalette.current
@@ -157,6 +168,14 @@ internal fun TerminalPane(
         mutableStateOf(with(density) { touchKeys?.density?.barHeight?.roundToPx() ?: 0 })
     }
     var terminalView by remember(terminal) { mutableStateOf<TerminalView?>(null) }
+    var clipboardQuery by remember(terminal) { mutableStateOf(0) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = remember(context) { context.getSystemService(ClipboardManager::class.java) }
+    fun reply(allow: Boolean) {
+        val value = if (allow) runCatching { clipboard?.primaryClip?.getItemAt(0)?.text?.toString() }.getOrNull() else null
+        terminal.replyToClipboard(clipboardQuery, value)
+        clipboardQuery = 0
+    }
     var touchMeta by remember(terminal) { mutableStateOf(0) }
     LaunchedEffect(captureChange) {
         if (captureChange != null) {
@@ -171,19 +190,25 @@ internal fun TerminalPane(
                 trackColor = if (fullscreen) Color.Transparent else ProgressIndicatorDefaults.linearTrackColor)
             val viewport = if (fullscreen) Modifier.weight(1f) else Modifier.height(height)
             BoxWithConstraints(viewport.fillMaxWidth()) {
-                AndroidView(factory = { context ->
-                    TerminalView(context, terminal, zoom = { size, finished -> zoomChanged(size, finished) },
-                        touchModifiers = { touchMeta = it }) {
+                AndroidView(factory = { owner ->
+                    val view = TerminalView(owner, terminal, zoom = { size, finished -> zoomChanged(size, finished) },
+                        touchModifiers = { touchMeta = it }, clipboardQuery = { mask ->
+                            if (clipboardQuery == 0) clipboardQuery = mask else terminal.replyToClipboard(mask, null)
+                        }) {
                         lastCapture = it
                         captureChange = it
-                    }.apply {
-                        terminalView = this
-                        setOnFocusChangeListener { _, focused -> focusListener?.invoke(focused) }
                     }
-                }, modifier = Modifier.matchParentSize(),
-                    onRelease = { if (terminalView === it) terminalView = null },
-                    update = { it.update(revision, focusColor, typeface, palette, textSize, sizeSp, fullscreen, roundCorners,
-                        if (showTouchKeys) barHeightPx else 0, autoKeyboard, with(density) { contentPadding.toPx() }, fullscreen && avoidCutout) })
+                    terminalView = view
+                    view.setOnFocusChangeListener { _, focused -> focusListener?.invoke(focused) }
+                    TerminalViewport(owner, view)
+                }, modifier = Modifier.matchParentSize(), onRelease = { host ->
+                    if (terminalView === host.input) terminalView = null
+                    if (clipboardQuery != 0) reply(false)
+                }, update = { host ->
+                    host.input.update(focusColor, typeface, palette, textSize, sizeSp, fullscreen, roundCorners,
+                        if (showTouchKeys) barHeightPx else 0, autoKeyboard, with(density) { contentPadding.toPx() }, fullscreen && avoidCutout)
+                })
+                if (showTouchKeys) barHeightPx else 0, autoKeyboard, with(density) { contentPadding.toPx() }, fullscreen && avoidCutout) })
                 if (showTouchKeys) TerminalTouchKeys(checkNotNull(touchKeys),
                     onKeyboard = { terminalView?.toggleKeyboard() },
                     onTap = { terminalView?.applyShortcut(it.tap) },
@@ -200,6 +225,12 @@ internal fun TerminalPane(
             }
         }
     }
+    if (clipboardQuery != 0) AlertDialog(onDismissRequest = { reply(false) },
+        title = { Text(tr(R.string.terminal_clipboard_access)) },
+        text = { Text(tr(R.string.terminal_clipboard_request)) },
+        confirmButton = { TextButton(onClick = { reply(true) }) { Text(tr(R.string.terminal_clipboard_allow)) } },
+        dismissButton = { TextButton(onClick = { reply(false) }) { Text(tr(R.string.text_cancel)) } })
+
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -297,21 +328,35 @@ internal fun TerminalHistory(log: String) {
     rememberTerminalHistory(log)?.let { TerminalPane(it) }
 }
 
+private class TerminalViewport(context: Context, val input: TerminalView) : FrameLayout(context) {
+    init {
+        val surface = TerminalGpuSurface(context, input::postInvalidateOnAnimation)
+        addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        input.surface = surface
+        addView(input, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+}
+
 internal class TerminalView(context: Context, private val terminal: TerminalBuffer,
     private val zoom: (Int, Boolean) -> Unit,
     private val touchModifiers: (Int) -> Unit,
+    private val clipboardQuery: (Int) -> Unit,
     private val capture: (Boolean) -> Unit,
 ) : View(context) {
     private var columns = TerminalBuffer.initialColumns
     private var rows = TerminalBuffer.initialRows
     private var cellWidth = 1f
-    private fun grid() = IntArray(TerminalBuffer.header + rows * columns * TerminalBuffer.fields)
-    private var cells = grid()
+    private var cells = IntArray(TerminalBuffer.header)
+    private var fallbackCells = IntArray(0)
+    lateinit var surface: TerminalGpuSurface
+    private var observeOutput: Job? = null
+    private val geometry = FloatArray(9)
+    private val clipboard = context.getSystemService(ClipboardManager::class.java)
+    private var interactive = terminal.interactive
     private var capturing = false
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glyph = StringBuilder(8)
-    private var currentRevision = -1
     private var focusColor = 0
     private var offset = 0
     private var scrollRemainder = 0f
@@ -370,6 +415,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             return true
         }
         override fun onSingleTapUp(event: MotionEvent): Boolean {
+            if (event.metaState and KeyEvent.META_CTRL_ON != 0 && openLink(event)) return true
             if (terminal.interactive) {
                 val sent = focusedOnTouchDown && hasFocus() && offset == 0 && sendClick(event)
                 if (!sent) {
@@ -379,6 +425,9 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                 }
             }
             return performClick()
+        }
+        override fun onLongPress(event: MotionEvent) {
+            if (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) openLink(event)
         }
         override fun onScroll(first: MotionEvent?, current: MotionEvent, dx: Float, dy: Float): Boolean {
             if (scrollByPixels(-dy)) return true
@@ -403,7 +452,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         contentDescription = tr(R.string.workspace_terminal_accessibility_label)
     }
 
-    fun update(revision: Int, color: Int, typeface: Typeface, palette: TerminalPalette, textSize: Float,
+    fun update(color: Int, typeface: Typeface, palette: TerminalPalette, textSize: Float,
                sizeSp: Int, fullscreen: Boolean, roundCorners: Boolean, keyInset: Int, autoKeyboard: Boolean,
                contentPadding: Float, avoidCutout: Boolean) {
         this.sizeSp = sizeSp
@@ -436,9 +485,8 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             measureGrid(width, height)
             invalidate()
         }
-        if (currentRevision != revision || focusColor != color || viewportChanged) {
+        if (focusColor != color || viewportChanged) {
             focusColor = color
-            currentRevision = revision
             if (!terminal.interactive && hasFocus()) {
                 ime.hideSoftInputFromWindow(windowToken, 0)
                 clearFocus()
@@ -456,6 +504,18 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     private fun focusFullscreen() {
         if (!fullscreen || !terminal.interactive || hasFocus()) return
         post { if (fullscreen && terminal.interactive && isAttachedToWindow) requestFocus() }
+    }
+
+    private fun openLink(event: MotionEvent): Boolean {
+        val x = event.x - textLeft
+        val y = event.y - textTop
+        if (x < 0 || y < 0) return false
+        val value = terminal.linkAt(offset, (y / rowHeight()).toInt(), (x / cellWidth).toInt()) ?: return false
+        val uri = Uri.parse(value)
+        if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank()) return false
+        return runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+        }.isSuccess
     }
 
     private fun sendClick(event: MotionEvent): Boolean {
@@ -712,11 +772,37 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         viewTreeObserver.addOnPreDrawListener(observePosition)
+        observeOutput = CoroutineScope(Dispatchers.Main.immediate).launch {
+            terminal.revision.collect {
+                if (interactive != terminal.interactive) {
+                    interactive = terminal.interactive
+                    if (!interactive && hasFocus()) {
+                        ime.hideSoftInputFromWindow(windowToken, 0)
+                        clearFocus()
+                    }
+                    isFocusableInTouchMode = interactive
+                    isFocusable = interactive
+                    updateCapture()
+                }
+                terminal.clipboard { text, query ->
+                    val foreground = capturing && terminal.interactive
+                    if (text != null && foreground)
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("", text))
+                    if (query != 0) {
+                        if (foreground && clipboard != null) clipboardQuery(query)
+                        else terminal.replyToClipboard(query, null)
+                    }
+                }
+                postInvalidateOnAnimation()
+            }
+        }
         focusFullscreen()
     }
 
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnPreDrawListener(observePosition)
+        observeOutput?.cancel()
+        observeOutput = null
         cursorUpdates = 0
         lastAnchor = null
         composingText = ""
@@ -801,8 +887,8 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         if (measuredColumns != columns || measuredRows != rows) {
             columns = measuredColumns
             rows = measuredRows
-            cells = grid()
         }
+        terminal.cellGeometry(cellWidth.roundToInt(), rowHeight().roundToInt())
         if (terminal.resize(rows, columns)) lineSerial = null
     }
 
@@ -853,6 +939,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        // Read only the header on the GPU path. Rows and image pixels remain in native snapshots.
         terminal.snapshot(offset, cells)
         if (cells[4] != columns || cells[3] != rows) return
         val currentSerial = cells[11]
@@ -871,14 +958,38 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         text.isFakeBoldText = false
         text.textSkewX = 0f
         val ascent = text.ascent()
-        val baseline = textTop + (rowHeight - text.descent() + ascent) / 2 - ascent
+        val cellBaseline = (rowHeight - text.descent() - ascent) / 2
+        val baseline = textTop + cellBaseline
         val radius = cornerRadius
+        val stroke = 2 * resources.displayMetrics.density
+        val cursorPhase = SystemClock.uptimeMillis() % 1000
+        val blink = capturing && cells[0] >= 0 && cells[6] != 0
+        if (blink) postInvalidateDelayed(500 - cursorPhase % 500)
+        val cursorVisible = capturing && (!blink || cursorPhase < 500)
+        val status = surface.drawStatus()
+        if (status >= 0) {
+            surface.setFont(text.typeface ?: Typeface.MONOSPACE, text.textSize, cellWidth, rowHeight, cellBaseline)
+            geometry[0] = textLeft
+            geometry[1] = textTop
+            geometry[2] = width - textRight
+            geometry[3] = height - touchKeyInset - textBottom
+            geometry[4] = cellWidth
+            geometry[5] = rowHeight
+            geometry[6] = cellBaseline
+            geometry[7] = radius
+            geometry[8] = stroke
+            terminal.publish(surface.renderer, offset, cells, geometry, focusColor, surface.generation, cursorVisible, capturing && !fullscreen)
+            if (status > 0) return
+            postInvalidateOnAnimation()
+        }
+        val arraySize = TerminalBuffer.header + rows * columns * TerminalBuffer.fields
+        if (fallbackCells.size != arraySize) fallbackCells = IntArray(arraySize)
+        terminal.snapshot(offset, fallbackCells)
+        val header = cells
+        cells = fallbackCells
         fill.style = Paint.Style.FILL
         fill.color = cells[8]
         canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, fill)
-        val cursorPhase = android.os.SystemClock.uptimeMillis() % 1000
-        val blink = capturing && cells[0] >= 0 && cells[6] != 0
-        if (blink) postInvalidateDelayed(500 - cursorPhase % 500)
         val cursorRow = cells[0]
         val rawCursorColumn = cells[1]
         val cursorColumn = if (cursorRow in 0 until rows && rawCursorColumn in 1 until columns &&
@@ -898,7 +1009,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                 val i = TerminalBuffer.header + (row * columns + column) * TerminalBuffer.fields
                 // The leading cell paints the full span. A continuation can still carry the old background.
                 if (isWideContinuation(i, column)) continue
-                val cursor = capturing && row == cursorRow && column == cursorColumn && (!blink || cursorPhase < 500)
+                val cursor = cursorVisible && row == cursorRow && column == cursorColumn
                 val cellBackground = color(cells[i + 7])
                 val block = cursor && cells[5] == 1
                 fill.color = if (block) cells[9] else cellBackground
@@ -915,10 +1026,27 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                     }
                     text.color = if (block) cellBackground else color(cells[i + 6])
                     text.isFakeBoldText = flags and 1 != 0
-                    text.isUnderlineText = flags and 2 != 0
+                    text.isUnderlineText = false
                     text.textSkewX = if (flags and 4 != 0) -.2f else 0f
                     text.isStrikeThruText = flags and 8 != 0
                     drawGlyph(canvas, x, baseline + row * rowHeight, span, cells[i + 9] > 1)
+                }
+                val underline = flags shr 5 and 7
+                if ((underline != 0 || cells[i + 11] != 0) && flags and 16 == 0) {
+                    fill.color = cells[i + 10].takeUnless { it == 0 || it == 1 } ?: color(cells[i + 6])
+                    val line = top + rowHeight - stroke
+                    if (underline <= 2) {
+                        canvas.drawRect(x, line, x + span, line + 1, fill)
+                        if (underline == 2) canvas.drawRect(x, line - 2, x + span, line - 1, fill)
+                    } else {
+                        val step = if (underline == 4) 3f else if (underline == 5) 6f else 1f
+                        var i = 0f
+                        while (i < span) {
+                            val dy = if (underline == 3) kotlin.math.sin((x + i) * 1.6f) else 0f
+                            canvas.drawRect(x + i, line + dy, x + minOf(span, i + if (underline == 5) 4 else 1), line + dy + 1, fill)
+                            i += step
+                        }
+                    }
                 }
                 if (cursor && !block) {
                     fill.color = cells[9]
@@ -929,6 +1057,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             }
         }
         canvas.restore()
+        cells = header
         if (capturing && !fullscreen) {
             fill.color = focusColor
             fill.style = Paint.Style.STROKE

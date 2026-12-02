@@ -1,0 +1,235 @@
+--- a/include/vterm.h
++++ b/include/vterm.h
+@@ -246,6 +246,9 @@
+   VTERM_ATTR_SMALL,      // bool:   73, 74, 75
+   VTERM_ATTR_BASELINE,   // number: 73, 74, 75
+ 
++  VTERM_ATTR_UNDERLINE_COLOR,
++  VTERM_ATTR_HYPERLINK,
++
+   VTERM_N_ATTRS
+ } VTermAttr;
+ 
+@@ -471,6 +474,7 @@
+ void vterm_state_set_bold_highbright(VTermState *state, int bold_is_highbright);
+ int  vterm_state_get_penattr(const VTermState *state, VTermAttr attr, VTermValue *val);
+ int  vterm_state_set_termprop(VTermState *state, VTermProp prop, VTermValue *val);
++void vterm_state_set_hyperlink(VTermState *state, uint32_t id);
+ void vterm_state_focus_in(VTermState *state);
+ void vterm_state_focus_out(VTermState *state);
+ const VTermLineInfo *vterm_state_get_lineinfo(const VTermState *state, int row);
+@@ -498,7 +502,7 @@
+ 
+ typedef struct {
+     unsigned int bold      : 1;
+-    unsigned int underline : 2;
++    unsigned int underline : 3;
+     unsigned int italic    : 1;
+     unsigned int blink     : 1;
+     unsigned int reverse   : 1;
+@@ -516,6 +520,8 @@
+   VTERM_UNDERLINE_SINGLE,
+   VTERM_UNDERLINE_DOUBLE,
+   VTERM_UNDERLINE_CURLY,
++  VTERM_UNDERLINE_DOTTED,
++  VTERM_UNDERLINE_DASHED,
+ };
+ 
+ enum {
+@@ -528,7 +534,8 @@
+   uint32_t chars[VTERM_MAX_CHARS_PER_CELL];
+   char     width;
+   VTermScreenCellAttrs attrs;
+-  VTermColor fg, bg;
++  VTermColor fg, bg, underline_color;
++  uint32_t hyperlink;
+ } VTermScreenCell;
+ 
+ typedef struct {
+--- a/src/vterm_internal.h
++++ b/src/vterm_internal.h
+@@ -40,8 +40,9 @@
+ {
+   VTermColor fg;
+   VTermColor bg;
++  VTermColor underline_color;
++  unsigned int underline:3;
+   unsigned int bold:1;
+-  unsigned int underline:2;
+   unsigned int italic:1;
+   unsigned int blink:1;
+   unsigned int reverse:1;
+@@ -55,6 +56,7 @@
+ struct VTermState
+ {
+   VTerm *vt;
++  uint32_t hyperlink;
+ 
+   const VTermStateCallbacks *callbacks;
+   void *cbdata;
+--- a/src/vterm.c
++++ b/src/vterm.c
+@@ -279,6 +279,8 @@
+     case VTERM_ATTR_SMALL:      return VTERM_VALUETYPE_BOOL;
+     case VTERM_ATTR_BASELINE:   return VTERM_VALUETYPE_INT;
+ 
++    case VTERM_ATTR_UNDERLINE_COLOR: return VTERM_VALUETYPE_COLOR;
++    case VTERM_ATTR_HYPERLINK: return VTERM_VALUETYPE_INT;
+     case VTERM_N_ATTRS: return 0;
+   }
+   return 0; /* UNREACHABLE */
+--- a/src/pen.c
++++ b/src/pen.c
+@@ -147,6 +147,18 @@
+   setpenattr(state, attr, VTERM_VALUETYPE_COLOR, &val);
+ }
+ 
++void vterm_state_set_hyperlink(VTermState *state, uint32_t id)
++{
++  state->hyperlink = id;
++  setpenattr_int(state, VTERM_ATTR_HYPERLINK, id);
++}
++
++static void reset_underline_color(VTermState *state)
++{
++  state->pen.underline_color = state->default_fg;
++  setpenattr_col(state, VTERM_ATTR_UNDERLINE_COLOR, state->pen.underline_color);
++}
++
+ static void set_pen_col_ansi(VTermState *state, VTermAttr attr, long col)
+ {
+   VTermColor *colp = (attr == VTERM_ATTR_BACKGROUND) ? &state->pen.bg : &state->pen.fg;
+@@ -171,6 +183,7 @@
+ {
+   state->pen.bold = 0;      setpenattr_bool(state, VTERM_ATTR_BOLD, 0);
+   state->pen.underline = 0; setpenattr_int (state, VTERM_ATTR_UNDERLINE, 0);
++  reset_underline_color(state);
+   state->pen.italic = 0;    setpenattr_bool(state, VTERM_ATTR_ITALIC, 0);
+   state->pen.blink = 0;     setpenattr_bool(state, VTERM_ATTR_BLINK, 0);
+   state->pen.reverse = 0;   setpenattr_bool(state, VTERM_ATTR_REVERSE, 0);
+@@ -194,6 +207,7 @@
+ 
+     setpenattr_bool(state, VTERM_ATTR_BOLD,      state->pen.bold);
+     setpenattr_int (state, VTERM_ATTR_UNDERLINE, state->pen.underline);
++    setpenattr_col (state, VTERM_ATTR_UNDERLINE_COLOR, state->pen.underline_color);
+     setpenattr_bool(state, VTERM_ATTR_ITALIC,    state->pen.italic);
+     setpenattr_bool(state, VTERM_ATTR_BLINK,     state->pen.blink);
+     setpenattr_bool(state, VTERM_ATTR_REVERSE,   state->pen.reverse);
+@@ -323,6 +337,12 @@
+           case 3:
+             state->pen.underline = VTERM_UNDERLINE_CURLY;
+             break;
++          case 4:
++            state->pen.underline = VTERM_UNDERLINE_DOTTED;
++            break;
++          case 5:
++            state->pen.underline = VTERM_UNDERLINE_DASHED;
++            break;
+         }
+       }
+       setpenattr_int(state, VTERM_ATTR_UNDERLINE, state->pen.underline);
+@@ -430,6 +450,34 @@
+     case 49: // Default background
+       state->pen.bg = state->default_bg;
+       setpenattr_col(state, VTERM_ATTR_BACKGROUND, state->pen.bg);
++      break;
++
++    case 58: { // Underline colour (ISO colon syntax and legacy semicolons)
++      int first = argi + 1;
++      if(first >= argcount)
++        break;
++      int mode = CSI_ARG(args[first]);
++      int start = first + 1;
++      if(CSI_ARG_HAS_MORE(args[argi])) {
++        int end = first + 1;
++        while(end < argcount && CSI_ARG_HAS_MORE(args[end - 1]))
++          end++;
++        if(mode == 2 && end - start == 4)
++          start++; // optional colour space
++        argi = end - 1;
++        if((mode == 2 && end - start != 3) || (mode == 5 && end - start != 1))
++          break;
++        lookup_colour(state, mode, args + start, end - start, &state->pen.underline_color);
++      } else {
++        if((mode != 2 || argcount - start < 3) && (mode != 5 || argcount - start < 1))
++          break;
++        argi = first + lookup_colour(state, mode, args + start, argcount - start, &state->pen.underline_color);
++      }
++      setpenattr_col(state, VTERM_ATTR_UNDERLINE_COLOR, state->pen.underline_color);
++      break;
++    }
++    case 59:
++      reset_underline_color(state);
+       break;
+ 
+     case 73: // Superscript
+@@ -599,6 +647,12 @@
+     val->number = state->pen.baseline;
+     return 1;
+ 
++  case VTERM_ATTR_UNDERLINE_COLOR:
++    val->color = state->pen.underline_color;
++    return 1;
++  case VTERM_ATTR_HYPERLINK:
++    val->number = state->hyperlink;
++    return 1;
+   case VTERM_N_ATTRS:
+     return 0;
+   }
+--- a/src/screen.c
++++ b/src/screen.c
+@@ -15,10 +15,11 @@
+ typedef struct
+ {
+   /* After the bitfield */
+-  VTermColor   fg, bg;
++  VTermColor fg, bg, underline_color;
++  uint32_t hyperlink;
+ 
+   unsigned int bold      : 1;
+-  unsigned int underline : 2;
++  unsigned int underline : 3;
+   unsigned int italic    : 1;
+   unsigned int blink     : 1;
+   unsigned int reverse   : 1;
+@@ -445,6 +446,12 @@
+     screen->pen.baseline = val->number;
+     return 1;
+ 
++  case VTERM_ATTR_UNDERLINE_COLOR:
++    screen->pen.underline_color = val->color;
++    return 1;
++  case VTERM_ATTR_HYPERLINK:
++    screen->pen.hyperlink = val->number;
++    return 1;
+   case VTERM_N_ATTRS:
+     return 0;
+   }
+@@ -704,6 +711,8 @@
+ 
+         dst->pen.fg = src->fg;
+         dst->pen.bg = src->bg;
++        dst->pen.underline_color = src->underline_color;
++        dst->pen.hyperlink = src->hyperlink;
+ 
+         if(src->width == 2 && pos.col < (new_cols-1))
+           (dst + 1)->chars[0] = (uint32_t) -1;
+@@ -996,6 +1005,8 @@
+ 
+   cell->fg = intcell->pen.fg;
+   cell->bg = intcell->pen.bg;
++  cell->underline_color = intcell->pen.underline_color;
++  cell->hyperlink = intcell->pen.hyperlink;
+ 
+   if(pos.col < (screen->cols - 1) &&
+      getcell(screen, pos.row, pos.col + 1)->chars[0] == (uint32_t)-1)
+--- a/src/state.c
++++ b/src/state.c
+@@ -2104,6 +2104,7 @@
+     (*state->callbacks->initpen)(state->cbdata);
+ 
+   vterm_state_resetpen(state);
++  vterm_state_set_hyperlink(state, 0);
+ 
+   VTermEncoding *default_enc = state->vt->mode.utf8 ?
+       vterm_lookup_encoding(ENC_UTF8,      'u') :

@@ -320,4 +320,7 @@
     <string name="desktop_snap_to_edge">Snap to screen edges</string>
     <string name="terminal_avoid_cutout">Keep fullscreen text clear of the display cutout</string>
     <string name="linux_runtime_packages">Runtime packages</string>
+    <string name="terminal_clipboard_access">Read the Android clipboard?</string>
+    <string name="terminal_clipboard_request">The terminal application requested the current clipboard text.</string>
+    <string name="terminal_clipboard_allow">Share once</string>
 </resources>

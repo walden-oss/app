@@ -14,6 +14,9 @@ internal class TerminalBuffer(
     private var handle = create()
     val revision = MutableStateFlow(0)
     val progress = MutableStateFlow(0)
+    val background = MutableStateFlow(0)
+    var clipboardPending = false
+        private set
     @Volatile var interactive = !readOnly
         private set
 
@@ -21,7 +24,10 @@ internal class TerminalBuffer(
     fun feed(bytes: ByteArray, length: Int) {
         if (handle == 0L) return
         transmit(feedBytes(handle, bytes, length))
-        progress.value = progressValue(handle)
+        val changes = feedState(handle)
+        progress.value = changes and 0xfff
+        clipboardPending = changes and 0x1000 != 0
+        if (trackBackground) background.value = resolveViewportBackground(handle, true)
         revision.value++
     }
 
@@ -29,6 +35,7 @@ internal class TerminalBuffer(
     private var rows = initialRows
     private var palette = TerminalPalette.Classic
     private var transcript: String? = null
+    private var trackBackground = false
 
     @Synchronized
     fun loadTranscript(log: String) {
@@ -69,6 +76,7 @@ internal class TerminalBuffer(
         if (handle == 0L || value == palette) return
         palette = value
         applyPalette(handle, value.colors().toIntArray())
+        if (trackBackground) background.value = resolveViewportBackground(handle, true)
         revision.value++
     }
 
@@ -101,6 +109,40 @@ internal class TerminalBuffer(
     @Synchronized
     fun viewportBackground(inferFromAlternateScreen: Boolean = true): Int =
         if (handle == 0L) 0 else resolveViewportBackground(handle, inferFromAlternateScreen)
+
+    @Synchronized
+    fun trackViewportBackground(track: Boolean) {
+        trackBackground = track
+        if (track && handle != 0L) background.value = resolveViewportBackground(handle, true)
+    }
+
+    @Synchronized
+    fun publish(renderer: Long, offset: Int, header: IntArray, geometry: FloatArray,
+                focus: Int, generation: Int, cursor: Boolean, ring: Boolean) {
+        if (handle != 0L) publishFrame(handle, renderer, offset, header, geometry, focus, generation, cursor, ring)
+    }
+
+    @Synchronized
+    fun cellGeometry(width: Int, height: Int) {
+        if (handle != 0L) setCellGeometry(handle, width, height)
+    }
+
+    @Synchronized
+    fun linkAt(offset: Int, row: Int, column: Int): String? =
+        if (handle == 0L) null else hyperlink(handle, offset, row, column)?.decodeToString()
+
+    @Synchronized
+    fun clipboard(consume: (String?, Int) -> Unit) {
+        if (handle == 0L || !clipboardPending) return
+        clipboardPending = false
+        consume(takeClipboardWrite(handle)?.decodeToString(), takeClipboardQuery(handle))
+    }
+
+    @Synchronized
+    fun replyToClipboard(mask: Int, value: String?) {
+        if (interactive && handle != 0L)
+            transmit(clipboardResponse(handle, mask, value.orEmpty().encodeToByteArray().takeIf { it.size <= 65536 } ?: ByteArray(0)))
+    }
 
     @Synchronized
     fun priorityKey(event: KeyEvent): Boolean = interactive && handle != 0L &&
@@ -146,7 +188,7 @@ internal class TerminalBuffer(
         if (!interactive || handle == 0L || row !in 0 until rows || column !in 0 until columns) return false
         val bytes = encodeClick(handle, row, column, modifiers)
         transmit(bytes)
-        return bytes.isNotEmpty()
+        return bytes != null && bytes.isNotEmpty()
     }
 
     @Synchronized
@@ -163,8 +205,8 @@ internal class TerminalBuffer(
             transmit(KittyKeyboard.commitText(text, keyboardFlags(handle)))
     }
 
-    private fun transmit(bytes: ByteArray) {
-        if (interactive && bytes.isNotEmpty()) send(bytes)
+    private fun transmit(bytes: ByteArray?) {
+        if (interactive && bytes != null && bytes.isNotEmpty()) send(bytes)
     }
 
     @Synchronized
@@ -182,21 +224,28 @@ internal class TerminalBuffer(
 
     private external fun create(): Long
     private external fun destroy(handle: Long)
-    private external fun feedBytes(handle: Long, bytes: ByteArray, size: Int): ByteArray
+    private external fun feedBytes(handle: Long, bytes: ByteArray, size: Int): ByteArray?
     private external fun applyPalette(handle: Long, colors: IntArray)
-    private external fun progressValue(handle: Long): Int
+    private external fun feedState(handle: Long): Int
     private external fun resolveViewportBackground(handle: Long, inferFromAlternateScreen: Boolean): Int
     private external fun keyboardFlags(handle: Long): Int
-    private external fun encodeKey(handle: Long, key: Int, unicode: Int, modifiers: Int): ByteArray
-    private external fun encodeClick(handle: Long, row: Int, column: Int, modifiers: Int): ByteArray
+    private external fun encodeKey(handle: Long, key: Int, unicode: Int, modifiers: Int): ByteArray?
+    private external fun encodeClick(handle: Long, row: Int, column: Int, modifiers: Int): ByteArray?
     private external fun resizeScreen(handle: Long, rows: Int, columns: Int)
+    private external fun setCellGeometry(handle: Long, width: Int, height: Int)
+    private external fun publishFrame(handle: Long, renderer: Long, offset: Int, header: IntArray, geometry: FloatArray,
+                                      focus: Int, generation: Int, cursor: Boolean, ring: Boolean)
+    private external fun hyperlink(handle: Long, offset: Int, row: Int, column: Int): ByteArray?
+    private external fun clipboardResponse(handle: Long, mask: Int, value: ByteArray): ByteArray?
+    private external fun takeClipboardWrite(handle: Long): ByteArray?
+    private external fun takeClipboardQuery(handle: Long): Int
     private external fun render(handle: Long, offset: Int, destination: IntArray)
 
     companion object {
         const val initialRows = 25
         const val initialColumns = 100
         const val header = 12
-        const val fields = 10
+        const val fields = 12
         init { System.loadLibrary("walden") }
     }
 }

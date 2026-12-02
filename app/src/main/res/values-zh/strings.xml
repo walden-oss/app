@@ -319,4 +319,7 @@
     <string name="desktop_snap_to_edge">吸附屏幕边缘</string>
     <string name="terminal_avoid_cutout">全屏终端文字避开屏幕开孔</string>
     <string name="linux_runtime_packages">依赖软件包</string>
+    <string name="terminal_clipboard_access">读取 Android 剪贴板？</string>
+    <string name="terminal_clipboard_request">终端应用请求读取当前剪贴板文本。</string>
+    <string name="terminal_clipboard_allow">仅分享一次</string>
 </resources>

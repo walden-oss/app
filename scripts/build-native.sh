@@ -127,6 +127,8 @@ printf '%s  %s\n' 09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226
 tar -xzf "$stage/libvterm.tar.gz" -C "$stage"
 vterm="$stage/libvterm-0.3.3"
 patch -s -d "$vterm" -p1 < "$repo/scripts/libvterm-csi-leaders.patch"
+patch -s -d "$vterm" -p1 < "$repo/scripts/libvterm-terminal-attributes.patch"
+patch -s -d "$vterm" -p1 < "$repo/scripts/libvterm-image-cursor.patch"
 for source in "$vterm"/src/*.c; do
     "$compiler" -std=c99 -D_GNU_SOURCE "${compile_flags[@]}" -fPIC -I"$vterm/include" -I"$vterm/src" \
         -c "$source" -o "$stage/libvterm-$(basename "$source" .c).o"
@@ -150,10 +152,10 @@ text_input="$protocols/unstable/text-input/text-input-unstable-v3.xml"
 cpp="$repo/app/src/main/cpp"
 "$cxx" -std=c++20 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ \
     -I"$wayland/src" -I"$stage" -I"$vterm/include" \
-    "$cpp/display.cpp" "$cpp/vulkan_display.cpp" "$cpp/vulkan_ahb.cpp" "$cpp/vulkan_dmabuf.cpp" "$cpp/terminal_screen.cpp" \
+    "$cpp/display.cpp" "$cpp/vulkan_display.cpp" "$cpp/vulkan_ahb.cpp" "$cpp/vulkan_dmabuf.cpp" "$cpp/terminal_screen.cpp" "$cpp/terminal_graphics.cpp" "$cpp/terminal_renderer.cpp" \
     "$cpp/wayland_host.cpp" "$cpp/wayland_ahb.cpp" "$cpp/wayland_memory.cpp" \
     "$stage/xdg-shell.o" "$stage/text-input-v3.o" "$stage/linux-dmabuf.o" "$stage"/libvterm-*.o \
-    -L"$out" -lwayland-server -landroid -lnativewindow -lEGL -lGLESv2 -lvulkan -ldl -llog \
+    -L"$out" -lwayland-server -landroid -lnativewindow -ljnigraphics -lz -lEGL -lGLESv2 -lvulkan -ldl -llog \
     -Wl,-rpath,'$ORIGIN' -Wl,-soname,libwalden.so -o "$out/libwalden.so"
 mkdir -p "$3"
 python3 "$repo/scripts/generate-keymap.py" > "$3/workspace-us.xkb"

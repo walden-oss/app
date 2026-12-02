@@ -1,0 +1,30 @@
+#pragma once
+
+#include "terminal_graphics.h"
+
+#include <array>
+#include <jni.h>
+#include <memory>
+#include <vector>
+
+namespace walden::terminal {
+constexpr int cellFields = 12;
+constexpr int frameHeader = 12;
+using Cell = std::array<int, cellFields>;
+
+struct Frame {
+    std::array<int, frameHeader> header;
+    std::vector<Cell> cells;
+    std::vector<Placement> images;
+};
+
+struct Viewport {
+    float left, top, right, bottom;
+    float cellWidth, lineHeight, baseline, radius, stroke;
+    uint32_t focusColor;
+    int fontGeneration;
+    bool cursor, focusRing;
+};
+
+void submit(JNIEnv *env, jlong renderer, std::shared_ptr<const Frame> frame, const Viewport &view);
+}

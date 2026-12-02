@@ -522,8 +522,13 @@ private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: 
         SettingAction(tr(R.string.terminal_shortcuts_title), tr(R.string.terminal_shortcuts_summary), onClick = terminalShortcuts)
     }
     SettingsPanel(tr(R.string.text_touch_mode)) {
-        ChoiceGroup(TouchMode.entries, settings.touch, { save(settings.copy(touch = it)) }) { mode ->
-            Text(mode.label)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val choose: (TouchMode) -> Unit = { save(settings.copy(touch = it)) }
+            if (maxWidth < 420.dp) {
+                CatalogSelect("", settings.touch, TouchMode.entries, { it.label }, choose)
+            } else {
+                ChoiceGroup(TouchMode.entries, settings.touch, choose) { Text(it.label) }
+            }
         }
         Text(when (settings.touch) {
             TouchMode.Direct -> tr(R.string.text_send_multitouch_events_directly_to_the_linux_desktop)

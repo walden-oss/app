@@ -284,8 +284,11 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
                 else it
             }
             val legacyLinks = external == null && Files.isDirectory(File(root, ".l2s").toPath(), NOFOLLOW_LINKS)
-            val name = info.getString("name")
             val configured = info.optJSONObject("configuration")
+            val storedName = info.getString("name")
+            val name = if (storedName == "Fedora 45 \u00b7 Niri" &&
+                configured?.optJSONObject("install")?.optJSONObject("rootfs")?.optString("source") == "fedora" &&
+                configured?.optJSONObject("launch")?.optString("primaryId") == "niri") "Fedora 45 (Niri)" else storedName
             val savedRuntime = info.optString("runtime").ifEmpty {
                 if (configured == null) overrides(settingsRecord()).optJSONObject(it.name)?.optString("runtime").orEmpty() else ""
             }

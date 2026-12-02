@@ -1,6 +1,7 @@
 #include "terminal_renderer.h"
 
 #include <android/bitmap.h>
+#include <android/log.h>
 #include <android/native_window_jni.h>
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -130,7 +131,7 @@ private:
     void drawBatch(int mode, GLuint texture, std::vector<Vertex> &vertices);
     Glyph glyph(const Cell &cell);
     GLuint imageTexture(const std::shared_ptr<const Image> &image);
-    void drawImages(const Frame &frame, const Viewport &view, bool above);
+    void drawImages(const Frame &frame, const Viewport &view, int layer);
     void grid(const Frame &frame, const Viewport &view, int width, int height);
     void resetGlyphs();
 
@@ -285,9 +286,10 @@ GLuint Painter::imageTexture(const std::shared_ptr<const Image> &image) {
     return texture;
 }
 
-void Painter::drawImages(const Frame &frame, const Viewport &view, bool above) {
+void Painter::drawImages(const Frame &frame, const Viewport &view, int layer) {
     for (const auto &item : frame.images) {
-        if ((item.z >= 0) != above) continue;
+        const int imageLayer = item.z >= 0 ? 1 : item.z < -1073741824 ? -1 : 0;
+        if (imageLayer != layer) continue;
         const float x = view.left + item.column * view.cellWidth + item.cellX;
         const float y = view.top + item.row * view.lineHeight + item.cellY;
         const auto &image = item.image;
@@ -295,7 +297,16 @@ void Painter::drawImages(const Frame &frame, const Viewport &view, bool above) {
         float h = item.rows ? item.rows * view.lineHeight - item.cellY : item.height;
         if (!item.columns && item.rows) w = h * item.width / item.height;
         if (!item.rows && item.columns) h = w * item.height / item.width;
-        quad(solids, {x, y, w, h}, {static_cast<float>(item.x) / image->width, static_cast<float>(item.y) / image->height,
+        float left = x;
+        float top = y;
+        if (item.columns && item.rows) {
+            const float scale = std::min(w / item.width, h / item.height);
+            left += (w - scale * item.width) / 2;
+            top += (h - scale * item.height) / 2;
+            w = scale * item.width;
+            h = scale * item.height;
+        }
+        quad(solids, {left, top, w, h}, {static_cast<float>(item.x) / image->width, static_cast<float>(item.y) / image->height,
             static_cast<float>(item.width) / image->width, static_cast<float>(item.height) / image->height}, 0xffffffffu);
         drawBatch(image->premultiplied ? 2 : 3, imageTexture(image), solids);
     }
@@ -321,7 +332,7 @@ void Painter::grid(const Frame &frame, const Viewport &view, int width, int heig
     const auto &h = frame.header;
     const int rows = h[3], columns = h[4];
     const auto color = [&](int value) -> uint32_t { return value == 0 ? h[8] : value == 1 ? h[7] : value; };
-    auto cell = [&](int row, int column) -> const Cell & { return frame.cells[row * columns + column]; };
+    auto cell = [&](int row, int column) -> const Cell & { return (*frame.rows[row])[column]; };
     int cursorColumn = h[1];
     if (h[0] >= 0 && h[0] < rows && cursorColumn > 0 && cursorColumn < columns &&
         cell(h[0], cursorColumn)[0] == -1 && cell(h[0], cursorColumn - 1)[9] > 1) --cursorColumn;
@@ -352,7 +363,7 @@ void Painter::grid(const Frame &frame, const Viewport &view, int width, int heig
     const int bottom = std::clamp(height - static_cast<int>(std::ceil(view.bottom)), 0, height);
     glScissor(left, bottom, std::max(0, std::min(width, static_cast<int>(std::ceil(view.right))) - left),
         std::max(0, height - std::max(0, static_cast<int>(view.top)) - bottom));
-    drawImages(frame, view, false);
+    drawImages(frame, view, -1);
     for (int row = 0; row < rows; ++row) {
         const float y = view.top + row * view.lineHeight;
         for (int column = 0; column < columns; ++column) {
@@ -387,12 +398,13 @@ void Painter::grid(const Frame &frame, const Viewport &view, int width, int heig
         }
     }
     drawBatch(0, 0, solids);
+    drawImages(frame, view, 0);
     for (size_t page = 0; page < atlases.size(); ++page) {
         drawBatch(1, atlases[page].texture, glyphBatches[page][0]);
         drawBatch(2, atlases[page].texture, glyphBatches[page][1]);
     }
     drawBatch(0, 0, lines);
-    drawImages(frame, view, true);
+    drawImages(frame, view, 1);
     glDisable(GL_SCISSOR_TEST);
 }
 
@@ -463,6 +475,8 @@ struct Renderer {
     std::shared_ptr<const Frame> ready;
     Viewport view{};
     int width, height;
+    int queuedWidth = 0, queuedHeight = 0;
+    std::weak_ptr<const Frame> submitted;
 
     void run();
 };
@@ -495,8 +509,13 @@ void Renderer::run() {
                 painter.draw(*frame, geometry, w, h);
                 if (!eglSwapBuffers(egl.display, egl.surface)) break;
                 std::lock_guard lock(mutex);
+#ifndef NDEBUG
+                if (status == 0) __android_log_print(ANDROID_LOG_INFO, "WaldenTerminal", "GLES terminal surface ready: %dx%d", w, h);
+#endif
                 status = 1;
             }
+        } else {
+            __android_log_print(ANDROID_LOG_WARN, "WaldenTerminal", "GLES surface unavailable; using the Android View renderer");
         }
     }
     {
@@ -514,8 +533,14 @@ void submit(JNIEnv *, jlong handle, std::shared_ptr<const Frame> frame, const Vi
     if (!renderer) return;
     {
         std::lock_guard lock(renderer->mutex);
+        if (renderer->status < 0) return;
+        if (renderer->status > 0 && renderer->submitted.lock() == frame && renderer->view == view &&
+            renderer->queuedWidth == renderer->width && renderer->queuedHeight == renderer->height) return;
+        renderer->submitted = frame;
         renderer->ready = std::move(frame);
         renderer->view = view;
+        renderer->queuedWidth = renderer->width;
+        renderer->queuedHeight = renderer->height;
     }
     renderer->wake.notify_one();
 }

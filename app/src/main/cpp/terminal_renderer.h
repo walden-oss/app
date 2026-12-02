@@ -14,7 +14,7 @@ using Cell = std::array<int, cellFields>;
 
 struct Frame {
     std::array<int, frameHeader> header;
-    std::vector<Cell> cells;
+    std::vector<std::shared_ptr<const std::vector<Cell>>> rows;
     std::vector<Placement> images;
 };
 
@@ -24,6 +24,7 @@ struct Viewport {
     uint32_t focusColor;
     int fontGeneration;
     bool cursor, focusRing;
+    bool operator==(const Viewport &) const = default;
 };
 
 void submit(JNIEnv *env, jlong renderer, std::shared_ptr<const Frame> frame, const Viewport &view);

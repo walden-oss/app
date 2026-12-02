@@ -97,7 +97,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
@@ -208,7 +207,6 @@ internal fun TerminalPane(
                     host.input.update(focusColor, typeface, palette, textSize, sizeSp, fullscreen, roundCorners,
                         if (showTouchKeys) barHeightPx else 0, autoKeyboard, with(density) { contentPadding.toPx() }, fullscreen && avoidCutout)
                 })
-                if (showTouchKeys) barHeightPx else 0, autoKeyboard, with(density) { contentPadding.toPx() }, fullscreen && avoidCutout) })
                 if (showTouchKeys) TerminalTouchKeys(checkNotNull(touchKeys),
                     onKeyboard = { terminalView?.toggleKeyboard() },
                     onTap = { terminalView?.applyShortcut(it.tap) },
@@ -784,7 +782,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                     isFocusable = interactive
                     updateCapture()
                 }
-                terminal.clipboard { text, query ->
+                terminal.takeClipboard()?.let { (text, query) ->
                     val foreground = capturing && terminal.interactive
                     if (text != null && foreground)
                         clipboard?.setPrimaryClip(ClipData.newPlainText("", text))

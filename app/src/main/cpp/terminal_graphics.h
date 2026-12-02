@@ -25,10 +25,11 @@ struct Placement {
     int cellX, cellY, columns, rows, z;
 };
 
+struct CursorAdvance { int rows = 0, columns = 0; };
+
 class Graphics {
 public:
-    // Returns the requested vertical cursor displacement, in cells.
-    int process(std::string_view data, int row, int column, bool alternate, int cellWidth, int cellHeight,
+    CursorAdvance process(std::string_view data, int row, int column, bool alternate, int cellWidth, int cellHeight,
                 std::string &reply);
     void clearScreen(bool alternate);
     void prune(int oldestRow);

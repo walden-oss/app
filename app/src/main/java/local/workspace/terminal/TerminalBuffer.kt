@@ -15,8 +15,7 @@ internal class TerminalBuffer(
     val revision = MutableStateFlow(0)
     val progress = MutableStateFlow(0)
     val background = MutableStateFlow(0)
-    var clipboardPending = false
-        private set
+    private var clipboardPending = false
     @Volatile var interactive = !readOnly
         private set
 
@@ -132,10 +131,10 @@ internal class TerminalBuffer(
         if (handle == 0L) null else hyperlink(handle, offset, row, column)?.decodeToString()
 
     @Synchronized
-    fun clipboard(consume: (String?, Int) -> Unit) {
-        if (handle == 0L || !clipboardPending) return
+    fun takeClipboard(): Pair<String?, Int>? {
+        if (handle == 0L || !clipboardPending) return null
         clipboardPending = false
-        consume(takeClipboardWrite(handle)?.decodeToString(), takeClipboardQuery(handle))
+        return takeClipboardWrite(handle)?.decodeToString() to takeClipboardQuery(handle)
     }
 
     @Synchronized

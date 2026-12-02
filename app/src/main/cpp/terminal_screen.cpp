@@ -23,6 +23,7 @@ constexpr uint32_t default_fg = 0xffdce0ec;
 constexpr uint32_t default_bg = 0xff242a3a;
 constexpr int history_limit = 800;
 constexpr size_t clipboard_limit = 64 * 1024;
+constexpr size_t reply_limit = 128 * 1024;
 constexpr size_t apc_limit = 96 * 1024;
 constexpr int kitty_flags_mask = 31;
 constexpr size_t kitty_stack_limit = 32;
@@ -69,6 +70,7 @@ struct Terminal {
     int revision = 0;
     std::vector<std::shared_ptr<const std::vector<Cell>>> liveRows;
     std::vector<bool> dirtyRows;
+    std::vector<Cell> fallbackCells;
     uint32_t activeLinks[2] = {};
 };
 
@@ -255,7 +257,7 @@ int set_osc(int command, VTermStringFragment fragment, void *user) {
             char response[48];
             auto count = std::snprintf(response, sizeof(response), "\033]%d;rgb:%04x/%04x/%04x\033\\",
                 index + 10, ((rgb >> 16) & 255u) * 257u, ((rgb >> 8) & 255u) * 257u, (rgb & 255u) * 257u);
-            if (state->output.size() + count <= 65536) state->output.append(response, count);
+            if (state->output.size() + count <= reply_limit) state->output.append(response, count);
         } else if (uint32_t rgb = parse_color(value)) {
             state->dynamic_colors[index] = true;
             state->colors[index] = rgb;
@@ -267,8 +269,23 @@ int set_osc(int command, VTermStringFragment fragment, void *user) {
 }
 
 int keyboard_csi(const char *leader, const long args[], int count, const char *intermediate, char command, void *user) {
-    if (command != 'u' || !leader || !leader[0] || leader[1] || (intermediate && *intermediate)) return 0;
     auto &state = *static_cast<Terminal *>(user);
+    if (command == 't' && (!leader || !*leader) && (!intermediate || !*intermediate) && count == 1) {
+        int rows, cols;
+        vterm_get_size(state.term, &rows, &cols);
+        int response, height, width;
+        switch (CSI_ARG_OR(args[0], 0)) {
+        case 14: response = 4; height = rows * state.cellHeight; width = cols * state.cellWidth; break;
+        case 16: response = 6; height = state.cellHeight; width = state.cellWidth; break;
+        case 18: response = 8; height = rows; width = cols; break;
+        default: return 0;
+        }
+        char report[32];
+        const auto length = std::snprintf(report, sizeof(report), "\033[%d;%d;%dt", response, height, width);
+        if (state.output.size() + length <= reply_limit) state.output.append(report, length);
+        return 1;
+    }
+    if (command != 'u' || !leader || !leader[0] || leader[1] || (intermediate && *intermediate)) return 0;
     auto &keyboard = state.keyboard();
     const long value = count ? CSI_ARG_OR(args[0], 0) : 0;
     const int flags = value & kitty_flags_mask;
@@ -277,7 +294,7 @@ int keyboard_csi(const char *leader, const long args[], int count, const char *i
         if (value || count > 1) return 0;
         char response[16];
         const int length = std::snprintf(response, sizeof(response), "\033[?%du", keyboard.flags);
-        if (state.output.size() + length <= 65536) state.output.append(response, length);
+        if (state.output.size() + length <= reply_limit) state.output.append(response, length);
         return 1;
     }
     case '=':
@@ -322,9 +339,10 @@ int graphics_apc(VTermStringFragment fragment, void *user) {
         VTermPos position{};
         vterm_state_get_cursorpos(vtstate, &position);
         const int absolute = position.row + (state.alternate_screen ? 0 : state.line_serial);
-        int down = state.graphics.process(state.apc, absolute, position.col, state.alternate_screen,
+        const auto advance = state.graphics.process(state.apc, absolute, position.col, state.alternate_screen,
             state.cellWidth, state.cellHeight, state.output);
-        if (down > 0) vterm_state_advance_image(vtstate, std::min(down, 128));
+        if (advance.rows > 0)
+            vterm_state_advance_image(vtstate, std::min(advance.rows, 128), std::min(advance.columns, 512));
     }
     return 1;
 }
@@ -396,7 +414,7 @@ Java_local_workspace_terminal_TerminalBuffer_create(JNIEnv *, jobject) {
     state->dirtyRows.assign(rows, true);
     vterm_output_set_callback(state->term, [](const char *bytes, size_t size, void *user) {
         auto &out = static_cast<Terminal *>(user)->output;
-        if (out.size() + size <= 65536) out.append(bytes, size);
+        if (out.size() + size <= reply_limit) out.append(bytes, size);
     }, state);
     VTermColor fg, bg;
     vterm_color_rgb(&fg, (default_fg >> 16) & 255u, (default_fg >> 8) & 255u, default_fg & 255u);
@@ -551,11 +569,11 @@ std::shared_ptr<const Frame> snapshot(Terminal &state, int offset) {
     frame->header = {state.cursor_visible && offset == 0 ? cursor.row : -1, cursor.col, history, rows, columns,
         state.cursor_shape, state.cursor_blink, static_cast<int>(state.colors[0]), static_cast<int>(state.colors[1]),
         static_cast<int>(state.colors[2]), state.alternate_screen, state.line_serial};
-    frame->cells.resize(rows * columns);
+    frame->rows.resize(rows);
     state.liveRows.resize(rows);
     for (int row = 0; row < rows; ++row) {
         const int absolute = history + row - offset;
-        const auto dest = frame->cells.begin() + row * columns;
+
         if (absolute >= history) {
             const int live = absolute - history;
             if (!state.liveRows[live] || state.dirtyRows[live]) {
@@ -568,7 +586,7 @@ std::shared_ptr<const Frame> snapshot(Terminal &state, int offset) {
                 state.liveRows[live] = std::move(updated);
                 state.dirtyRows[live] = false;
             }
-            std::copy(state.liveRows[live]->begin(), state.liveRows[live]->end(), dest);
+            frame->rows[row] = state.liveRows[live];
         } else {
             const auto &line = state.history[absolute];
             VTermScreenCell empty{};
@@ -576,8 +594,10 @@ std::shared_ptr<const Frame> snapshot(Terminal &state, int offset) {
             empty.bg.type = VTERM_COLOR_DEFAULT_BG;
             empty.underline_color.type = VTERM_COLOR_DEFAULT_FG;
             empty.width = 1;
+            auto historical = std::make_shared<std::vector<Cell>>(columns);
             for (int column = 0; column < columns; ++column)
-                dest[column] = convertCell(state, column < static_cast<int>(line.size()) ? line[column] : empty);
+                (*historical)[column] = convertCell(state, column < static_cast<int>(line.size()) ? line[column] : empty);
+            frame->rows[row] = std::move(historical);
         }
     }
     const int firstRow = state.alternate_screen ? 0 : state.line_serial - offset;
@@ -605,12 +625,18 @@ jbyteArray bytes(JNIEnv *env, std::string_view content) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_local_workspace_terminal_TerminalBuffer_render(JNIEnv *env, jobject, jlong value, jint offset, jintArray destination) {
-    auto frame = snapshot(*handle(value), offset);
+    auto &state = *handle(value);
+    auto frame = snapshot(state, offset);
     const auto size = env->GetArrayLength(destination);
     if (size < frameHeader) return;
     env->SetIntArrayRegion(destination, 0, frameHeader, frame->header.data());
-    if (size >= frameHeader + static_cast<int>(frame->cells.size()) * cellFields)
-        env->SetIntArrayRegion(destination, frameHeader, frame->cells.size() * cellFields, frame->cells[0].data());
+    const int rows = frame->header[3], columns = frame->header[4];
+    if (size < frameHeader + rows * columns * cellFields) return;
+    auto &cells = state.fallbackCells;
+    cells.resize(rows * columns);
+    for (int row = 0; row < rows; ++row)
+        std::copy(frame->rows[row]->begin(), frame->rows[row]->end(), cells.begin() + row * columns);
+    env->SetIntArrayRegion(destination, frameHeader, rows * columns * cellFields, cells[0].data());
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -669,7 +695,7 @@ Java_local_workspace_terminal_TerminalBuffer_hyperlink(JNIEnv *env, jobject, jlo
     auto frame = snapshot(*handle(value), offset);
     const int rows = frame->header[3], columns = frame->header[4];
     if (row < 0 || row >= rows || column < 0 || column >= columns) return nullptr;
-    if (column && frame->cells[row * columns + column][0] == -1) --column;
-    const unsigned id = frame->cells[row * columns + column][11];
+    if (column && (*frame->rows[row])[column][0] == -1) --column;
+    const unsigned id = (*frame->rows[row])[column][11];
     return id && id <= state.links.size() ? bytes(env, state.links[id - 1]) : nullptr;
 }

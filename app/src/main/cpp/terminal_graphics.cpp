@@ -151,24 +151,38 @@ void respond(const Command &cmd, uint32_t id, uint32_t imageNumber, std::string_
 }
 }
 
-int Graphics::process(std::string_view data, int row, int column, bool alternate, int cellWidth, int cellHeight,
+CursorAdvance Graphics::process(std::string_view data, int row, int column, bool alternate, int cellWidth, int cellHeight,
                       std::string &reply) {
-    if (data.empty() || data.front() != 'G') return 0;
+    if (data.empty() || data.front() != 'G') return {};
     data.remove_prefix(1);
     const auto separator = data.find(';');
     auto header = data.substr(0, separator);
-    if (header.size() > 256) return 0;
+    if (header.size() > 256) return {};
     auto payload = separator == data.npos ? std::string_view{} : data.substr(separator + 1);
     auto cmd = readCommand(header);
+    if (option(cmd, 'a', 't') == 'q' && cmd.contains('e')) {
+        const auto requested = option(cmd, 'e', '-');
+        const auto id = identifier(cmd, 'i');
+        const bool known = requested == 't' || requested == 'T' || requested == 'p' || requested == 'd';
+        if (id && number(cmd, 'q') < 2 && reply.size() < 64000) {
+            reply.append("\033_Gi=").append(std::to_string(id));
+            if (known) {
+                reply.append(",e=").push_back(requested);
+                if ((requested == 'T' || requested == 'p') && number(cmd, 'C') == 1) reply.append(",C=1");
+            }
+            reply.append(";OK\033\\");
+        }
+        return {};
+    }
     if (number(cmd, 'm') || !transferHeader.empty()) {
         if (transferHeader.empty()) transferHeader.assign(header);
         if (transferData.size() + payload.size() > transferLimit) {
             transferHeader.clear();
             transferData.clear();
-            return 0;
+            return {};
         }
         transferData.append(payload);
-        if (number(cmd, 'm')) return 0;
+        if (number(cmd, 'm')) return {};
         cmd = readCommand(transferHeader);
         payload = transferData;
     }
@@ -183,7 +197,7 @@ int Graphics::process(std::string_view data, int row, int column, bool alternate
         return found != images.rend() ? *found : std::shared_ptr<const Image>();
     };
 
-    int cursorDisplacement = 0;
+    CursorAdvance cursorDisplacement;
     if (action == 'd') {
         const auto kind = option(cmd, 'd', 'a');
         const auto deleted = findImage();
@@ -235,7 +249,9 @@ int Graphics::process(std::string_view data, int row, int column, bool alternate
             if (!image) status = "ENOENT: image not found";
         } else status = "ENOTSUP: unsupported graphics action";
 
-        if (image && (action == 'p' || action == 'T')) {
+        if (image && (action == 'p' || action == 'T') && (number(cmd, 'U') || identifier(cmd, 'P')))
+            status = "ENOTSUP: unsupported placement mode";
+        if (image && status == "OK" && (action == 'p' || action == 'T')) {
             const int x = std::clamp(number(cmd, 'x'), 0, image->width - 1);
             const int y = std::clamp(number(cmd, 'y'), 0, image->height - 1);
             const int w = std::clamp(number(cmd, 'w', image->width - x), 1, image->width - x);
@@ -250,9 +266,14 @@ int Graphics::process(std::string_view data, int row, int column, bool alternate
             if (visible.size() >= placementLimit) visible.erase(visible.begin());
             visible.push_back({image, placementId, row, column, alternate,
                 x, y, w, h, dx, dy, cols, rows, number(cmd, 'z')});
-            if (number(cmd, 'C') == 0) cursorDisplacement = rows > 0 ? rows : (h + dy + cellHeight - 1) / cellHeight;
+            if (number(cmd, 'C') == 0) {
+                const int measuredWidth = rows ? std::max(1, (rows * cellHeight - dy) * w / h) : w;
+                const int measuredHeight = cols ? std::max(1, (cols * cellWidth - dx) * h / w) : h;
+                cursorDisplacement = {rows > 0 ? rows : (measuredHeight + dy + cellHeight - 1) / cellHeight,
+                    cols > 0 ? cols : (measuredWidth + dx + cellWidth - 1) / cellWidth};
+            }
         }
-        if (imageId || imageNumber) respond(cmd, imageId, imageNumber, status, reply);
+        if (identifier(cmd, 'i') || imageNumber) respond(cmd, imageId, imageNumber, status, reply);
     }
     transferHeader.clear();
     transferData.clear();

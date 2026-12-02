@@ -257,7 +257,8 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
     host.target_width = view_width;
     host.target_height = view_height;
     host.target.set(window, width, height, hz);
-    if (!host.start(listener) || (windowed && !registerDataDevice(host))) return env->NewStringUTF("Wayland 监听初始化失败");
+    if (!host.start(listener) || (windowed && (!registerDataDevice(host) || !registerDecorations(host))))
+        return env->NewStringUTF("Wayland 监听初始化失败");
     std::string memory_socket(address.sun_path);
     memory_socket = memory_socket.substr(0, memory_socket.find_last_of('/') + 1) + "shm";
     host.memory = std::make_unique<WaylandMemory>(host.display);

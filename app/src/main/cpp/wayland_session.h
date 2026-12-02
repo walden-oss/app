@@ -86,6 +86,7 @@ struct Surface {
     wl_resource* resource;
     wl_resource* shell = nullptr;
     wl_resource* toplevel = nullptr;
+    wl_resource* decoration = nullptr;
     wl_resource* subsurface = nullptr;
     wl_resource* popup = nullptr;
     std::unique_ptr<Window> window;
@@ -256,5 +257,6 @@ Surface* surface_of(wl_resource* resource);
 void bind_shell(wl_client* client, void* data, uint32_t version, uint32_t id);
 bool registerProtocols(Host& host);
 bool registerDataDevice(Host& host);
+bool registerDecorations(Host& host);
 void finish_callbacks(wl_list& callbacks, bool send);
 }

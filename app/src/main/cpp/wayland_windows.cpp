@@ -2,6 +2,7 @@
 #include "wayland_session.h"
 #include <cstring>
 #include "xdg-shell-server.h"
+#include "xdg-decoration-server.h"
 #include "text-input-v3-server.h"
 
 namespace walden::wayland {
@@ -118,8 +119,45 @@ void set_label(wl_client*, wl_resource* r, const char* text) {
     if (s->window->published) s->host->publish_window(*s);
 }
 
+void decoration_mode(wl_client*, wl_resource* r) {
+    auto* s = surface_of(r);
+    if (!s) return;
+    zxdg_toplevel_decoration_v1_send_configure(r, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    if (s->configure) s->host->configure(*s);
+}
+
+const struct zxdg_toplevel_decoration_v1_interface decoration_methods = {
+    destroy, [](wl_client* c, wl_resource* r, uint32_t) { decoration_mode(c, r); }, decoration_mode
+};
+
+const struct zxdg_decoration_manager_v1_interface decorations = {
+    destroy, [](wl_client* c, wl_resource* manager, uint32_t id, wl_resource* top) {
+        auto* s = surface_of(top);
+        auto* r = wl_resource_create(c, &zxdg_toplevel_decoration_v1_interface, wl_resource_get_version(manager), id);
+        if (!r) { wl_client_post_no_memory(c); return; }
+        if (!s || s->decoration) {
+            wl_resource_post_error(r, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY_CONSTRUCTED, "Duplicate decoration");
+            return;
+        }
+        if (s->pending.resource || (s->window && s->window->published)) {
+            wl_resource_post_error(r, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER, "Surface already mapped");
+            return;
+        }
+        s->decoration = r;
+        wl_resource_set_implementation(r, &decoration_methods, s, [](wl_resource* r) {
+            if (auto* s = surface_of(r)) s->decoration = nullptr;
+        });
+        decoration_mode(c, r);
+    }
+};
+
 const struct xdg_toplevel_interface top_methods = {
-    destroy, ignore_surface, set_label<&Window::title>, set_label<&Window::app_id>,
+    [](wl_client* c, wl_resource* r) {
+        auto* s = surface_of(r);
+        if (s && s->decoration)
+            wl_resource_post_error(s->decoration, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED, "Destroy decoration first");
+        else destroy(c, r);
+    }, ignore_surface, set_label<&Window::title>, set_label<&Window::app_id>,
     [](wl_client*, wl_resource*, wl_resource*, uint32_t, int32_t, int32_t) {},
     [](wl_client*, wl_resource*, wl_resource*, uint32_t) {},
     [](wl_client*, wl_resource*, wl_resource*, uint32_t, uint32_t) {},
@@ -182,6 +220,15 @@ const struct xdg_wm_base_interface wm_methods = {
         });
     }, ignore_serial
 };
+}
+
+bool registerDecorations(Host& host) {
+    return wl_global_create(host.display, &zxdg_decoration_manager_v1_interface, 1, &host,
+        [](wl_client* c, void*, uint32_t v, uint32_t id) {
+            auto* r = wl_resource_create(c, &zxdg_decoration_manager_v1_interface, v, id);
+            if (r) wl_resource_set_implementation(r, &decorations, nullptr, nullptr);
+            else wl_client_post_no_memory(c);
+        }) != nullptr;
 }
 
 void bind_shell(wl_client* c, void* data, uint32_t version, uint32_t id) {

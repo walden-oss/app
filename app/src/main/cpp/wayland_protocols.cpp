@@ -34,6 +34,7 @@ Surface::~Surface() {
     finish_callbacks(active_callbacks, false);
     if (shell) wl_resource_set_user_data(shell, nullptr);
     if (toplevel) wl_resource_set_user_data(toplevel, nullptr);
+    if (decoration) wl_resource_set_user_data(decoration, nullptr);
     if (subsurface) wl_resource_set_user_data(subsurface, nullptr);
     if (popup) wl_resource_set_user_data(popup, nullptr);
 }

@@ -72,7 +72,7 @@ const struct wl_data_device_manager_interface manager_methods = {
             std::erase(static_cast<Host*>(wl_resource_get_user_data(r))->data_devices, r);
         });
         if (host->owns(device)) host->offer_selection(device);
-    }
+    }, destroy
 };
 }
 

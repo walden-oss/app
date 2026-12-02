@@ -9,6 +9,10 @@ internal enum class DesktopOrientation(private val caption: () -> String) {
     Auto({ tr(R.string.text_auto) }), Landscape({ tr(R.string.text_landscape) }), Portrait({ tr(R.string.text_portrait) });
     val label get() = caption()
 }
+internal enum class DesktopPresentation(private val title: Int) {
+    Fit(R.string.desktop_present_fit), Fill(R.string.desktop_present_fill), Pixels(R.string.desktop_present_pixels);
+    val label get() = tr(title)
+}
 internal enum class ToolbarEdge(private val caption: () -> String) {
     Top({ tr(R.string.text_top) }), Bottom({ tr(R.string.text_bottom) }), Left({ tr(R.string.text_left) }), Right({ tr(R.string.text_right) });
     val label get() = caption()
@@ -30,7 +34,8 @@ internal enum class DesktopBackAction(private val caption: () -> String) {
 internal data class DesktopPreferences(
     val keepAwake: Boolean = true,
     val avoidCutout: Boolean = false,
-    val preserveAspect: Boolean = false,
+    val followWindow: Boolean? = null,
+    val presentation: DesktopPresentation = DesktopPresentation.Fit,
     val orientation: DesktopOrientation = DesktopOrientation.Auto,
     val invertScroll: Boolean = false,
     val tapToMove: Boolean = true,
@@ -54,7 +59,7 @@ internal data class DesktopPreferences(
     val statistics: StatisticsPreferences = StatisticsPreferences(),
 ) {
     fun encode() = statistics.encodeInto(JSONObject().put("keepAwake", keepAwake).put("avoidCutout", avoidCutout)
-        .put("preserveAspect", preserveAspect).put("orientation", orientation.name).put("invertScroll", invertScroll)
+        .put("followWindow", followWindow).put("presentation", presentation.name).put("orientation", orientation.name).put("invertScroll", invertScroll)
         .put("tapToMove", tapToMove).put("pointerCapture", pointerCapture).put("pointerSpeed", pointerSpeed)
         .put("pointerAxes", pointerAxes.name).put("stylusAsMouse", stylusAsMouse).put("stylusBarrelClick", stylusBarrelClick)
         .put("preferScanCodes", preferScanCodes).put("ignoreGamepad", ignoreGamepad)
@@ -69,7 +74,9 @@ internal data class DesktopPreferences(
         fun decode(json: JSONObject?) = if (json == null) DesktopPreferences() else DesktopPreferences(
             keepAwake = json.optBoolean("keepAwake", true),
             avoidCutout = json.optBoolean("avoidCutout"),
-            preserveAspect = json.optBoolean("preserveAspect"),
+            followWindow = if (json.has("followWindow") && !json.isNull("followWindow")) json.optBoolean("followWindow") else null,
+            presentation = DesktopPresentation.entries.firstOrNull { it.name == json.optString("presentation") }
+                ?: DesktopPresentation.Fit,
             orientation = DesktopOrientation.entries.firstOrNull { it.name == json.optString("orientation") }
                 ?: DesktopOrientation.Auto,
             invertScroll = json.optBoolean("invertScroll"),

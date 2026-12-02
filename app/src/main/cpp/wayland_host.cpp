@@ -836,7 +836,7 @@ void Host::change_output(Input& output) {
             if (wl_resource_get_version(resource) >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(resource);
         }
     }
-    if (attached && shown) configure(*shown);
+    if (attached && shown && (new_window || resize)) configure(*shown);
 }
 
 template <typename T>

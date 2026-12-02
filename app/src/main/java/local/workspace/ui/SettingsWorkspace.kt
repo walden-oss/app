@@ -94,6 +94,7 @@ import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
 import local.workspace.display.DesktopGeometry
 import local.workspace.display.desktopGeometry
+import local.workspace.display.followsWindow
 import local.workspace.display.dimensionLabel
 import local.workspace.model.DisplayPath
 import local.workspace.model.DmaHeapAccess
@@ -103,6 +104,7 @@ import local.workspace.model.RuntimeMode
 import local.workspace.model.Settings
 import local.workspace.model.TouchMode
 import local.workspace.model.DesktopOrientation
+import local.workspace.model.DesktopPresentation
 import local.workspace.model.PointerAxes
 import local.workspace.model.StatisticsPreferences
 import local.workspace.model.defaultDesktopShortcuts
@@ -353,19 +355,33 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
     val presets = (listOf(100, 90, 80, 75, 67, 60, 50, 40, 33) + settings.desktop.renderScale)
         .distinct().sortedBy { if (it == 100) Int.MIN_VALUE else -it }.distinctBy(geometry::scaled)
     SettingsPanel(tr(R.string.text_desktop_output)) {
-        DisplayPreview(geometry.resolve(settings), settings.refreshHz, settings.dimensions == null && settings.desktop.renderScale == 100)
+        DisplayPreview(geometry.resolve(settings), settings.refreshHz, settings.followsWindow ||
+            settings.dimensions == null && settings.desktop.renderScale == 100)
         Text(tr(R.string.text_guest_resolution), style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (settings.display != DisplayPath.Headless) {
+            ToggleRow(tr(R.string.desktop_follow_window), "", settings.followsWindow) {
+                save(settings.copy(desktop = settings.desktop.copy(followWindow = it)))
+            }
+        }
+        if (!settings.followsWindow) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (percent in presets) {
                 val selected = settings.dimensions == null && geometry.scaled(percent) == geometry.resolve(settings)
                 FilterChip(selected, onClick = { save(settings.copy(resolution = "native",
-                    desktop = settings.desktop.copy(renderScale = percent))) }, label = {
-                    Text(if (percent == 100) tr(R.string.text_native) else geometry.scaled(percent).dimensionLabel())
+                    desktop = settings.desktop.copy(renderScale = percent, followWindow = false))) }, label = {
+                    Text(if (percent == 100) tr(R.string.desktop_device_native) else geometry.scaled(percent).dimensionLabel())
                 })
             }
             FilterChip(settings.dimensions != null,
                 onClick = { dialogue = DisplayDialog.Resolution },
                 label = { Text(tr(R.string.text_custom)) })
+        }
+        if (settings.display != DisplayPath.Headless) {
+            Text(tr(R.string.desktop_presentation), style = MaterialTheme.typography.titleSmall)
+            ChoiceGroup(DesktopPresentation.entries, settings.desktop.presentation, { mode ->
+                save(settings.copy(desktop = settings.desktop.copy(presentation = mode)))
+            }) { Text(it.label) }
+            if (settings.desktop.presentation == DesktopPresentation.Pixels)
+                Text(tr(R.string.desktop_pan_pixels), style = MaterialTheme.typography.bodySmall)
         }
         Text(tr(R.string.workspace_guest_refresh_rate), style = MaterialTheme.typography.titleSmall)
         geometry.activeRefreshHz?.let {
@@ -395,7 +411,7 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
         ToggleRow(tr(R.string.text_headless), "", settings.display == DisplayPath.Headless) {
             save(settings.copy(display = if (it) DisplayPath.Headless else DisplayPath.DirectSurface))
         }
-        if (settings.resolution == "native") CatalogSelect(tr(R.string.workspace_render_scale), settings.desktop.renderScale,
+        if (settings.resolution == "native" && !settings.followsWindow) CatalogSelect(tr(R.string.workspace_render_scale), settings.desktop.renderScale,
             listOf(30, 50, 75, 100, 125, 150, 200, 250, 300), { "$it%" }) {
             save(settings.copy(desktop = settings.desktop.copy(renderScale = it)))
         }
@@ -410,9 +426,6 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
         }
         ToggleRow(tr(R.string.text_avoid_display_cutout), "", settings.desktop.avoidCutout) {
             save(settings.copy(desktop = settings.desktop.copy(avoidCutout = it)))
-        }
-        ToggleRow(tr(R.string.text_preserve_aspect_ratio), "", settings.desktop.preserveAspect) {
-            save(settings.copy(desktop = settings.desktop.copy(preserveAspect = it)))
         }
         if (supportsPip) ToggleRow(tr(R.string.workspace_picture_in_picture), "", settings.desktop.pictureInPicture) {
             save(settings.copy(desktop = settings.desktop.copy(pictureInPicture = it)))
@@ -435,7 +448,7 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
     }
     when (dialogue) {
         DisplayDialog.Resolution -> ResolutionEditor(settings, geometry, { dialogue = null }) { (w, h) ->
-            save(settings.copy(resolution = "${w}x${h}"))
+            save(settings.copy(resolution = "${w}x${h}", desktop = settings.desktop.copy(followWindow = false)))
             dialogue = null
         }
         DisplayDialog.Refresh -> EditDialog(tr(R.string.text_custom_refresh_rate),

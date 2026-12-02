@@ -21,7 +21,14 @@ import android.view.inputmethod.InputMethodManager
 import androidx.annotation.Keep
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -30,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Modifier
@@ -37,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.viewinterop.AndroidView
 import local.workspace.model.TouchMode
 import local.workspace.model.DisplayPath
+import local.workspace.model.DesktopPresentation
 import local.workspace.model.PointerAxes
 import local.workspace.runtime.DesktopSession
 import local.workspace.input.DesktopKeys
@@ -142,7 +151,8 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
     collectStats: Boolean, trackLow: Boolean, onStats: (FrameStatistics) -> Unit, onReady: () -> Unit,
     onFirstFrame: () -> Unit, onEnd: (String) -> Unit) {
     val settings = session.settings
-    val guestSize = desktopGeometry(settings).resolve(settings)
+    val geometry = desktopGeometry(settings)
+    val guestSize = geometry.resolve(settings)
     if (settings.display == DisplayPath.Headless) {
         val view = LocalView.current
         DisposableEffect(session) {
@@ -172,23 +182,38 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
     val statsListener by rememberUpdatedState(onStats)
     val toggleControls by rememberUpdatedState(onToolbarToggle)
     val options = settings.desktop
-    val ratio = guestSize.first.toFloat() / guestSize.second
-    val surfaceSize = if (options.preserveAspect) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()
     val insets = if (options.avoidCutout) Modifier.windowInsetsPadding(WindowInsets.displayCutout) else Modifier
-    Box(Modifier.fillMaxSize().then(insets), contentAlignment = Alignment.Center) {
-      AndroidView(factory = { context ->
+    var viewport by remember(session) { mutableStateOf(IntSize.Zero) }
+    var displaySize by remember(session) { mutableStateOf(guestSize) }
+    var pan by remember(session) { mutableStateOf(Offset(.5f, .5f)) }
+    val movePixels by rememberUpdatedState<(Float, Float) -> Unit> { dx, dy ->
+        val overflowX = (displaySize.first - viewport.width).coerceAtLeast(1)
+        val overflowY = (displaySize.second - viewport.height).coerceAtLeast(1)
+        pan = Offset((pan.x - dx / overflowX).coerceIn(0f, 1f), (pan.y - dy / overflowY).coerceIn(0f, 1f))
+    }
+    val canPan by rememberUpdatedState(options.presentation == DesktopPresentation.Pixels &&
+        (displaySize.first > viewport.width || displaySize.second > viewport.height))
+    val presentSize = if (viewport.width > 0 && viewport.height > 0) geometry.resolve(settings, viewport) else guestSize
+    Box(Modifier.fillMaxSize().background(Color.Black).then(insets), contentAlignment = Alignment.Center) {
+      Layout(modifier = Modifier.fillMaxSize().onSizeChanged { viewport = it }.clipToBounds(), content = {
+        AndroidView(factory = { context ->
         object : SurfaceView(context) {
             private val ui = Handler(Looper.getMainLooper())
             private var running = false
             private var collectingStats = false
             private var trackingLow = false
             private var surfaceAvailable = false
-            private var requestedResolution = guestSize
-            private var resolution = guestSize
+            private var requestedResolution = presentSize
+            private var resolution = presentSize
+            private var sentResolution = presentSize
             private val resizeOutput = Runnable {
                 resolution = requestedResolution
+                if (displaySize != resolution) displaySize = resolution
                 updateOutput()
             }
+            private var panning = false
+            private var panX = 0f
+            private var panY = 0f
             private val scrollDirection = if (options.invertScroll) -1 else 1
             private var shortcutsEnabled = true
             private var pointerX = Float.NaN
@@ -235,7 +260,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                         surfaceAvailable = true
                     }
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                        scheduleOutput()
+                        updateOutput()
                     }
                     override fun surfaceDestroyed(holder: SurfaceHolder) {
                         surfaceAvailable = false
@@ -269,7 +294,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
 
             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
                 super.onSizeChanged(w, h, oldw, oldh)
-                if (running && surfaceAvailable && w > 0 && h > 0) scheduleOutput()
+                if (running && surfaceAvailable && w > 0 && h > 0) updateOutput()
             }
 
             private fun updateOutput() {
@@ -277,6 +302,11 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 val viewHeight = height
                 val surface = holder.surface.takeIf { surfaceAvailable && it.isValid && viewWidth > 0 && viewHeight > 0 }
                 val (renderWidth, renderHeight) = resolution
+                if (surface != null && sentResolution != resolution) {
+                    gestures.cancel()
+                    host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
+                    sentResolution = resolution
+                }
                 if (running) {
                     host.updateOutput(surface, renderWidth, renderHeight, if (surface == null) 0 else viewWidth,
                         if (surface == null) 0 else viewHeight)
@@ -340,13 +370,31 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             }
 
             private fun sendMotion(x: Float, y: Float, type: Int, action: Int, code: Int) {
-                val (w, h) = resolution
+                val (w, h) = sentResolution
                 host.event(type, action, code,
                     x.toDouble() * w / width.coerceAtLeast(1),
                     y.toDouble() * h / height.coerceAtLeast(1))
             }
 
             override fun onTouchEvent(event: MotionEvent): Boolean {
+                if (canPan && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 3 &&
+                    event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+                    gestures.cancel()
+                    host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
+                    panning = true
+                    panX = event.rawX
+                    panY = event.rawY
+                }
+                if (panning) {
+                    if (event.actionMasked == MotionEvent.ACTION_MOVE && event.pointerCount == 3) {
+                        movePixels(event.rawX - panX, event.rawY - panY)
+                        panX = event.rawX
+                        panY = event.rawY
+                    }
+                    if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)
+                        panning = false
+                    return true
+                }
                 val stylus = options.stylusAsMouse && (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
                     event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER)
                 val mouse = event.isFromSource(InputDevice.SOURCE_MOUSE) || stylus
@@ -512,9 +560,15 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 return true
             }
         }
-      }, modifier = surfaceSize, update = {
-          it.setResolution(guestSize)
-          it.setStatsEnabled(collectStats, collectStats && trackLow)
-      })
+        }, update = {
+            it.setResolution(presentSize)
+            it.setStatsEnabled(collectStats, collectStats && trackLow)
+        })
+      }) { children, constraints ->
+          val window = IntSize(constraints.maxWidth, constraints.maxHeight)
+          val placement = DesktopPlacement.resolve(window, displaySize, options.presentation, pan)
+          val surface = children.single().measure(Constraints.fixed(placement.size.width, placement.size.height))
+          layout(window.width, window.height) { surface.place(placement.origin.x, placement.origin.y) }
+      }
     }
 }

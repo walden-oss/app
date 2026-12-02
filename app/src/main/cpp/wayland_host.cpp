@@ -290,7 +290,11 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
             if (!host.request_vsync && env->ExceptionCheck()) env->ExceptionClear();
         }
         host.callback_env = env;
-        if (windowed) host.window_changed = env->GetMethodID(env->GetObjectClass(self), "windowChanged", "(IIIIIIZ[B[B)V");
+        if (windowed) {
+            auto type = env->GetObjectClass(self);
+            host.window_changed = env->GetMethodID(type, "windowChanged", "(IIIIIIZ[B[B)V");
+            host.focused_editor = env->GetMethodID(type, "focusedEditor", "(I)V");
+        }
     }
     if (ready) env->CallVoidMethod(self, ready);
     if (!env->ExceptionCheck()) wl_display_run(host.display);
@@ -300,6 +304,7 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
         std::lock_guard queue(host.mutex);
         for (auto& event : host.events) if (event.detached) event.detached->set_value();
         host.window_changed = nullptr;
+        host.focused_editor = nullptr;
         env->DeleteGlobalRef(host.callback_view);
         host.callback_view = nullptr;
     }

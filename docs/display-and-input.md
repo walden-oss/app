@@ -13,7 +13,8 @@ The window uses the guest title and application icon in Recents. On devices
 with freeform or split-screen support, resize and arrange these windows with
 Android's window controls. Menus and other popup surfaces follow their
 parent window. Android Back dismisses a menu or requests that the guest
-close its window.
+close its window. Wayland text fields can open the Android keyboard. In
+pointer or trackpad mode, swipe down with three fingers to toggle it manually.
 
 A foreground service owns the Wayland servers and guest processes while
 their document tasks are open. The session notification can stop the

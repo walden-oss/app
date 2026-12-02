@@ -39,13 +39,16 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
     var guest by mutableStateOf<AppGuest?>(null)
         private set
     val windows = mutableStateMapOf<Int, WaylandWindow>()
+    var editorWindow by mutableIntStateOf(0)
+        private set
     var firstId by mutableIntStateOf(0)
         private set
     var ended by mutableStateOf(false)
         private set
     private val focused = mutableSetOf<Int>()
     private val pending = linkedSetOf<Int>()
-    val host: DesktopSurface = DesktopSurface({}, onWindow = { window -> main.post { changed(window) } }) {
+    val host: DesktopSurface = DesktopSurface({}, onWindow = { window -> main.post { changed(window) } },
+        onEditor = { id -> main.post { editorWindow = id } }) {
         ready.complete(Unit)
         if (stopping) stopHost()
     }

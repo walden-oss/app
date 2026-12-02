@@ -194,10 +194,14 @@ internal abstract class WaylandInputView(context: Context, settings: Settings, t
     }
 
     fun toggleIme(manual: Boolean): Boolean {
+        return setImeVisible(rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true, manual)
+    }
+
+    fun setImeVisible(visible: Boolean, manual: Boolean = false): Boolean {
         val manager = context.getSystemService(InputMethodManager::class.java)
         if (!manual && !options.keyboardWithHardware && resources.configuration.keyboard != Configuration.KEYBOARD_NOKEYS)
             return false
-        return if (rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true) {
+        return if (!visible) {
             manager.hideSoftInputFromWindow(windowToken, 0)
             true
         } else {

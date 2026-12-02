@@ -17,13 +17,16 @@ import com.w57736e.walden.model.Settings
 internal class WindowLayers(context: Context, private val session: AppWindowSession, private val settings: Settings,
     keyboard: HardwareInputRouter, private val rootId: Int) : FrameLayout(context) {
     private val root = output(rootId, keyboard)
+    private var editing = false
     private val popups = mutableMapOf<Int, PopupWindow>()
     private var layers: List<WaylandWindow> = emptyList()
 
     init { addView(root); root.requestFocus() }
 
-    private fun output(id: Int, keyboard: HardwareInputRouter) =
-        object : WaylandInputView(context, settings, settings.touch, keyboard, DesktopInputPort(), id) {
+    private fun output(id: Int, keyboard: HardwareInputRouter): WaylandInputView {
+        val input = DesktopInputPort()
+        return object : WaylandInputView(context, settings, settings.touch, keyboard, input, id,
+            toggleControls = { input.toggleIme?.invoke(true) }) {
             override val host = session.host
             override val keyboardWindowId get() = layers.lastOrNull { it.popup }?.id ?: rootId
             init {
@@ -38,8 +41,14 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
                 })
             }
         }
+    }
 
-    fun show(children: List<WaylandWindow>) {
+    fun show(children: List<WaylandWindow>, editor: Int) {
+        val acceptsText = editor == rootId || children.any { it.id == editor }
+        if (editing != acceptsText) {
+            editing = acceptsText
+            if (hasWindowFocus()) root.setImeVisible(editing)
+        }
         if (layers == children) return
         layers = children
         if (isAttachedToWindow && isLaidOut) sync()

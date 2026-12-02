@@ -142,7 +142,7 @@ public:
     Surface* shown = nullptr;
     std::map<int, Surface*> windows;
     int next_window = 0;
-    jmethodID window_changed = nullptr;
+    jmethodID window_changed = nullptr, focused_editor = nullptr;
     std::set<uint32_t> keys;
     std::set<int> touches;
     double cursor_x = 0, cursor_y = 0;
@@ -225,9 +225,11 @@ public:
     }
     void enter(SeatDevice& device);
     void refresh_text() {
-        accepts_text = std::any_of(editors.begin(), editors.end(), [this](const TextInput* editor) {
+        const bool enabled = std::any_of(editors.begin(), editors.end(), [this](const TextInput* editor) {
             return editor->enabled && owns(editor->resource);
         });
+        if (accepts_text.exchange(enabled) != enabled && focused_editor)
+            callback_env->CallVoidMethod(callback_view, focused_editor, enabled && shown && shown->window ? shown->window->id : 0);
     }
     void modifiers(wl_resource* resource, uint32_t serial);
     uint32_t serial() { return wl_display_next_serial(display); }

@@ -80,7 +80,7 @@ class WaylandWindowActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
                     if (active != null && top != null && guest != null) AndroidView(
                         factory = { WindowLayers(it, active, guest.desktop.settings, keyboard, id) },
-                        update = { it.show(layers) }, modifier = Modifier.fillMaxSize())
+                        update = { it.show(layers, active.editorWindow) }, modifier = Modifier.fillMaxSize())
                     else if (!closed) CircularProgressIndicator()
                 }
             }

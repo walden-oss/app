@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
@@ -51,7 +52,7 @@ internal fun desktopOverlayInsets(avoidCutout: Boolean): WindowInsets =
 
 @Composable
 internal fun desktopOverlayStartInsets(limits: WindowInsets): WindowInsets =
-    WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout).exclude(limits)
+    WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout).union(WindowInsets.ime).exclude(limits)
 
 @Composable
 internal fun BoxWithConstraintsScope.EdgeDock(

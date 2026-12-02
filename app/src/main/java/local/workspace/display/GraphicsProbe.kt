@@ -14,6 +14,8 @@ import android.view.WindowManager
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
@@ -41,16 +43,21 @@ internal object NativeDisplay {
 internal fun OutputWindow(settings: Settings, orientation: DesktopOrientation = settings.desktop.orientation) {
     val activity = LocalContext.current as? Activity
     val window = activity?.window
-    DisposableEffect(activity, orientation) {
-        val previous = activity?.requestedOrientation
-        if (activity != null && orientation != DesktopOrientation.Auto) {
-            activity.requestedOrientation = if (orientation == DesktopOrientation.Landscape)
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        }
+    val previousOrientation = remember(activity) { activity?.requestedOrientation }
+    DisposableEffect(activity) {
         onDispose {
-            if (activity != null && previous != null && orientation != DesktopOrientation.Auto)
-                activity.requestedOrientation = previous
+            if (activity != null && previousOrientation != null && activity.requestedOrientation != previousOrientation)
+                activity.requestedOrientation = previousOrientation
         }
+    }
+    LaunchedEffect(activity, orientation) {
+        if (activity == null || previousOrientation == null) return@LaunchedEffect
+        val requested = when (orientation) {
+            DesktopOrientation.Auto -> previousOrientation
+            DesktopOrientation.Landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            DesktopOrientation.Portrait -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        }
+        if (activity.requestedOrientation != requested) activity.requestedOrientation = requested
     }
     DisposableEffect(window, settings.fullscreen, settings.displayModeId, settings.hdr, settings.desktop.keepAwake) {
         val oldMode = window?.attributes?.preferredDisplayModeId

@@ -157,7 +157,7 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
         var editStats by remember { mutableStateOf(false) }
         Surface(Modifier.width(panelWidth).heightIn(max = panelHeight).semantics { paneTitle = title },
             color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.large, shadowElevation = 6.dp) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     val stop = tr(R.string.text_end_desktop)
@@ -170,7 +170,8 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
                         Icon(Icons.Filled.Close, tr(R.string.desktop_close_controls), Modifier.size(18.dp))
                     }
                 }
-                if (canDisplay) {
+                if (canDisplay) Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         val padding = PaddingValues(horizontal = 5.dp)
                         FilledTonalButton(onClick = {

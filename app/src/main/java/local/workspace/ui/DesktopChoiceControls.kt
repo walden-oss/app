@@ -138,9 +138,8 @@ internal fun DesktopIcon(glyph: DesktopGlyph, modifier: Modifier = Modifier) {
                     line(5f, 12f, 8f, 12f)
                 }
                 DesktopGlyph.DirectTouch -> {
-                    drawCircle(color, 7.5f, Offset(10f, 10f), style = stroke)
-                    drawCircle(color, 3.5f, Offset(10f, 10f), style = stroke)
-                    line(13.5f, 13.5f, 21f, 21f)
+                    drawArc(color, 138f, 264f, false, Offset(3f, 1.5f), Size(11f, 11f), style = stroke)
+                    path(7f, 14f, 7f, 7f, 10f, 7f, 10f, 12f, 17f, 13f, 20f, 16f, 18f, 22f, 11f, 22f, 5f, 17f)
                 }
                 DesktopGlyph.Pointer -> path(5f, 3f, 20f, 13f, 13f, 14f, 10f, 21f)
                 DesktopGlyph.Trackpad -> {

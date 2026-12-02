@@ -123,6 +123,10 @@ internal class TerminalBuffer(
         return rendered
     }
 
+    fun clearCanvas() = mutex.withLock {
+        if (handle != 0L) releaseCanvas(handle)
+    }
+
     fun images(offset: Int, cellWidth: Float, cellHeight: Float, placements: IntArray): Int {
         var count = -1
         tryReadFrame { count = canvasPlacements(it, offset, cellWidth, cellHeight, placements) }
@@ -257,6 +261,7 @@ internal class TerminalBuffer(
                                       width: Int, height: Int, focus: Int, generation: Int, cursor: Boolean, ring: Boolean)
     private external fun renderCanvas(handle: Long, offset: Int, header: IntArray, cells: IntArray, damage: IntArray,
                                       reset: Boolean): Boolean
+    private external fun releaseCanvas(handle: Long)
     private external fun canvasPlacements(handle: Long, offset: Int, cellWidth: Float, cellHeight: Float,
                                           placements: IntArray): Int
     private external fun copyCanvasBitmap(handle: Long, offset: Int, version: Int, bitmap: Bitmap): Boolean

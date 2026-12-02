@@ -56,7 +56,7 @@ androidComponents.onVariants { variant ->
             libraries.set(layout.buildDirectory.dir("workspace-native/$variantName/$abi"))
             assets.set(layout.buildDirectory.dir("workspace-assets/$variantName/$abi"))
             inputs.files(fileTree("src/main/cpp"), rootProject.file("scripts/build-native.sh"), rootProject.file("scripts/generate-keymap.py"),
-                rootProject.file("scripts/libvterm-csi-leaders.patch"), rootProject.file("scripts/build-proot.sh"),
+                rootProject.fileTree("scripts") { include("libvterm-*.patch") }, rootProject.file("scripts/build-proot.sh"),
                 rootProject.file("scripts/proot-walden.patch"))
             inputs.property("ndkRevision", ndkRevision)
             inputs.property("applicationId", waldenPackage)

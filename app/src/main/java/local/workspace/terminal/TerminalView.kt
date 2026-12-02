@@ -337,12 +337,14 @@ private class TerminalViewport(context: Context, val input: TerminalView) : Fram
             if (current != null) {
                 input.surface = null
                 removeView(current)
+                input.invalidate()
             }
         } else if (current == null) {
             val surface = TerminalGpuSurface(context, input::postInvalidateOnAnimation)
             input.surface = surface
             input.clearCanvasCache()
             addView(surface, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            input.invalidate()
         }
     }
 }
@@ -359,7 +361,11 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     private var cells = IntArray(TerminalBuffer.header)
     var surface: TerminalGpuSurface? = null
     private var canvasRenderer: TerminalCanvas? = null
-    fun clearCanvasCache() { canvasRenderer = null }
+    fun clearCanvasCache() {
+        if (canvasRenderer == null) return
+        canvasRenderer = null
+        terminal.clearCanvas()
+    }
     private var observeOutput: Job? = null
     private val clipboard = context.getSystemService(ClipboardManager::class.java)
     private var interactive = terminal.interactive
@@ -814,6 +820,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         cursorUpdates = 0
         lastAnchor = null
         composingText = ""
+        clearCanvasCache()
         super.onDetachedFromWindow()
     }
 
@@ -922,9 +929,10 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         val blink = capturing && cells[0] >= 0 && cells[6] != 0
         if (blink) postInvalidateDelayed(500 - cursorPhase % 500)
         val cursorVisible = capturing && (!blink || cursorPhase < 500)
-        val gpu = surface
+        val gpu = if (canvas.isHardwareAccelerated) surface else null
         val status = gpu?.drawStatus() ?: -1
         if (gpu != null && status >= 0) {
+            clearCanvasCache()
             gpu.draw(terminal, offset, cells, width, height, text.typeface ?: Typeface.MONOSPACE, text.textSize,
                 textLeft, textTop, width - textRight, height - touchKeyInset - textBottom,
                 cellWidth, rowHeight, cellBaseline, radius, stroke, focusColor, cursorVisible, capturing && !fullscreen)

@@ -35,6 +35,12 @@ struct KeyboardMode {
     std::deque<int> previous;
 };
 
+struct CanvasReadState {
+    std::vector<std::weak_ptr<const std::vector<Cell>>> rows;
+    std::vector<jint> damage;
+    std::vector<jint> placements;
+};
+
 struct Terminal {
     VTerm *term = vterm_new(rows, columns);
     VTermScreen *screen = vterm_obtain_screen(term);
@@ -73,9 +79,7 @@ struct Terminal {
     int revision = 0;
     std::vector<std::shared_ptr<const std::vector<Cell>>> liveRows;
     std::vector<bool> dirtyRows;
-    std::vector<std::weak_ptr<const std::vector<Cell>>> canvasRows;
-    std::vector<jint> canvasDamage;
-    std::vector<jint> canvasImages;
+    std::unique_ptr<CanvasReadState> canvas;
     uint32_t activeLinks[2] = {};
 };
 
@@ -543,7 +547,7 @@ Java_local_workspace_terminal_TerminalBuffer_resizeScreen(JNIEnv *, jobject, jlo
     vterm_set_size(state.term, rows, columns);
     state.dirtyRows.assign(rows, true);
     state.liveRows.clear();
-    state.canvasRows.clear();
+    if (state.canvas) state.canvas->rows.clear();
     ++state.revision;
 }
 
@@ -646,21 +650,28 @@ Java_local_workspace_terminal_TerminalBuffer_renderCanvas(JNIEnv *env, jobject, 
     const int rows = frame->header[3], columns = frame->header[4];
     if (env->GetArrayLength(header) != frameHeader || env->GetArrayLength(destination) != rows * columns * cellFields ||
         env->GetArrayLength(damage) != rows) return false;
-    if (reset) state.canvasRows.clear();
-    state.canvasRows.resize(rows);
-    state.canvasDamage.resize(rows);
+    if (!state.canvas) state.canvas = std::make_unique<CanvasReadState>();
+    auto &cache = *state.canvas;
+    if (reset) cache.rows.clear();
+    cache.rows.resize(rows);
+    cache.damage.resize(rows);
     for (int row = 0; row < rows; ++row) {
         const auto &source = frame->rows[row];
-        const bool changed = state.canvasRows[row].lock() != source;
-        state.canvasDamage[row] = changed;
+        const bool changed = cache.rows[row].lock() != source;
+        cache.damage[row] = changed;
         if (changed) {
             env->SetIntArrayRegion(destination, row * columns * cellFields, columns * cellFields, source->front().data());
-            state.canvasRows[row] = source;
+            cache.rows[row] = source;
         }
     }
     env->SetIntArrayRegion(header, 0, frameHeader, frame->header.data());
-    env->SetIntArrayRegion(damage, 0, rows, state.canvasDamage.data());
+    env->SetIntArrayRegion(damage, 0, rows, cache.damage.data());
     return true;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_local_workspace_terminal_TerminalBuffer_releaseCanvas(JNIEnv *, jobject, jlong value) {
+    handle(value)->canvas.reset();
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -671,8 +682,8 @@ Java_local_workspace_terminal_TerminalBuffer_canvasPlacements(JNIEnv *env, jobje
     constexpr int placementFields = 12;
     const int capacity = env->GetArrayLength(destination) / placementFields;
     const int count = std::min(static_cast<int>(frame->images.size()), capacity);
-    if (count == 0) return 0;
-    auto &data = state.canvasImages;
+    if (count == 0 || !state.canvas) return 0;
+    auto &data = state.canvas->placements;
     data.clear();
     data.reserve(count * placementFields);
     for (int index = 0; index < count; ++index) {

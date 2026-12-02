@@ -8,6 +8,7 @@
 #include <GLES3/gl3.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <time.h>
@@ -495,7 +496,7 @@ struct Renderer {
     std::mutex mutex;
     std::condition_variable wake;
     bool stopping = false;
-    int64_t readyAt = 0;
+    std::atomic<int64_t> readyAt{0};
     unsigned sizeRevision = 0;
     std::shared_ptr<const Frame> ready;
     Viewport view{};
@@ -509,7 +510,6 @@ struct Renderer {
 void Renderer::run() {
     JNIEnv *env = nullptr;
     if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
-        std::lock_guard lock(mutex);
         readyAt = -1;
         return;
     }
@@ -520,6 +520,7 @@ void Renderer::run() {
         const auto presentationTime = reinterpret_cast<PFNEGLPRESENTATIONTIMEANDROIDPROC>(
             eglGetProcAddress("eglPresentationTimeANDROID"));
         if (egl.init(window, currentW, currentH) && painter.init()) {
+            unsigned presentedRevision = ~0U;
             for (;;) {
                 std::shared_ptr<const Frame> frame;
                 Viewport geometry{};
@@ -542,17 +543,22 @@ void Renderer::run() {
                     currentH = h;
                 }
                 painter.draw(*frame, geometry, w, h);
+                if (presentedRevision == revision) {
+                    if (!eglSwapBuffers(egl.display, egl.surface)) break;
+                    continue;
+                }
                 timespec now{};
                 clock_gettime(CLOCK_MONOTONIC, &now);
                 const int64_t stamp = static_cast<int64_t>(now.tv_sec) * 1000000000 + now.tv_nsec;
                 if (presentationTime) presentationTime(egl.display, egl.surface, stamp);
                 if (!eglSwapBuffers(egl.display, egl.surface)) break;
                 std::lock_guard lock(mutex);
-                if (sizeRevision != revision || readyAt > 0) continue;
+                if (sizeRevision != revision) continue;
 #ifndef NDEBUG
                 __android_log_print(ANDROID_LOG_INFO, "WaldenTerminal", "GLES terminal surface ready: %dx%d", w, h);
 #endif
                 readyAt = stamp;
+                presentedRevision = revision;
             }
         } else {
             __android_log_print(ANDROID_LOG_WARN, "WaldenTerminal", "GLES surface unavailable; using the Android View renderer");
@@ -616,9 +622,7 @@ Java_local_workspace_terminal_TerminalGpuSurface_resize(JNIEnv *, jobject, jlong
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_local_workspace_terminal_TerminalGpuSurface_readyAt(JNIEnv *, jobject, jlong value) {
-    auto *host = rendererAt(value);
-    std::lock_guard lock(host->mutex);
-    return host->readyAt;
+    return rendererAt(value)->readyAt.load(std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL

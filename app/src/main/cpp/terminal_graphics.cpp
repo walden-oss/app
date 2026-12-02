@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <cstdlib>
 #include <limits>
@@ -14,6 +15,7 @@
 
 namespace walden::terminal {
 namespace {
+std::atomic<uint32_t> imageVersion{1};
 constexpr size_t transferLimit = 24 * 1024 * 1024;
 constexpr size_t imageLimit = 16 * 1024 * 1024;
 constexpr size_t cacheLimit = 64 * 1024 * 1024;
@@ -229,6 +231,7 @@ CursorAdvance Graphics::process(std::string_view data, int row, int column, bool
                         imageId = nextId++;
                     }
                     decoded->id = imageId;
+                    decoded->version = imageVersion.fetch_add(1, std::memory_order_relaxed);
                     decoded->number = imageNumber;
                     std::erase_if(visible, [&](const auto &item) { return item.image->id == imageId; });
                     std::erase_if(images, [&](const auto &item) { return item->id == imageId; });
@@ -278,6 +281,27 @@ CursorAdvance Graphics::process(std::string_view data, int row, int column, bool
     transferHeader.clear();
     transferData.clear();
     return cursorDisplacement;
+}
+
+ImageRect imageRect(const Placement &item, float cellWidth, float lineHeight) {
+    float x = item.column * cellWidth + item.cellX;
+    float y = item.row * lineHeight + item.cellY;
+    float w = item.columns ? item.columns * cellWidth - item.cellX : item.width;
+    float h = item.rows ? item.rows * lineHeight - item.cellY : item.height;
+    if (!item.columns && item.rows) w = h * item.width / item.height;
+    if (!item.rows && item.columns) h = w * item.height / item.width;
+    if (item.columns && item.rows) {
+        const float scale = std::min(w / item.width, h / item.height);
+        x += (w - scale * item.width) / 2;
+        y += (h - scale * item.height) / 2;
+        w = scale * item.width;
+        h = scale * item.height;
+    }
+    return {x, y, w, h};
+}
+
+int imageLayer(const Placement &item) {
+    return item.z >= 0 ? 1 : item.z < -1073741824 ? -1 : 0;
 }
 
 void Graphics::clearScreen(bool alternate) {

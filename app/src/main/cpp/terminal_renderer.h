@@ -9,7 +9,7 @@
 
 namespace walden::terminal {
 constexpr int cellFields = 12;
-constexpr int frameHeader = 12;
+constexpr int frameHeader = 13;
 using Cell = std::array<int, cellFields>;
 
 struct Frame {
@@ -22,7 +22,7 @@ struct Viewport {
     float left, top, right, bottom;
     float cellWidth, lineHeight, baseline, radius, stroke;
     uint32_t focusColor;
-    int fontGeneration;
+    int pixelWidth, pixelHeight, fontGeneration;
     bool cursor, focusRing;
     bool operator==(const Viewport &) const = default;
 };

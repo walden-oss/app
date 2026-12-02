@@ -7,6 +7,7 @@ import kotlin.math.roundToInt
 internal enum class ThemeMode { Auto, Light, Dark }
 internal enum class ThemePalette { Workspace, Wallpaper, Indigo, Teal, Ochre, Rose }
 internal enum class ThemeTone { TonalSpot, Neutral, Vibrant, Expressive, Fidelity, Content, Monochrome, Rainbow, FruitSalad }
+internal enum class TerminalRenderer { Canvas, Gles }
 internal enum class ThemeColorSpec { Material2021, Material2025 }
 
 internal data class Appearance(
@@ -20,6 +21,7 @@ internal data class Appearance(
     val terminalSchemes: List<TerminalScheme> = emptyList(),
     val activeTerminalScheme: String = "",
     val terminalFontSizeSp: Int = 0,
+    val terminalRenderer: TerminalRenderer = TerminalRenderer.Canvas,
     val terminalAvoidCutout: Boolean = false,
     val homeTerminalHeightPercent: Int = DefaultTerminalHeightPercent,
     val rememberTerminalZoom: Boolean = false,
@@ -47,7 +49,7 @@ internal data class Appearance(
         .put("terminalSchemes", JSONArray(terminalSchemes.map(TerminalScheme::encode)))
         .put("colorSpec", colorSpec.name).put("tone", tone.name).put("terminalFonts", JSONArray(terminalFonts))
         .put("interfaceFont", interfaceFont)
-        .put("terminalFontSizeSp", terminalFontSizeSp).put("terminalAvoidCutout", terminalAvoidCutout)
+        .put("terminalRenderer", terminalRenderer.name).put("terminalFontSizeSp", terminalFontSizeSp).put("terminalAvoidCutout", terminalAvoidCutout)
         .put("homeTerminalHeightPercent", homeTerminalHeightPercent)
         .put("rememberTerminalZoom", rememberTerminalZoom)
         .put("terminalShortcuts", terminalShortcuts.encode())
@@ -99,6 +101,8 @@ internal data class Appearance(
                     TerminalColorMode.Monet else terminalMode,
                 terminalSchemes = schemes,
                 activeTerminalScheme = id,
+                terminalRenderer = TerminalRenderer.entries.firstOrNull { it.name == json.optString("terminalRenderer") }
+                    ?: TerminalRenderer.Canvas,
                 terminalAvoidCutout = json.optBoolean("terminalAvoidCutout"),
                 terminalFontSizeSp = json.optInt("terminalFontSizeSp").takeIf { it in TerminalTextSizes } ?: 0,
                 homeTerminalHeightPercent = json.optInt("homeTerminalHeightPercent", previousHeight).coerceIn(TerminalHeightPercent),

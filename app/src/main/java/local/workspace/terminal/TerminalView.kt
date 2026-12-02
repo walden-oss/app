@@ -11,8 +11,6 @@ import android.graphics.Typeface
 import android.graphics.Rect
 import android.graphics.Matrix
 import android.graphics.Insets
-import android.graphics.Path
-import android.graphics.RectF
 import android.os.SystemClock
 import android.text.InputType
 import android.view.GestureDetector
@@ -112,10 +110,12 @@ import local.workspace.input.isDirectionalKey
 import local.workspace.R
 import local.workspace.tr
 import local.workspace.model.Appearance
+import local.workspace.model.TerminalRenderer
 import local.workspace.model.TerminalPalette
 import local.workspace.model.TerminalChord
 import local.workspace.model.TerminalShortcutPreferences
 import local.workspace.ui.LocalTerminalTypeface
+import local.workspace.ui.LocalTerminalRenderer
 import local.workspace.ui.LocalTerminalPalette
 import local.workspace.ui.LocalTerminalFontSize
 
@@ -146,6 +146,7 @@ internal fun TerminalPane(
     avoidCutout: Boolean = false,
     contentPadding: Dp = if (fullscreen) 0.dp else terminalPaddingDp.dp,
 ) {
+    val renderer = LocalTerminalRenderer.current
     val focusColor = MaterialTheme.colorScheme.primary.toArgb()
     val typeface = LocalTerminalTypeface.current
     val palette = LocalTerminalPalette.current
@@ -204,6 +205,7 @@ internal fun TerminalPane(
                     if (terminalView === host.input) terminalView = null
                     if (clipboardQuery != 0) reply(false)
                 }, update = { host ->
+                    host.useRenderer(renderer)
                     host.input.update(focusColor, typeface, palette, textSize, sizeSp, fullscreen, roundCorners,
                         if (showTouchKeys) barHeightPx else 0, autoKeyboard, with(density) { contentPadding.toPx() }, fullscreen && avoidCutout)
                 })
@@ -327,11 +329,21 @@ internal fun TerminalHistory(log: String) {
 }
 
 private class TerminalViewport(context: Context, val input: TerminalView) : FrameLayout(context) {
-    init {
-        val surface = TerminalGpuSurface(context, input::postInvalidateOnAnimation)
-        addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        input.surface = surface
-        addView(input, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    init { addView(input, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+
+    fun useRenderer(renderer: TerminalRenderer) {
+        val current = input.surface
+        if (renderer == TerminalRenderer.Canvas) {
+            if (current != null) {
+                input.surface = null
+                removeView(current)
+            }
+        } else if (current == null) {
+            val surface = TerminalGpuSurface(context, input::postInvalidateOnAnimation)
+            input.surface = surface
+            input.clearCanvasCache()
+            addView(surface, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
     }
 }
 
@@ -345,16 +357,15 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     private var rows = TerminalBuffer.initialRows
     private var cellWidth = 1f
     private var cells = IntArray(TerminalBuffer.header)
-    private var fallbackCells = IntArray(0)
-    lateinit var surface: TerminalGpuSurface
+    var surface: TerminalGpuSurface? = null
+    private var canvasRenderer: TerminalCanvas? = null
+    fun clearCanvasCache() { canvasRenderer = null }
     private var observeOutput: Job? = null
-    private val geometry = FloatArray(9)
     private val clipboard = context.getSystemService(ClipboardManager::class.java)
     private var interactive = terminal.interactive
     private var capturing = false
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glyph = StringBuilder(8)
     private var focusColor = 0
     private var offset = 0
     private var scrollRemainder = 0f
@@ -365,8 +376,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     private var cursorUpdates = 0
     private var lastAnchor: CursorAnchorInfo? = null
     private val observePosition = ViewTreeObserver.OnPreDrawListener { updateCutout(); reportCursor(); true }
-    private val outline = Path()
-    private var padding = terminalPaddingDp * resources.displayMetrics.density
+    private var padding = (terminalPaddingDp * resources.displayMetrics.density).roundToInt().toFloat()
     private var fullscreen = false
     private var avoidCutout = false
     private var cutout = Insets.NONE
@@ -463,11 +473,11 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                 clearFocus()
             }
         }
-        val paddingChanged = padding != contentPadding
-        padding = contentPadding
+        val pixelPadding = contentPadding.roundToInt().toFloat()
+        val paddingChanged = padding != pixelPadding
+        padding = pixelPadding
         if (this.roundCorners != roundCorners || paddingChanged) {
             this.roundCorners = roundCorners
-            updateOutline(width, height)
             invalidate()
         }
         if (this.palette != palette) {
@@ -866,20 +876,14 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        updateOutline(w, h)
         measureGrid(w, h)
-    }
-
-    private fun updateOutline(width: Int, height: Int) {
-        outline.rewind()
-        outline.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), cornerRadius, cornerRadius, Path.Direction.CW)
     }
 
     private fun measureGrid(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
         text.isFakeBoldText = false
         text.textSkewX = 0f
-        cellWidth = text.measureText("M").coerceAtLeast(1f)
+        cellWidth = ceil(text.measureText("M")).coerceAtLeast(1f)
         val measuredColumns = ((w - textLeft - textRight) / cellWidth).toInt().coerceIn(1, 512)
         val measuredRows = ((h - touchKeyInset - textTop - textBottom) / rowHeight()).toInt().coerceIn(1, 128)
         if (measuredColumns != columns || measuredRows != rows) {
@@ -888,51 +892,6 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         }
         terminal.cellGeometry(cellWidth.roundToInt(), rowHeight().roundToInt())
         if (terminal.resize(rows, columns)) lineSerial = null
-    }
-
-    private fun color(value: Int) = when (value) {
-        0 -> cells[8]
-        1 -> cells[7]
-        else -> value
-    }
-
-    private fun isWideContinuation(index: Int, column: Int): Boolean =
-        column > 0 && cells[index] == -1 && cells[index - TerminalBuffer.fields + 9] > 1
-
-    private fun drawGlyph(canvas: Canvas, x: Float, baseline: Float, span: Float, wide: Boolean) {
-        if (!wide) {
-            canvas.drawText(glyph, 0, glyph.length, x, baseline, text)
-            return
-        }
-        val advance = text.measureText(glyph, 0, glyph.length)
-        if (advance > span) text.textScaleX = span / advance
-        canvas.drawText(glyph, 0, glyph.length, x + ((span - advance) / 2).coerceAtLeast(0f), baseline, text)
-        text.textScaleX = 1f
-    }
-
-    private fun drawScreenBackground(canvas: Canvas, cellWidth: Float, rowHeight: Float) {
-        for (row in 0 until rows) {
-            val top = textTop + row * rowHeight
-            val bottom = top + rowHeight
-            fun bg(column: Int): Int {
-                val index = TerminalBuffer.header + (row * columns + column) * TerminalBuffer.fields
-                val owner = if (isWideContinuation(index, column)) index - TerminalBuffer.fields else index
-                return color(cells[owner + 7])
-            }
-            fill.color = bg(0)
-            canvas.drawRect(0f, top, textLeft, bottom, fill)
-            val right = textLeft + columns * cellWidth
-            fill.color = bg(columns - 1)
-            canvas.drawRect(right, top, width.toFloat(), bottom, fill)
-            if (row != 0 && row != rows - 1) continue
-            for (column in 0 until columns) {
-                val left = if (column == 0) 0f else textLeft + column * cellWidth
-                val end = if (column == columns - 1) width.toFloat() else textLeft + (column + 1) * cellWidth
-                fill.color = bg(column)
-                if (row == 0) canvas.drawRect(left, 0f, end, top, fill)
-                if (row == rows - 1) canvas.drawRect(left, bottom, end, height.toFloat(), fill)
-            }
-        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -957,111 +916,29 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         text.textSkewX = 0f
         val ascent = text.ascent()
         val cellBaseline = (rowHeight - text.descent() - ascent) / 2
-        val baseline = textTop + cellBaseline
         val radius = cornerRadius
         val stroke = 2 * resources.displayMetrics.density
         val cursorPhase = SystemClock.uptimeMillis() % 1000
         val blink = capturing && cells[0] >= 0 && cells[6] != 0
         if (blink) postInvalidateDelayed(500 - cursorPhase % 500)
         val cursorVisible = capturing && (!blink || cursorPhase < 500)
-        val status = surface.drawStatus()
-        if (status >= 0) {
-            surface.setFont(text.typeface ?: Typeface.MONOSPACE, text.textSize, cellWidth, rowHeight, cellBaseline)
-            geometry[0] = textLeft
-            geometry[1] = textTop
-            geometry[2] = width - textRight
-            geometry[3] = height - touchKeyInset - textBottom
-            geometry[4] = cellWidth
-            geometry[5] = rowHeight
-            geometry[6] = cellBaseline
-            geometry[7] = radius
-            geometry[8] = stroke
-            terminal.publish(surface.renderer, offset, cells, geometry, focusColor, surface.generation, cursorVisible, capturing && !fullscreen)
-            if (status > 0) return
-            postInvalidateOnAnimation()
-        }
-        val arraySize = TerminalBuffer.header + rows * columns * TerminalBuffer.fields
-        if (fallbackCells.size != arraySize) fallbackCells = IntArray(arraySize)
-        terminal.snapshot(offset, fallbackCells)
-        val header = cells
-        cells = fallbackCells
-        fill.style = Paint.Style.FILL
-        fill.color = cells[8]
-        canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, fill)
-        val cursorRow = cells[0]
-        val rawCursorColumn = cells[1]
-        val cursorColumn = if (cursorRow in 0 until rows && rawCursorColumn in 1 until columns &&
-            isWideContinuation(TerminalBuffer.header + (cursorRow * columns + rawCursorColumn) * TerminalBuffer.fields,
-                rawCursorColumn)) rawCursorColumn - 1 else rawCursorColumn
-        canvas.save()
-        if (cells[10] != 0) {
-            canvas.clipPath(outline)
-            drawScreenBackground(canvas, cellWidth, rowHeight)
-        }
-        canvas.clipRect(textLeft, textTop, width - textRight, height - touchKeyInset - textBottom)
-        for (row in 0 until rows) {
-            val top = textTop + row * rowHeight
-            for (column in 0 until columns) {
-                val x = textLeft + column * cellWidth
-                if (x + cellWidth * 2 < 0 || x > width) continue
-                val i = TerminalBuffer.header + (row * columns + column) * TerminalBuffer.fields
-                // The leading cell paints the full span. A continuation can still carry the old background.
-                if (isWideContinuation(i, column)) continue
-                val cursor = cursorVisible && row == cursorRow && column == cursorColumn
-                val cellBackground = color(cells[i + 7])
-                val block = cursor && cells[5] == 1
-                fill.color = if (block) cells[9] else cellBackground
-                val span = cellWidth * cells[i + 9].coerceAtLeast(1)
-                if (fill.color != cells[8])
-                    canvas.drawRect(x, top, x + span, top + rowHeight, fill)
-                val flags = cells[i + 8]
-                if (cells[i] > 0 && flags and 16 == 0) {
-                    glyph.setLength(0)
-                    for (index in i until i + 6) {
-                        val cp = cells[index]
-                        if (cp <= 0 || !Character.isValidCodePoint(cp)) break
-                        glyph.appendCodePoint(cp)
-                    }
-                    text.color = if (block) cellBackground else color(cells[i + 6])
-                    text.isFakeBoldText = flags and 1 != 0
-                    text.isUnderlineText = false
-                    text.textSkewX = if (flags and 4 != 0) -.2f else 0f
-                    text.isStrikeThruText = flags and 8 != 0
-                    drawGlyph(canvas, x, baseline + row * rowHeight, span, cells[i + 9] > 1)
-                }
-                val underline = flags shr 5 and 7
-                if ((underline != 0 || cells[i + 11] != 0) && flags and 16 == 0) {
-                    fill.color = cells[i + 10].takeUnless { it == 0 || it == 1 } ?: color(cells[i + 6])
-                    val line = top + rowHeight - stroke
-                    if (underline <= 2) {
-                        canvas.drawRect(x, line, x + span, line + 1, fill)
-                        if (underline == 2) canvas.drawRect(x, line - 2, x + span, line - 1, fill)
-                    } else {
-                        val step = if (underline == 4) 3f else if (underline == 5) 6f else 1f
-                        var i = 0f
-                        while (i < span) {
-                            val dy = if (underline == 3) kotlin.math.sin((x + i) * 1.6f) else 0f
-                            canvas.drawRect(x + i, line + dy, x + minOf(span, i + if (underline == 5) 4 else 1), line + dy + 1, fill)
-                            i += step
-                        }
-                    }
-                }
-                if (cursor && !block) {
-                    fill.color = cells[9]
-                    val stroke = 2 * resources.displayMetrics.density
-                    if (cells[5] == 2) canvas.drawRect(x, top + rowHeight - stroke, x + cellWidth, top + rowHeight, fill)
-                    else canvas.drawRect(x, top, x + stroke, top + rowHeight, fill)
-                }
+        val gpu = surface
+        val status = gpu?.drawStatus() ?: -1
+        if (gpu != null && status >= 0) {
+            gpu.draw(terminal, offset, cells, width, height, text.typeface ?: Typeface.MONOSPACE, text.textSize,
+                textLeft, textTop, width - textRight, height - touchKeyInset - textBottom,
+                cellWidth, rowHeight, cellBaseline, radius, stroke, focusColor, cursorVisible, capturing && !fullscreen)
+            if (status == 0) {
+                // The View occludes the old buffer until the texture has latched a frame at the new size.
+                fill.color = cells[8]
+                canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, fill)
+                postInvalidateOnAnimation()
             }
+            return
         }
-        canvas.restore()
-        cells = header
-        if (capturing && !fullscreen) {
-            fill.color = focusColor
-            fill.style = Paint.Style.STROKE
-            fill.strokeWidth = 2 * resources.displayMetrics.density
-            val inset = fill.strokeWidth / 2
-            canvas.drawRoundRect(inset, inset, width - inset, height - inset, radius, radius, fill)
-        }
+        val renderer = canvasRenderer ?: TerminalCanvas().also { canvasRenderer = it }
+        renderer.draw(canvas, terminal, offset, cells, text, width, height,
+            textLeft, textTop, width - textRight, height - touchKeyInset - textBottom,
+            cellWidth, rowHeight, cellBaseline, radius, stroke, focusColor, cursorVisible, capturing && !fullscreen)
     }
 }

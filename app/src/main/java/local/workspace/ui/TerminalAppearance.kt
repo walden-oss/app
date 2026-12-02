@@ -73,6 +73,7 @@ import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
 import local.workspace.font.WorkspaceFont
 import local.workspace.model.Appearance
+import local.workspace.model.TerminalRenderer
 import local.workspace.model.TerminalColorMode
 import local.workspace.model.TerminalPalette
 import local.workspace.model.TerminalScheme
@@ -197,6 +198,12 @@ internal fun TerminalAppearanceSettings(state: WorkspaceState, controller: Works
                     step = Appearance.TerminalHeightStep) {
                     if (homeHeight != appearance.homeTerminalHeightPercent)
                         controller.saveAppearance(appearance.copy(homeTerminalHeightPercent = homeHeight))
+                }
+                Text(tr(R.string.terminal_renderer), style = MaterialTheme.typography.titleSmall)
+                ChoiceGroup(TerminalRenderer.entries, appearance.terminalRenderer, {
+                    controller.saveAppearance(appearance.copy(terminalRenderer = it))
+                }) { mode ->
+                    Text(tr(if (mode == TerminalRenderer.Canvas) R.string.terminal_renderer_canvas else R.string.terminal_renderer_gles))
                 }
                 ToggleRow(tr(R.string.terminal_avoid_cutout), "", appearance.terminalAvoidCutout) {
                     controller.saveAppearance(appearance.copy(terminalAvoidCutout = it))

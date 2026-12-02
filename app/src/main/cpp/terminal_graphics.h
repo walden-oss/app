@@ -9,6 +9,7 @@
 namespace walden::terminal {
 struct Image {
     uint32_t id;
+    uint32_t version;
     uint32_t number;
     int width;
     int height;
@@ -24,6 +25,10 @@ struct Placement {
     int x, y, width, height;
     int cellX, cellY, columns, rows, z;
 };
+
+struct ImageRect { float x, y, width, height; };
+ImageRect imageRect(const Placement &item, float cellWidth, float lineHeight);
+int imageLayer(const Placement &item);
 
 struct CursorAdvance { int rows = 0, columns = 0; };
 

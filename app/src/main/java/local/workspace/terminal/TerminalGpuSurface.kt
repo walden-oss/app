@@ -16,6 +16,9 @@ import kotlin.math.ceil
 internal class TerminalGpuSurface(context: Context, private val repaint: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private val font = TerminalGlyphRasterizer()
+    private val viewport = FloatArray(9)
+    private var waitingForTexture = true
+    private var lastTextureTimestamp = 0L
     var renderer = 0L
         private set
     var generation = 0
@@ -35,9 +38,34 @@ internal class TerminalGpuSurface(context: Context, private val repaint: () -> U
         font.configure(++generation, next)
     }
 
-    fun drawStatus(): Int = if (renderer == 0L) -1 else status(renderer)
+    fun drawStatus(): Int {
+        if (renderer == 0L) return if (isAvailable) -1 else 0
+        val ready = readyAt(renderer)
+        if (ready < 0L) return -1
+        if (waitingForTexture && ready > 0L && lastTextureTimestamp >= ready) waitingForTexture = false
+        return if (waitingForTexture) 0 else 1
+    }
+
+    fun draw(terminal: TerminalBuffer, offset: Int, header: IntArray, width: Int, height: Int, face: Typeface,
+             size: Float, left: Float, top: Float, right: Float, bottom: Float, cellWidth: Float,
+             rowHeight: Float, baseline: Float, radius: Float, stroke: Float, focus: Int, cursor: Boolean, ring: Boolean) {
+        if (renderer == 0L) return
+        setFont(face, size, cellWidth, rowHeight, baseline)
+        viewport[0] = left
+        viewport[1] = top
+        viewport[2] = right
+        viewport[3] = bottom
+        viewport[4] = cellWidth
+        viewport[5] = rowHeight
+        viewport[6] = baseline
+        viewport[7] = radius
+        viewport[8] = stroke
+        terminal.publish(renderer, offset, header, viewport, width, height, focus, generation, cursor, ring)
+    }
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+        waitingForTexture = true
+        lastTextureTimestamp = 0
         val surface = Surface(texture)
         try {
             renderer = attach(surface, font, width, height)
@@ -48,6 +76,7 @@ internal class TerminalGpuSurface(context: Context, private val repaint: () -> U
     }
 
     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+        waitingForTexture = true
         if (renderer != 0L) resize(renderer, width, height)
         repaint()
     }
@@ -59,11 +88,16 @@ internal class TerminalGpuSurface(context: Context, private val repaint: () -> U
         return true
     }
 
-    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+        if (waitingForTexture) {
+            lastTextureTimestamp = texture.timestamp
+            repaint()
+        }
+    }
 
     private external fun attach(surface: Surface, rasterizer: TerminalGlyphRasterizer, width: Int, height: Int): Long
     private external fun resize(renderer: Long, width: Int, height: Int)
-    private external fun status(renderer: Long): Int
+    private external fun readyAt(renderer: Long): Long
     private external fun detach(renderer: Long)
 }
 

@@ -323,4 +323,14 @@
     <string name="terminal_clipboard_access">Read the Android clipboard?</string>
     <string name="terminal_clipboard_request">The terminal application requested the current clipboard text.</string>
     <string name="terminal_clipboard_allow">Share once</string>
+    <string name="terminal_renderer">Renderer</string>
+    <string name="terminal_renderer_canvas">Android Canvas</string>
+    <string name="terminal_renderer_gles">OpenGL ES</string>
+    <string name="desktop_follow_window">Follow window resolution</string>
+    <string name="desktop_present_fit">Fit</string>
+    <string name="desktop_present_fill">Fill</string>
+    <string name="desktop_present_pixels">1:1 pixels</string>
+    <string name="desktop_presentation">Presentation</string>
+    <string name="desktop_pan_pixels">Drag with three fingers to pan a desktop larger than the window.</string>
+    <string name="desktop_device_native">Device native</string>
 </resources>

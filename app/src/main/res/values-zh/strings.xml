@@ -322,4 +322,14 @@
     <string name="terminal_clipboard_access">读取 Android 剪贴板？</string>
     <string name="terminal_clipboard_request">终端应用请求读取当前剪贴板文本。</string>
     <string name="terminal_clipboard_allow">仅分享一次</string>
+    <string name="terminal_renderer">渲染后端</string>
+    <string name="terminal_renderer_canvas">原生 Canvas</string>
+    <string name="terminal_renderer_gles">OpenGL ES</string>
+    <string name="desktop_follow_window">跟随窗口分辨率</string>
+    <string name="desktop_present_fit">等比适应</string>
+    <string name="desktop_present_fill">等比填满</string>
+    <string name="desktop_present_pixels">原尺寸</string>
+    <string name="desktop_presentation">呈现方式</string>
+    <string name="desktop_pan_pixels">桌面超出窗口时，用三指拖动平移。</string>
+    <string name="desktop_device_native">设备原生</string>
 </resources>

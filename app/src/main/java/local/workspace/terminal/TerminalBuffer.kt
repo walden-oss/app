@@ -1,6 +1,7 @@
 package local.workspace.terminal
 
 import android.view.KeyEvent
+import android.graphics.Bitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import local.workspace.model.TerminalPalette
 import java.io.Closeable
@@ -112,8 +113,26 @@ internal class TerminalBuffer(
     }
 
     fun publish(renderer: Long, offset: Int, header: IntArray, geometry: FloatArray,
-                focus: Int, generation: Int, cursor: Boolean, ring: Boolean) = tryReadFrame {
-        publishFrame(it, renderer, offset, header, geometry, focus, generation, cursor, ring)
+                width: Int, height: Int, focus: Int, generation: Int, cursor: Boolean, ring: Boolean) = tryReadFrame {
+        publishFrame(it, renderer, offset, header, geometry, width, height, focus, generation, cursor, ring)
+    }
+
+    fun canvasRows(offset: Int, header: IntArray, cells: IntArray, damage: IntArray, reset: Boolean): Boolean {
+        var rendered = false
+        tryReadFrame { rendered = renderCanvas(it, offset, header, cells, damage, reset) }
+        return rendered
+    }
+
+    fun images(offset: Int, cellWidth: Float, cellHeight: Float, placements: IntArray): Int {
+        var count = -1
+        tryReadFrame { count = canvasPlacements(it, offset, cellWidth, cellHeight, placements) }
+        return count
+    }
+
+    fun bitmap(offset: Int, version: Int, bitmap: Bitmap): Boolean {
+        var copied = false
+        tryReadFrame { copied = copyCanvasBitmap(it, offset, version, bitmap) }
+        return copied
     }
 
     private inline fun tryReadFrame(read: (Long) -> Unit): Boolean {
@@ -235,7 +254,12 @@ internal class TerminalBuffer(
     private external fun resizeScreen(handle: Long, rows: Int, columns: Int)
     private external fun setCellGeometry(handle: Long, width: Int, height: Int)
     private external fun publishFrame(handle: Long, renderer: Long, offset: Int, header: IntArray, geometry: FloatArray,
-                                      focus: Int, generation: Int, cursor: Boolean, ring: Boolean)
+                                      width: Int, height: Int, focus: Int, generation: Int, cursor: Boolean, ring: Boolean)
+    private external fun renderCanvas(handle: Long, offset: Int, header: IntArray, cells: IntArray, damage: IntArray,
+                                      reset: Boolean): Boolean
+    private external fun canvasPlacements(handle: Long, offset: Int, cellWidth: Float, cellHeight: Float,
+                                          placements: IntArray): Int
+    private external fun copyCanvasBitmap(handle: Long, offset: Int, version: Int, bitmap: Bitmap): Boolean
     private external fun hyperlink(handle: Long, offset: Int, row: Int, column: Int): ByteArray?
     private external fun clipboardResponse(handle: Long, mask: Int, value: ByteArray): ByteArray?
     private external fun takeClipboardWrite(handle: Long): ByteArray?
@@ -245,8 +269,9 @@ internal class TerminalBuffer(
     companion object {
         const val initialRows = 25
         const val initialColumns = 100
-        const val header = 12
+        const val header = 13
         const val fields = 12
+        const val imageCount = 12
         init { System.loadLibrary("walden") }
     }
 }

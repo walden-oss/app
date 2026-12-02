@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontFamily
 import local.workspace.font.WorkspaceFont
 import local.workspace.model.Appearance
 import local.workspace.model.ThemeMode
+import local.workspace.model.TerminalRenderer
 import local.workspace.model.ThemePalette
 import local.workspace.model.ThemeTone
 import local.workspace.model.ThemeColorSpec
@@ -31,6 +32,7 @@ import com.materialkolor.dynamicColorScheme
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 
+internal val LocalTerminalRenderer = staticCompositionLocalOf { TerminalRenderer.Canvas }
 internal val LocalTerminalTypeface = staticCompositionLocalOf { Typeface.MONOSPACE }
 internal val LocalTerminalPalette = staticCompositionLocalOf { TerminalPalette.Classic }
 internal val LocalTerminalFontSize = staticCompositionLocalOf { 14.sp }
@@ -87,7 +89,7 @@ internal fun WorkspaceTheme(appearance: Appearance, fonts: List<WorkspaceFont>, 
     MaterialExpressiveTheme(colorScheme = colors, typography = typography, motionScheme = MotionScheme.expressive()) {
         val size = appearance.terminalFontSizeSp.takeIf { it > 0 }?.sp ?: typography.bodyMedium.fontSize
         CompositionLocalProvider(LocalTerminalTypeface provides terminal, LocalTerminalPalette provides terminalColors,
-            LocalTerminalFontSize provides size, content = content)
+            LocalTerminalFontSize provides size, LocalTerminalRenderer provides appearance.terminalRenderer, content = content)
     }
 }
 

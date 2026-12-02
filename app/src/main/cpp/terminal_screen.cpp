@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <android/bitmap.h>
 #include <vterm.h>
 
 #include "terminal_renderer.h"
@@ -14,6 +15,7 @@
 #include <vector>
 #include <unordered_map>
 #include <cstring>
+#include <cmath>
 
 namespace {
 using namespace walden::terminal;
@@ -71,7 +73,9 @@ struct Terminal {
     int revision = 0;
     std::vector<std::shared_ptr<const std::vector<Cell>>> liveRows;
     std::vector<bool> dirtyRows;
-    std::vector<Cell> fallbackCells;
+    std::vector<std::weak_ptr<const std::vector<Cell>>> canvasRows;
+    std::vector<jint> canvasDamage;
+    std::vector<jint> canvasImages;
     uint32_t activeLinks[2] = {};
 };
 
@@ -539,6 +543,7 @@ Java_local_workspace_terminal_TerminalBuffer_resizeScreen(JNIEnv *, jobject, jlo
     vterm_set_size(state.term, rows, columns);
     state.dirtyRows.assign(rows, true);
     state.liveRows.clear();
+    state.canvasRows.clear();
     ++state.revision;
 }
 
@@ -609,6 +614,7 @@ std::shared_ptr<const Frame> snapshot(Terminal &state, int offset) {
         frame->images.push_back(std::move(item));
     }
     std::stable_sort(frame->images.begin(), frame->images.end(), [](const auto &a, const auto &b) { return a.z < b.z; });
+    frame->header[12] = static_cast<int>(frame->images.size());
     state.published = frame;
     state.publishedOffset = offset;
     state.publishedRevision = state.revision;
@@ -630,25 +636,100 @@ Java_local_workspace_terminal_TerminalBuffer_render(JNIEnv *env, jobject, jlong 
     const auto size = env->GetArrayLength(destination);
     if (size < frameHeader) return;
     env->SetIntArrayRegion(destination, 0, frameHeader, frame->header.data());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_local_workspace_terminal_TerminalBuffer_renderCanvas(JNIEnv *env, jobject, jlong value, jint offset,
+    jintArray header, jintArray destination, jintArray damage, jboolean reset) {
+    auto &state = *handle(value);
+    auto frame = snapshot(state, offset);
     const int rows = frame->header[3], columns = frame->header[4];
-    if (size < frameHeader + rows * columns * cellFields) return;
-    auto &cells = state.fallbackCells;
-    cells.resize(rows * columns);
-    for (int row = 0; row < rows; ++row)
-        std::copy(frame->rows[row]->begin(), frame->rows[row]->end(), cells.begin() + row * columns);
-    env->SetIntArrayRegion(destination, frameHeader, rows * columns * cellFields, cells[0].data());
+    if (env->GetArrayLength(header) != frameHeader || env->GetArrayLength(destination) != rows * columns * cellFields ||
+        env->GetArrayLength(damage) != rows) return false;
+    if (reset) state.canvasRows.clear();
+    state.canvasRows.resize(rows);
+    state.canvasDamage.resize(rows);
+    for (int row = 0; row < rows; ++row) {
+        const auto &source = frame->rows[row];
+        const bool changed = state.canvasRows[row].lock() != source;
+        state.canvasDamage[row] = changed;
+        if (changed) {
+            env->SetIntArrayRegion(destination, row * columns * cellFields, columns * cellFields, source->front().data());
+            state.canvasRows[row] = source;
+        }
+    }
+    env->SetIntArrayRegion(header, 0, frameHeader, frame->header.data());
+    env->SetIntArrayRegion(damage, 0, rows, state.canvasDamage.data());
+    return true;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_local_workspace_terminal_TerminalBuffer_canvasPlacements(JNIEnv *env, jobject, jlong value, jint offset,
+    jfloat cellWidth, jfloat cellHeight, jintArray destination) {
+    auto &state = *handle(value);
+    auto frame = snapshot(state, offset);
+    constexpr int placementFields = 12;
+    const int capacity = env->GetArrayLength(destination) / placementFields;
+    const int count = std::min(static_cast<int>(frame->images.size()), capacity);
+    if (count == 0) return 0;
+    auto &data = state.canvasImages;
+    data.clear();
+    data.reserve(count * placementFields);
+    for (int index = 0; index < count; ++index) {
+        const auto &item = frame->images[index];
+        const auto rect = imageRect(item, cellWidth, cellHeight);
+        data.insert(data.end(), {static_cast<int>(item.image->version), item.image->width, item.image->height,
+            imageLayer(item), item.x, item.y, item.width, item.height,
+            static_cast<int>(std::lround(rect.x)), static_cast<int>(std::lround(rect.y)),
+            static_cast<int>(std::lround(rect.width)), static_cast<int>(std::lround(rect.height))});
+    }
+    env->SetIntArrayRegion(destination, 0, data.size(), data.data());
+    return count;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_local_workspace_terminal_TerminalBuffer_copyCanvasBitmap(JNIEnv *env, jobject, jlong value, jint offset,
+    jint version, jobject bitmap) {
+    auto frame = snapshot(*handle(value), offset);
+    const auto match = std::find_if(frame->images.begin(), frame->images.end(), [version](const auto &item) {
+        return item.image->version == static_cast<uint32_t>(version);
+    });
+    if (match == frame->images.end()) return false;
+    const auto &image = *match->image;
+    AndroidBitmapInfo info{};
+    void *pixels = nullptr;
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width != static_cast<uint32_t>(image.width) ||
+        info.height != static_cast<uint32_t>(image.height) || info.stride < info.width * 4 ||
+        AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return false;
+    const size_t rowBytes = info.width * 4;
+    for (int row = 0; row < image.height; ++row) {
+        const auto *source = image.pixels.data() + row * rowBytes;
+        auto *target = static_cast<uint8_t *>(pixels) + row * info.stride;
+        if (image.premultiplied) std::memcpy(target, source, rowBytes);
+        else {
+            for (size_t x = 0; x < rowBytes; x += 4) {
+                const int alpha = source[x + 3];
+                for (int channel = 0; channel < 3; ++channel)
+                    target[x + channel] = (source[x + channel] * alpha + 127) / 255;
+                target[x + 3] = alpha;
+            }
+        }
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return true;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_local_workspace_terminal_TerminalBuffer_publishFrame(JNIEnv *env, jobject, jlong value, jlong renderer, jint offset,
-    jintArray header, jfloatArray geometry, jint focus, jint generation, jboolean cursor, jboolean ring) {
+    jintArray header, jfloatArray geometry, jint width, jint height, jint focus, jint generation, jboolean cursor, jboolean ring) {
     auto frame = snapshot(*handle(value), offset);
     float coords[9];
     if (env->GetArrayLength(geometry) != std::size(coords)) return;
     env->GetFloatArrayRegion(geometry, 0, std::size(coords), coords);
     env->SetIntArrayRegion(header, 0, frameHeader, frame->header.data());
     submit(env, renderer, std::move(frame), {coords[0], coords[1], coords[2], coords[3],
-        coords[4], coords[5], coords[6], coords[7], coords[8], static_cast<uint32_t>(focus), generation,
+        coords[4], coords[5], coords[6], coords[7], coords[8], static_cast<uint32_t>(focus), width, height, generation,
         static_cast<bool>(cursor), static_cast<bool>(ring)});
 }
 

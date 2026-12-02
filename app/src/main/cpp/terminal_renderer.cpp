@@ -4,11 +4,13 @@
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
+#include <time.h>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -203,6 +205,8 @@ GLuint newTexture(int width, int height, const void *pixels) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     if (!pixels) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         // Clear the atlas gutters before linear sampling can reach newly allocated texels.
         GLuint framebuffer;
         glGenFramebuffers(1, &framebuffer);
@@ -301,25 +305,11 @@ GLuint Painter::imageTexture(const std::shared_ptr<const Image> &image) {
 
 void Painter::drawImages(const Frame &frame, const Viewport &view, int layer) {
     for (const auto &item : frame.images) {
-        const int imageLayer = item.z >= 0 ? 1 : item.z < -1073741824 ? -1 : 0;
-        if (imageLayer != layer) continue;
-        const float x = view.left + item.column * view.cellWidth + item.cellX;
-        const float y = view.top + item.row * view.lineHeight + item.cellY;
+        if (imageLayer(item) != layer) continue;
+        const auto destination = imageRect(item, view.cellWidth, view.lineHeight);
         const auto &image = item.image;
-        float w = item.columns ? item.columns * view.cellWidth - item.cellX : item.width;
-        float h = item.rows ? item.rows * view.lineHeight - item.cellY : item.height;
-        if (!item.columns && item.rows) w = h * item.width / item.height;
-        if (!item.rows && item.columns) h = w * item.height / item.width;
-        float left = x;
-        float top = y;
-        if (item.columns && item.rows) {
-            const float scale = std::min(w / item.width, h / item.height);
-            left += (w - scale * item.width) / 2;
-            top += (h - scale * item.height) / 2;
-            w = scale * item.width;
-            h = scale * item.height;
-        }
-        quad(solids, {left, top, w, h}, {static_cast<float>(item.x) / image->width, static_cast<float>(item.y) / image->height,
+        quad(solids, {view.left + destination.x, view.top + destination.y, destination.width, destination.height},
+            {static_cast<float>(item.x) / image->width, static_cast<float>(item.y) / image->height,
             static_cast<float>(item.width) / image->width, static_cast<float>(item.height) / image->height}, 0xffffffffu);
         drawBatch(image->premultiplied ? 2 : 3, imageTexture(image), solids);
     }
@@ -452,7 +442,10 @@ struct EglWindow {
     EGLContext context = EGL_NO_CONTEXT;
     EGLSurface surface = EGL_NO_SURFACE;
 
-    bool init(ANativeWindow *window) {
+    EGLConfig config = nullptr;
+    EGLint visual = 0;
+
+    bool init(ANativeWindow *window, int width, int height) {
         static const auto terminalDisplay = [] {
             auto candidate = eglGetDisplay(EGL_DEFAULT_DISPLAY);
             return candidate != EGL_NO_DISPLAY && eglInitialize(candidate, nullptr, nullptr) ? candidate : EGL_NO_DISPLAY;
@@ -462,12 +455,26 @@ struct EglWindow {
         EGLint count = 0;
         const EGLint configAttrs[]{EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
             EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
-        EGLConfig config = nullptr;
-        if (!eglChooseConfig(display, configAttrs, &config, 1, &count) || count == 0) return false;
+        if (!eglChooseConfig(display, configAttrs, &config, 1, &count) || count == 0 ||
+            !eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &visual)) return false;
         const EGLint ctxAttrs[]{EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
         context = eglCreateContext(display, config, EGL_NO_CONTEXT, ctxAttrs);
+        return context != EGL_NO_CONTEXT && resize(window, width, height);
+    }
+
+    bool resize(ANativeWindow *window, int width, int height) {
+        if (surface != EGL_NO_SURFACE) {
+            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            eglDestroySurface(display, surface);
+            surface = EGL_NO_SURFACE;
+        }
+        if (ANativeWindow_setBuffersGeometry(window, width, height, visual)) return false;
         surface = eglCreateWindowSurface(display, config, window, nullptr);
-        return context != EGL_NO_CONTEXT && surface != EGL_NO_SURFACE && eglMakeCurrent(display, surface, surface, context);
+        if (surface == EGL_NO_SURFACE || !eglMakeCurrent(display, surface, surface, context)) return false;
+        EGLint actualWidth = 0, actualHeight = 0;
+        return eglQuerySurface(display, surface, EGL_WIDTH, &actualWidth) &&
+            eglQuerySurface(display, surface, EGL_HEIGHT, &actualHeight) &&
+            actualWidth == width && actualHeight == height;
     }
 
     ~EglWindow() {
@@ -488,10 +495,11 @@ struct Renderer {
     std::mutex mutex;
     std::condition_variable wake;
     bool stopping = false;
-    int status = 0;
+    int64_t readyAt = 0;
+    unsigned sizeRevision = 0;
     std::shared_ptr<const Frame> ready;
     Viewport view{};
-    int width, height;
+    int width, height, initialWidth, initialHeight;
     int queuedWidth = 0, queuedHeight = 0;
     std::weak_ptr<const Frame> submitted;
 
@@ -502,17 +510,21 @@ void Renderer::run() {
     JNIEnv *env = nullptr;
     if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
         std::lock_guard lock(mutex);
-        status = -1;
+        readyAt = -1;
         return;
     }
     {
         EglWindow egl;
         Painter painter(env, rasterizer);
-        if (egl.init(window) && painter.init()) {
+        int currentW = initialWidth, currentH = initialHeight;
+        const auto presentationTime = reinterpret_cast<PFNEGLPRESENTATIONTIMEANDROIDPROC>(
+            eglGetProcAddress("eglPresentationTimeANDROID"));
+        if (egl.init(window, currentW, currentH) && painter.init()) {
             for (;;) {
                 std::shared_ptr<const Frame> frame;
                 Viewport geometry{};
                 int w, h;
+                unsigned revision;
                 {
                     std::unique_lock lock(mutex);
                     wake.wait(lock, [&] { return stopping || ready; });
@@ -521,15 +533,26 @@ void Renderer::run() {
                     geometry = view;
                     w = width;
                     h = height;
+                    revision = sizeRevision;
                 }
-                if (w <= 0 || h <= 0) continue;
+                if (w <= 0 || h <= 0 || geometry.pixelWidth != w || geometry.pixelHeight != h) continue;
+                if (currentW != w || currentH != h) {
+                    if (!egl.resize(window, w, h)) break;
+                    currentW = w;
+                    currentH = h;
+                }
                 painter.draw(*frame, geometry, w, h);
+                timespec now{};
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                const int64_t stamp = static_cast<int64_t>(now.tv_sec) * 1000000000 + now.tv_nsec;
+                if (presentationTime) presentationTime(egl.display, egl.surface, stamp);
                 if (!eglSwapBuffers(egl.display, egl.surface)) break;
                 std::lock_guard lock(mutex);
+                if (sizeRevision != revision || readyAt > 0) continue;
 #ifndef NDEBUG
-                if (status == 0) __android_log_print(ANDROID_LOG_INFO, "WaldenTerminal", "GLES terminal surface ready: %dx%d", w, h);
+                __android_log_print(ANDROID_LOG_INFO, "WaldenTerminal", "GLES terminal surface ready: %dx%d", w, h);
 #endif
-                status = 1;
+                readyAt = stamp;
             }
         } else {
             __android_log_print(ANDROID_LOG_WARN, "WaldenTerminal", "GLES surface unavailable; using the Android View renderer");
@@ -537,7 +560,7 @@ void Renderer::run() {
     }
     {
         std::lock_guard lock(mutex);
-        status = -1;
+        readyAt = -1;
     }
     vm->DetachCurrentThread();
 }
@@ -550,8 +573,8 @@ void submit(JNIEnv *, jlong handle, std::shared_ptr<const Frame> frame, const Vi
     if (!renderer) return;
     {
         std::lock_guard lock(renderer->mutex);
-        if (renderer->status < 0) return;
-        if (renderer->status > 0 && renderer->submitted.lock() == frame && renderer->view == view &&
+        if (renderer->readyAt < 0 || renderer->width != view.pixelWidth || renderer->height != view.pixelHeight) return;
+        if (renderer->submitted.lock() == frame && renderer->view == view &&
             renderer->queuedWidth == renderer->width && renderer->queuedHeight == renderer->height) return;
         renderer->submitted = frame;
         renderer->ready = std::move(frame);
@@ -572,8 +595,8 @@ Java_local_workspace_terminal_TerminalGpuSurface_attach(JNIEnv *env, jobject, jo
     if (!host->window) return 0;
     env->GetJavaVM(&host->vm);
     host->rasterizer = env->NewGlobalRef(font);
-    host->width = w;
-    host->height = h;
+    host->initialWidth = host->width = w;
+    host->initialHeight = host->height = h;
     host->thread = std::thread([renderer = host.get()] { renderer->run(); });
     return reinterpret_cast<intptr_t>(host.release());
 }
@@ -582,15 +605,20 @@ extern "C" JNIEXPORT void JNICALL
 Java_local_workspace_terminal_TerminalGpuSurface_resize(JNIEnv *, jobject, jlong value, jint w, jint h) {
     auto *host = rendererAt(value);
     std::lock_guard lock(host->mutex);
+    if (host->width == w && host->height == h) return;
     host->width = w;
     host->height = h;
+    host->ready.reset();
+    host->submitted.reset();
+    if (host->readyAt >= 0) host->readyAt = 0;
+    ++host->sizeRevision;
 }
 
-extern "C" JNIEXPORT jint JNICALL
-Java_local_workspace_terminal_TerminalGpuSurface_status(JNIEnv *, jobject, jlong value) {
+extern "C" JNIEXPORT jlong JNICALL
+Java_local_workspace_terminal_TerminalGpuSurface_readyAt(JNIEnv *, jobject, jlong value) {
     auto *host = rendererAt(value);
     std::lock_guard lock(host->mutex);
-    return host->status;
+    return host->readyAt;
 }
 
 extern "C" JNIEXPORT void JNICALL

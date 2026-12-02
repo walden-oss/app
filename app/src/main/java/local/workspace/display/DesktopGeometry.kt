@@ -38,7 +38,7 @@ internal data class DesktopGeometry(val nativeSize: Pair<Int, Int>, val portrait
 }
 
 @Composable
-internal fun desktopGeometry(settings: Settings): DesktopGeometry {
+internal fun desktopGeometry(settings: Settings, orientation: DesktopOrientation = settings.desktop.orientation): DesktopGeometry {
     val configuration = LocalConfiguration.current
     val view = LocalView.current
     val display = view.display
@@ -52,7 +52,7 @@ internal fun desktopGeometry(settings: Settings): DesktopGeometry {
     val rates = display?.supportedModes.orEmpty().asSequence()
         .filter { (it.physicalWidth to it.physicalHeight) == native }
         .map { it.refreshRate.roundToInt() }.filter { it in 24..240 }.toList()
-    val portrait = when (settings.desktop.orientation) {
+    val portrait = when (orientation) {
         DesktopOrientation.Auto -> configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         DesktopOrientation.Landscape -> false
         DesktopOrientation.Portrait -> true

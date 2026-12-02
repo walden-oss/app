@@ -38,19 +38,25 @@ internal object NativeDisplay {
 }
 
 @Composable
-internal fun OutputWindow(settings: Settings) {
+internal fun OutputWindow(settings: Settings, orientation: DesktopOrientation = settings.desktop.orientation) {
     val activity = LocalContext.current as? Activity
     val window = activity?.window
-    DisposableEffect(window, settings.fullscreen, settings.displayModeId, settings.hdr, settings.desktop) {
+    DisposableEffect(activity, orientation) {
+        val previous = activity?.requestedOrientation
+        if (activity != null && orientation != DesktopOrientation.Auto) {
+            activity.requestedOrientation = if (orientation == DesktopOrientation.Landscape)
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        }
+        onDispose {
+            if (activity != null && previous != null && orientation != DesktopOrientation.Auto)
+                activity.requestedOrientation = previous
+        }
+    }
+    DisposableEffect(window, settings.fullscreen, settings.displayModeId, settings.hdr, settings.desktop.keepAwake) {
         val oldMode = window?.attributes?.preferredDisplayModeId
         val oldColorMode = window?.colorMode
         val keepOn = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
-        val previousOrientation = activity?.requestedOrientation
         if (settings.desktop.keepAwake) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (activity != null && settings.desktop.orientation != DesktopOrientation.Auto) {
-            activity.requestedOrientation = if (settings.desktop.orientation == DesktopOrientation.Landscape)
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        }
         if (window != null) window.attributes = window.attributes.apply {
             preferredDisplayModeId = settings.displayModeId
         }
@@ -63,8 +69,6 @@ internal fun OutputWindow(settings: Settings) {
             }
             if (window != null && oldColorMode != null) window.colorMode = oldColorMode
             if (!keepOn && settings.desktop.keepAwake) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            if (activity != null && previousOrientation != null && settings.desktop.orientation != DesktopOrientation.Auto)
-                activity.requestedOrientation = previousOrientation
         }
     }
 }

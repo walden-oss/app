@@ -9,14 +9,14 @@ import kotlin.math.hypot
 /** Translates touch to pointer gestures before the viewport scales to the guest. */
 internal class PointerGestures(
     private val view: View,
-    private val relative: Boolean,
+    private var relative: Boolean,
     private val speed: Float,
     private val tapToMove: Boolean,
     private val move: (Float, Float) -> Unit,
     private val button: (Int, Boolean) -> Unit,
     private val scroll: (Float, Float) -> Unit,
     private val endScroll: () -> Unit,
-    private val toggleToolbar: () -> Unit,
+    private val toggleToolbar: (() -> Unit)?,
 ) {
     private val slop = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat()
     private val density = view.resources.displayMetrics.density
@@ -41,6 +41,12 @@ internal class PointerGestures(
     fun sync(x: Float, y: Float) {
         this.x = x
         this.y = y
+    }
+
+    fun changeMode(trackpad: Boolean) {
+        cancel()
+        lastTap = 0
+        relative = trackpad
     }
 
     fun handle(event: MotionEvent): Boolean {
@@ -78,10 +84,10 @@ internal class PointerGestures(
                 } else if (event.pointerCount == 2 && fingers == 2 && moved) {
                     scrolling = true
                     scroll(-dx / density, -dy / density)
-                } else if (event.pointerCount == 3 && fingers == 3 &&
+                } else if (toggleToolbar != null && event.pointerCount == 3 && fingers == 3 &&
                     !toolbarChanged && cy - originY > slop * 5 && abs(cx - originX) < cy - originY) {
                     toolbarChanged = true
-                    toggleToolbar()
+                    toggleToolbar.invoke()
                 }
                 lastX = cx
                 lastY = cy

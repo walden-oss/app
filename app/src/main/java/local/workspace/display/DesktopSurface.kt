@@ -46,6 +46,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import local.workspace.model.TouchMode
 import local.workspace.model.DisplayPath
 import local.workspace.model.DesktopPresentation
+import local.workspace.model.DesktopOrientation
 import local.workspace.model.PointerAxes
 import local.workspace.runtime.DesktopSession
 import local.workspace.input.DesktopKeys
@@ -148,10 +149,11 @@ internal class DesktopInputPort {
 
 @Composable
 internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onToolbarToggle: () -> Unit,
+    orientation: DesktopOrientation, touchMode: TouchMode,
     collectStats: Boolean, trackLow: Boolean, onStats: (FrameStatistics) -> Unit, onReady: () -> Unit,
     onFirstFrame: () -> Unit, onEnd: (String) -> Unit) {
     val settings = session.settings
-    val geometry = desktopGeometry(settings)
+    val geometry = desktopGeometry(settings, orientation)
     val guestSize = geometry.resolve(settings)
     if (settings.display == DisplayPath.Headless) {
         val view = LocalView.current
@@ -177,7 +179,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
         }
         return
     }
-    OutputWindow(settings)
+    OutputWindow(settings, orientation)
     val keyboard = LocalHardwareInputRouter.current
     val statsListener by rememberUpdatedState(onStats)
     val toggleControls by rememberUpdatedState(onToolbarToggle)
@@ -237,14 +239,15 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                 host.event(DesktopSurface.KEY, action, code, 0.0, 0.0)
             }
             private var keyListener: AutoCloseable? = null
-            private val gestures = PointerGestures(this, settings.touch == TouchMode.Trackpad,
+            private var touch = touchMode
+            private val gestures = PointerGestures(this, touch == TouchMode.Trackpad,
                 options.pointerSpeed / 100f, options.tapToMove,
                 move = { x, y -> sendMotion(x, y, DesktopSurface.POINTER, 0, 0) },
                 button = { code, down -> host.event(DesktopSurface.BUTTON, if (down) 0 else 1, code, 0.0, 0.0) },
                 scroll = { x, y -> host.event(DesktopSurface.AXIS, 0, 1,
                     x.toDouble() * scrollDirection, y.toDouble() * scrollDirection) },
                 endScroll = { host.event(DesktopSurface.AXIS_STOP, 0, 0, 0.0, 0.0) },
-                toggleToolbar = { toggleControls() },
+                toggleToolbar = if (options.controlsEnabled) { { toggleControls() } } else null,
             )
 
             private fun hostStop() {
@@ -275,6 +278,14 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                     requestedResolution = size
                     scheduleOutput()
                 }
+            }
+
+            fun setTouchMode(mode: TouchMode) {
+                if (touch == mode) return
+                gestures.changeMode(mode == TouchMode.Trackpad)
+                host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
+                panning = false
+                touch = mode
             }
 
             fun setStatsEnabled(enabled: Boolean, low: Boolean) {
@@ -402,9 +413,9 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                     shortcutsEnabled = true
                     if (!hasFocus()) requestFocus()
                 }
-                if (settings.touch == TouchMode.Disabled && !mouse)
+                if (touch == TouchMode.Disabled && !mouse)
                     return false
-                if (!mouse && (settings.touch == TouchMode.Pointer || settings.touch == TouchMode.Trackpad))
+                if (!mouse && (touch == TouchMode.Pointer || touch == TouchMode.Trackpad))
                     return gestures.handle(event)
                 if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
                     host.event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
@@ -562,6 +573,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
         }
         }, update = {
             it.setResolution(presentSize)
+            it.setTouchMode(touchMode)
             it.setStatsEnabled(collectStats, collectStats && trackLow)
         })
       }) { children, constraints ->

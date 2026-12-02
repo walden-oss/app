@@ -60,7 +60,7 @@ internal data class Appearance(
         const val MaxTerminalFonts = 16
         const val TerminalHeightStep = 5
         val TerminalHeightPercent = 10..100
-        val TerminalTextSizes = 10..24
+        val TerminalTextSizes = 6..24
 
         fun decode(json: JSONObject): Appearance {
             val previous = json.optJSONObject("customTerminalPalette")

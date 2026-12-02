@@ -97,7 +97,7 @@ internal fun estimateTerminalRows(height: Dp, typeface: Typeface, fontSize: Text
             this.typeface = typeface
             this.textSize = fontSize.toPx()
         }
-        ((height.toPx() - 2 * terminalPaddingDp.dp.toPx()) / terminalLineHeight(paint)).toInt().coerceIn(1, 128)
+        ((height.toPx() - 2 * terminalPaddingDp.dp.toPx()) / terminalLineHeight(paint)).toInt().coerceIn(1, terminalMaxRows)
     }
 
 @Composable
@@ -133,8 +133,9 @@ internal fun TerminalPane(
     var captureChange by remember(terminal) { mutableStateOf<Boolean?>(null) }
     var lastCapture by remember(terminal) { mutableStateOf(false) }
     val showTouchKeys = touchKeys != null && terminal.interactive
-    var barHeightPx by remember(touchKeys?.density, density) {
-        mutableStateOf(with(density) { touchKeys?.density?.barHeight?.roundToPx() ?: 0 })
+    val keyBottomGap = if (fullscreen) 0.dp else 6.dp
+    var barHeightPx by remember(touchKeys?.density, density, keyBottomGap) {
+        mutableStateOf(with(density) { touchKeys?.density?.barHeight?.plus(keyBottomGap)?.roundToPx() ?: 0 })
     }
     var terminalView by remember(terminal) { mutableStateOf<TerminalView?>(null) }
     var clipboardQuery by remember(terminal) { mutableStateOf(0) }
@@ -183,8 +184,10 @@ internal fun TerminalPane(
                     onTap = { terminalView?.applyShortcut(it.tap) },
                     onHold = { it.hold?.let { chord -> terminalView?.applyShortcut(chord) } },
                     modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f)
-                        .heightIn(max = maxOf(touchKeys.density.barHeight, maxHeight * .4f).coerceAtMost(maxHeight))
-                        .onSizeChanged { barHeightPx = it.height },
+                        .onSizeChanged { barHeightPx = it.height }
+                        .padding(start = if (fullscreen) 0.dp else 8.dp, end = if (fullscreen) 0.dp else 8.dp,
+                            bottom = keyBottomGap)
+                        .heightIn(max = maxOf(touchKeys.density.barHeight, maxHeight * .4f).coerceAtMost(maxHeight)),
                     active = { it.tap.key == null && touchMeta and it.tap.modifiers == it.tap.modifiers },
                     enabled = terminalView != null)
                 if (!fullscreen && (toggleFullscreen != null || captureChange != null)) {

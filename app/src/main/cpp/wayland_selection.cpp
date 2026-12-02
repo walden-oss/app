@@ -12,7 +12,7 @@ struct Offer {
     Host* host;
     BufferRef source;
     wl_resource* current() const {
-        return source.resource == host->selection.resource ? source.resource : nullptr;
+        return source.resource == host->selection ? source.resource : nullptr;
     }
 };
 
@@ -61,7 +61,7 @@ const struct wl_data_device_interface device_methods = {
     },
     [](wl_client*, wl_resource* r, wl_resource* source, uint32_t) {
         auto* host = static_cast<Host*>(wl_resource_get_user_data(r));
-        if (!host->owns(r) || host->selection.resource == source) return;
+        if (!host->owns(r) || host->selection == source) return;
         if (source) {
             auto* offered = static_cast<Source*>(wl_resource_get_user_data(source));
             if (offered->drag_actions || offered->used) {
@@ -70,8 +70,8 @@ const struct wl_data_device_interface device_methods = {
             }
             offered->used = true;
         }
-        if (host->selection.resource) wl_data_source_send_cancelled(host->selection.resource);
-        host->selection.set(source);
+        if (host->selection) wl_data_source_send_cancelled(host->selection);
+        host->selection = source;
         for (auto* device : host->data_devices) if (host->owns(device)) host->offer_selection(device);
     }, destroy
 };
@@ -83,8 +83,8 @@ const struct wl_data_device_manager_interface manager_methods = {
         auto* host = static_cast<Host*>(wl_resource_get_user_data(r));
         wl_resource_set_implementation(source, &source_methods, new Source{host, {}}, [](wl_resource* r) {
             auto* s = static_cast<Source*>(wl_resource_get_user_data(r));
-            if (s->host->selection.resource == r) {
-                s->host->selection.set(nullptr);
+            if (s->host->selection == r) {
+                s->host->selection = nullptr;
                 for (auto* d : s->host->data_devices) if (s->host->owns(d)) wl_data_device_send_selection(d, nullptr);
             }
             delete s;
@@ -104,7 +104,7 @@ const struct wl_data_device_manager_interface manager_methods = {
 }
 
 void Host::offer_selection(wl_resource* device) {
-    auto* source = selection.resource;
+    auto* source = selection;
     if (!source) { wl_data_device_send_selection(device, nullptr); return; }
     auto* client = wl_resource_get_client(device);
     auto* resource = wl_resource_create(client, &wl_data_offer_interface, wl_resource_get_version(device), 0);

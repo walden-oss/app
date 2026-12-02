@@ -137,7 +137,7 @@ public:
     std::vector<wl_resource*> outputs;
     std::vector<TextInput*> editors;
     std::vector<wl_resource*> data_devices;
-    BufferRef selection;
+    wl_resource* selection = nullptr;
     std::atomic_bool accepts_text = false;
     Surface* shown = nullptr;
     std::map<int, Surface*> windows;

@@ -26,6 +26,8 @@ struct Viewport {
     uint32_t focusColor;
     int pixelWidth, pixelHeight, fontGeneration;
     bool cursor, focusRing;
+    int selectionStart, selectionEnd;
+    uint32_t selectionColor;
     bool operator==(const Viewport &) const = default;
 };
 

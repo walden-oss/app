@@ -200,6 +200,9 @@
     <string name="terminal_home_height">Home terminal height</string>
     <string name="terminal_height_estimate">%1$d%% (about %2$d lines)</string>
     <string name="terminal_font_size_sp">%1$d sp</string>
+    <string name="terminal_selection_share">Share</string>
+    <string name="terminal_selection_open_link">Open link</string>
+    <string name="terminal_selection_unavailable">The selected text is too large or no longer available.</string>
     <string name="terminal_scheme_actions">Color scheme actions</string>
     <string name="runtime_follows_global">Following global setting</string>
     <string name="terminal_font_order">Terminal fonts</string>

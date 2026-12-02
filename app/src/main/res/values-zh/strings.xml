@@ -199,6 +199,9 @@
     <string name="terminal_home_height">首页终端高度</string>
     <string name="terminal_height_estimate">%1$d%%（约 %2$d 行）</string>
     <string name="terminal_font_size_sp">%1$d sp</string>
+    <string name="terminal_selection_share">分享</string>
+    <string name="terminal_selection_open_link">打开链接</string>
+    <string name="terminal_selection_unavailable">所选文本过长或已不可用。</string>
     <string name="terminal_scheme_actions">配色方案操作</string>
     <string name="runtime_follows_global">跟随全局设置</string>
     <string name="terminal_font_order">终端字体</string>

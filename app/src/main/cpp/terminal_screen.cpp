@@ -11,6 +11,7 @@
 #include <string_view>
 #include <deque>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -653,6 +654,127 @@ jbyteArray bytes(JNIEnv *env, std::string_view content) {
         env->SetByteArrayRegion(result, 0, content.size(), reinterpret_cast<const jbyte *>(content.data()));
     return result;
 }
+
+struct SelectionGrid {
+    Terminal &state;
+    int rows = 0, columns = 0;
+    const int origin = state.alternate_screen ? 0 : state.line_serial;
+    const int history = state.alternate_screen ? 0 : static_cast<int>(state.history.size());
+
+    explicit SelectionGrid(Terminal &terminal) : state(terminal) {
+        vterm_get_size(state.term, &rows, &columns);
+    }
+
+    bool contains(int row) const { return row >= origin - history && row < origin + rows; }
+
+    VTermScreenCell cell(int row, int column) const {
+        VTermScreenCell result{};
+        if (row >= origin) vterm_screen_get_cell(state.screen, {row - origin, column}, &result);
+        else {
+            const auto &line = state.history[history + row - origin].cells;
+            if (static_cast<size_t>(column) < line.size()) result = line[column];
+        }
+        return result;
+    }
+
+    int end(int row, int column) const {
+        return std::min(columns, column + std::max(1, static_cast<int>(cell(row, column).width)));
+    }
+};
+
+bool wordCharacter(uint32_t codepoint) {
+    if (codepoint == 0 || codepoint == UINT32_MAX) return false;
+    if (codepoint < 128)
+        return (codepoint >= 'a' && codepoint <= 'z') || (codepoint >= 'A' && codepoint <= 'Z') ||
+            (codepoint >= '0' && codepoint <= '9') || codepoint == '_';
+    return (codepoint < 0x2000 || (codepoint >= 0x2c00 && codepoint < 0x3000)) && codepoint != 0xa0;
+}
+
+std::pair<int, int> selectionBounds(const SelectionGrid &grid, int row, int column, bool word) {
+    while (column > 0 && grid.cell(row, column).chars[0] == UINT32_MAX) --column;
+    int first = column, last = grid.end(row, column);
+    if (word && wordCharacter(grid.cell(row, column).chars[0])) {
+        while (first > 0) {
+            int previous = first - 1;
+            while (previous > 0 && grid.cell(row, previous).chars[0] == UINT32_MAX) --previous;
+            if (!wordCharacter(grid.cell(row, previous).chars[0])) break;
+            first = previous;
+        }
+        while (last < grid.columns && wordCharacter(grid.cell(row, last).chars[0])) last = grid.end(row, last);
+    }
+    return {first, last};
+}
+
+void appendUtf8(std::string &text, uint32_t cp) {
+    if (cp <= 0x7f) text.push_back(static_cast<char>(cp));
+    else if (cp <= 0x7ff) {
+        text.push_back(static_cast<char>(0xc0 | (cp >> 6)));
+        text.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    } else if (cp <= 0xffff) {
+        text.push_back(static_cast<char>(0xe0 | (cp >> 12)));
+        text.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+        text.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    } else if (cp <= 0x10ffff) {
+        text.push_back(static_cast<char>(0xf0 | (cp >> 18)));
+        text.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3f)));
+        text.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+        text.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    }
+}
+
+std::optional<std::string> selectionText(const SelectionGrid &grid, int firstRow, int firstColumn,
+    int lastRow, int lastColumn) {
+    if (!grid.contains(firstRow) || !grid.contains(lastRow) || firstRow > lastRow ||
+        firstColumn < 0 || firstColumn >= grid.columns || lastColumn < 1 || lastColumn > grid.columns ||
+        (firstRow == lastRow && firstColumn >= lastColumn)) return std::nullopt;
+    std::string text;
+    for (int row = firstRow; row <= lastRow; ++row) {
+        const auto lineStart = text.size();
+        const int first = row == firstRow ? firstColumn : 0;
+        const int last = row == lastRow ? lastColumn : grid.columns;
+        for (int col = first; col < last; ++col) {
+            const auto cell = grid.cell(row, col);
+            if (cell.chars[0] == UINT32_MAX) continue;
+            if (!cell.chars[0] || cell.attrs.conceal) text.push_back(' ');
+            else for (uint32_t cp : cell.chars) {
+                if (!cp) break;
+                appendUtf8(text, cp);
+            }
+            if (text.size() > 240 * 1024) return std::nullopt;
+        }
+        if (row < lastRow) {
+            while (text.size() > lineStart && text.back() == ' ') text.pop_back();
+            text.push_back('\n');
+        }
+    }
+    return text;
+}
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_w57736e_walden_terminal_TerminalBuffer_selectionSpan(JNIEnv *, jobject, jlong value, jint row, jint column,
+    jboolean alternate, jboolean word) {
+    SelectionGrid grid(*handle(value));
+    if (grid.state.alternate_screen != alternate || !grid.contains(row) || column < 0 || column >= grid.columns) return -1;
+    const auto [first, last] = selectionBounds(grid, row, column, word);
+    return (first << 16) | last;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_w57736e_walden_terminal_TerminalBuffer_copySelection(JNIEnv *env, jobject, jlong value, jint firstRow,
+    jint firstColumn, jint lastRow, jint lastColumn, jboolean alternate) {
+    SelectionGrid grid(*handle(value));
+    if (grid.state.alternate_screen != alternate) return nullptr;
+    const auto text = selectionText(grid, firstRow, firstColumn, lastRow, lastColumn);
+    return text ? bytes(env, *text) : nullptr;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_w57736e_walden_terminal_TerminalBuffer_pasteBoundary(JNIEnv *env, jobject, jlong value, jboolean begin) {
+    auto *state = handle(value);
+    if (begin) vterm_keyboard_start_paste(state->term);
+    else vterm_keyboard_end_paste(state->term);
+    return take_output(env, state);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -755,15 +877,20 @@ Java_com_w57736e_walden_terminal_TerminalBuffer_copyCanvasBitmap(JNIEnv *env, jo
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_w57736e_walden_terminal_TerminalBuffer_publishFrame(JNIEnv *env, jobject, jlong value, jlong renderer, jint offset,
-    jintArray header, jfloatArray geometry, jint width, jint height, jint focus, jint generation, jboolean cursor, jboolean ring) {
+    jintArray header, jfloatArray geometry, jint width, jint height, jint focus, jint generation, jboolean cursor, jboolean ring,
+    jint selectionStart, jint selectionEnd, jint selectionColor, jint selectionLine, jint selectionAlternate) {
     auto frame = snapshot(*handle(value), offset);
     float coords[9];
     if (env->GetArrayLength(geometry) != std::size(coords)) return;
     env->GetFloatArrayRegion(geometry, 0, std::size(coords), coords);
     env->SetIntArrayRegion(header, 0, frameHeader, frame->header.data());
+    const int cellCount = frame->header[3] * frame->header[4];
+    const bool selected = selectionStart < selectionEnd && selectionStart >= 0 && selectionEnd <= cellCount &&
+        frame->header[11] == selectionLine && frame->header[10] == selectionAlternate;
     submit(env, renderer, std::move(frame), {coords[0], coords[1], coords[2], coords[3],
         coords[4], coords[5], coords[6], coords[7], coords[8], static_cast<uint32_t>(focus), width, height, generation,
-        static_cast<bool>(cursor), static_cast<bool>(ring)});
+        static_cast<bool>(cursor), static_cast<bool>(ring), selected ? selectionStart : 0, selected ? selectionEnd : 0,
+        selected ? static_cast<uint32_t>(selectionColor) : 0U});
 }
 
 extern "C" JNIEXPORT void JNICALL

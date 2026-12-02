@@ -113,8 +113,10 @@ internal class TerminalBuffer(
     }
 
     fun publish(renderer: Long, offset: Int, header: IntArray, geometry: FloatArray,
-                width: Int, height: Int, focus: Int, generation: Int, cursor: Boolean, ring: Boolean) = tryReadFrame {
-        publishFrame(it, renderer, offset, header, geometry, width, height, focus, generation, cursor, ring)
+        width: Int, height: Int, focus: Int, generation: Int, cursor: Boolean, ring: Boolean,
+        selection: VisibleTerminalSelection?, selectionColor: Int) = tryReadFrame {
+        publishFrame(it, renderer, offset, header, geometry, width, height, focus, generation, cursor, ring,
+            selection?.first ?: 0, selection?.end ?: 0, selectionColor, header[11], header[10])
     }
 
     fun canvasRows(offset: Int, header: IntArray, cells: IntArray, damage: IntArray, reset: Boolean): Boolean {
@@ -158,6 +160,26 @@ internal class TerminalBuffer(
 
     fun linkAt(offset: Int, row: Int, column: Int): String? = mutex.withLock {
         if (handle == 0L) null else hyperlink(handle, offset, row, column)?.decodeToString()
+    }
+
+    fun spanAt(point: TerminalCell, alternate: Boolean, word: Boolean): TerminalRange? = mutex.withLock {
+        if (handle == 0L) return null
+        val bounds = selectionSpan(handle, point.row, point.column, alternate, word)
+        if (bounds < 0) null else TerminalRange(
+            TerminalCell(point.row, bounds ushr 16), TerminalCell(point.row, bounds and 0xffff))
+    }
+
+    fun selectedText(range: TerminalRange, alternate: Boolean): String? = mutex.withLock {
+        if (handle == 0L) null else copySelection(handle, range.start.row, range.start.column,
+            range.end.row, range.end.column, alternate)?.decodeToString()
+    }
+
+    fun paste(text: CharSequence): Unit = mutex.withLock {
+        if (!interactive || handle == 0L || text.isEmpty()) return
+        val input = text.toString().replace("\r\n", "\n").replace('\n', '\r').encodeToByteArray()
+        val begin = pasteBoundary(handle, true)
+        val end = pasteBoundary(handle, false)
+        transmit(if (begin == null && end == null) input else (begin ?: byteArrayOf()) + input + (end ?: byteArrayOf()))
     }
 
     fun takeClipboard(): Pair<String?, Int>? {
@@ -258,7 +280,12 @@ internal class TerminalBuffer(
     private external fun resizeScreen(handle: Long, rows: Int, columns: Int)
     private external fun setCellGeometry(handle: Long, width: Int, height: Int)
     private external fun publishFrame(handle: Long, renderer: Long, offset: Int, header: IntArray, geometry: FloatArray,
-                                      width: Int, height: Int, focus: Int, generation: Int, cursor: Boolean, ring: Boolean)
+        width: Int, height: Int, focus: Int, generation: Int, cursor: Boolean, ring: Boolean,
+        selectionStart: Int, selectionEnd: Int, selectionColor: Int, selectionLine: Int, selectionAlternate: Int)
+    private external fun selectionSpan(handle: Long, row: Int, column: Int, alternate: Boolean, word: Boolean): Int
+    private external fun copySelection(handle: Long, firstRow: Int, firstColumn: Int, lastRow: Int, lastColumn: Int,
+        alternate: Boolean): ByteArray?
+    private external fun pasteBoundary(handle: Long, begin: Boolean): ByteArray?
     private external fun renderCanvas(handle: Long, offset: Int, header: IntArray, cells: IntArray, damage: IntArray,
                                       reset: Boolean): Boolean
     private external fun releaseCanvas(handle: Long)

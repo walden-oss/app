@@ -50,7 +50,8 @@ internal class TerminalGpuSurface(context: Context, private val repaint: () -> U
 
     fun draw(terminal: TerminalBuffer, offset: Int, header: IntArray, width: Int, height: Int, face: Typeface,
              size: Float, left: Float, top: Float, right: Float, bottom: Float, cellWidth: Float,
-             rowHeight: Float, baseline: Float, radius: Float, stroke: Float, focus: Int, cursor: Boolean, ring: Boolean) {
+             rowHeight: Float, baseline: Float, radius: Float, stroke: Float, focus: Int, cursor: Boolean, ring: Boolean,
+             selection: VisibleTerminalSelection?, selectionColor: Int) {
         if (renderer == 0L) return
         setFont(face, size, cellWidth, rowHeight, baseline)
         viewport[0] = left
@@ -62,7 +63,7 @@ internal class TerminalGpuSurface(context: Context, private val repaint: () -> U
         viewport[6] = baseline
         viewport[7] = radius
         viewport[8] = stroke
-        terminal.publish(renderer, offset, header, viewport, width, height, focus, generation, cursor, ring)
+        terminal.publish(renderer, offset, header, viewport, width, height, focus, generation, cursor, ring, selection, selectionColor)
     }
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {

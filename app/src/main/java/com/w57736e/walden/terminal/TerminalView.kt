@@ -14,12 +14,14 @@ import android.net.Uri
 import android.os.SystemClock
 import android.text.InputType
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.inputmethod.BaseInputConnection
@@ -101,6 +103,20 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     private val ime = context.getSystemService(InputMethodManager::class.java)
     private var sizeSp = 14
     private var pinching = false
+    private var mouseSelection = false
+    private var mouseDownX = 0f
+    private var mouseDownY = 0f
+    private var dismissingSelection = false
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val selection = TerminalSelection(this, terminal, ::selectionViewport,
+        scroll = { lines -> scrollByPixels(lines * rowHeight()) },
+        paste = { value ->
+            if (terminal.interactive && requestFocus()) {
+                finishComposition()
+                terminal.paste(value)
+                setScrollPosition(0f)
+            }
+        })
     private var pinchInitialSize = sizeSp
     private var pinchSize = sizeSp.toFloat()
     private val scaling = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -129,6 +145,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             return true
         }
         override fun onSingleTapUp(event: MotionEvent): Boolean {
+            if (dismissingSelection) return performClick()
             if (event.metaState and KeyEvent.META_CTRL_ON != 0 && openLink(event)) return true
             if (terminal.interactive) {
                 val sent = focusedOnTouchDown && hasFocus() && offset == 0 && sendClick(event)
@@ -141,7 +158,11 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             return performClick()
         }
         override fun onLongPress(event: MotionEvent) {
-            if (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) openLink(event)
+            if (!event.isFromSource(InputDevice.SOURCE_MOUSE) &&
+                selection.start(event.x, event.y, word = true, hyperlink = linkAt(event))) {
+                parent.requestDisallowInterceptTouchEvent(true)
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            }
         }
         override fun onScroll(first: MotionEvent?, current: MotionEvent, dx: Float, dy: Float): Boolean {
             if (scrollByPixels(-dy)) return true
@@ -173,6 +194,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         this.autoKeyboard = autoKeyboard
         val viewportChanged = this.fullscreen != fullscreen
         if (viewportChanged) {
+            selection.clear()
             this.fullscreen = fullscreen
             if (!fullscreen && hasFocus()) {
                 isFocusable = false
@@ -220,13 +242,17 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         post { if (fullscreen && terminal.interactive && isAttachedToWindow) requestFocus() }
     }
 
-    private fun openLink(event: MotionEvent): Boolean {
+    private fun linkAt(event: MotionEvent): Uri? {
         val x = event.x - textLeft
         val y = event.y - textTop
-        if (x < 0 || y < 0) return false
-        val value = terminal.linkAt(offset, (y / rowHeight()).toInt(), (x / cellWidth).toInt()) ?: return false
+        if (x < 0 || y < 0) return null
+        val value = terminal.linkAt(offset, (y / rowHeight()).toInt(), (x / cellWidth).toInt()) ?: return null
         val uri = Uri.parse(value)
-        if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank()) return false
+        return uri.takeIf { it.scheme?.lowercase() in setOf("http", "https") && !it.host.isNullOrBlank() }
+    }
+
+    private fun openLink(event: MotionEvent): Boolean {
+        val uri = linkAt(event) ?: return false
         return runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
         }.isSuccess
@@ -249,6 +275,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         if (fullscreen) return
         val bounds = Rect()
         if (!getGlobalVisibleRect(bounds) || !bounds.contains(event.rawX.toInt(), event.rawY.toInt())) {
+            selection.clear()
             ime.hideSoftInputFromWindow(windowToken, 0)
             clearFocus()
         }
@@ -258,7 +285,18 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
             pinching = false
-            if (cells[2] > 0) parent.requestDisallowInterceptTouchEvent(true)
+            scroller.forceFinished(true)
+            dismissingSelection = selection.active
+            if (selection.grabHandle(event.x, event.y)) {
+                parent.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            selection.clear()
+            mouseSelection = event.isFromSource(InputDevice.SOURCE_MOUSE) &&
+                event.isButtonPressed(MotionEvent.BUTTON_PRIMARY) && selectionViewport().contains(event.x, event.y)
+            mouseDownX = event.x
+            mouseDownY = event.y
+            if (cells[2] > 0 || mouseSelection) parent.requestDisallowInterceptTouchEvent(true)
         }
 
         if (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
@@ -266,20 +304,36 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
                 (0 until event.pointerCount).count { event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER } >= 2) {
                 // The scale gesture owns all remaining events until the last finger lifts.
                 pinching = true
+                selection.clear()
                 pinchInitialSize = sizeSp
                 pinchSize = sizeSp.toFloat()
                 scroller.forceFinished(true)
                 parent.requestDisallowInterceptTouchEvent(true)
-                val cancelled = MotionEvent.obtain(event)
-                cancelled.action = MotionEvent.ACTION_CANCEL
-                gestures.onTouchEvent(cancelled)
-                cancelled.recycle()
+                cancelGesture(event)
             }
             scaling.onTouchEvent(event)
         }
 
-        if (!pinching) gestures.onTouchEvent(event)
+        if (!pinching) {
+            if (mouseSelection && action == MotionEvent.ACTION_MOVE && !selection.dragging &&
+                (kotlin.math.abs(event.x - mouseDownX) > touchSlop || kotlin.math.abs(event.y - mouseDownY) > touchSlop) &&
+                selection.start(mouseDownX, mouseDownY, word = false)) cancelGesture(event)
+            if (selection.dragging) {
+                when (action) {
+                    MotionEvent.ACTION_MOVE -> selection.move(event.x, event.y)
+                    MotionEvent.ACTION_UP -> {
+                        cancelGesture(event)
+                        selection.release()
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        cancelGesture(event)
+                        selection.clear()
+                    }
+                }
+            } else gestures.onTouchEvent(event)
+        }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            mouseSelection = false
             if (pinching && pinchSize.roundToInt() != pinchInitialSize) {
                 if (action == MotionEvent.ACTION_CANCEL) zoom(pinchInitialSize, false)
                 else zoom(pinchSize.roundToInt(), true)
@@ -288,6 +342,13 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
             parent.requestDisallowInterceptTouchEvent(false)
         }
         return true
+    }
+
+    private fun cancelGesture(event: MotionEvent) {
+        val cancelled = MotionEvent.obtain(event)
+        cancelled.action = MotionEvent.ACTION_CANCEL
+        gestures.onTouchEvent(cancelled)
+        cancelled.recycle()
     }
 
     private fun scrollByPixels(distance: Float): Boolean {
@@ -320,6 +381,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (!gainFocus) {
+            selection.clear()
             setTouchModifiers(0)
             modifiedKey = null
             finishComposition()
@@ -347,6 +409,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         val key = if (extra == 0) event else KeyEvent(event.downTime, event.eventTime, event.action, event.keyCode,
             event.repeatCount, event.metaState or extra, event.deviceId, event.scanCode, event.flags, event.source)
         if (!terminal.key(key)) return false
+        if (event.action == KeyEvent.ACTION_DOWN) selection.clear()
         if (extra != 0 && event.action == KeyEvent.ACTION_DOWN && previous == null) {
             modifiedKey = event.keyCode to extra
             setTouchModifiers(0)
@@ -514,6 +577,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
     }
 
     override fun onDetachedFromWindow() {
+        selection.clear()
         viewTreeObserver.removeOnPreDrawListener(observePosition)
         observeOutput?.cancel()
         observeOutput = null
@@ -581,6 +645,13 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
 
     private fun rowHeight() = terminalLineHeight(text)
 
+    private fun selectionViewport(): SelectionViewport {
+        val alternate = cells[10] != 0
+        val origin = if (alternate) 0 else cells[11]
+        return SelectionViewport(textLeft, textTop, cellWidth, rowHeight(), columns, rows,
+            origin - offset, origin - cells[2], origin + rows - 1, alternate, height - touchKeyInset - textBottom)
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         measureGrid(w, h)
@@ -592,8 +663,9 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         text.textSkewX = 0f
         cellWidth = ceil(text.measureText("M")).coerceAtLeast(1f)
         val measuredColumns = ((w - textLeft - textRight) / cellWidth).toInt().coerceIn(1, 512)
-        val measuredRows = ((h - touchKeyInset - textTop - textBottom) / rowHeight()).toInt().coerceIn(1, 128)
+        val measuredRows = ((h - touchKeyInset - textTop - textBottom) / rowHeight()).toInt().coerceIn(1, terminalMaxRows)
         if (measuredColumns != columns || measuredRows != rows) {
+            selection.clear()
             columns = measuredColumns
             rows = measuredRows
         }
@@ -609,7 +681,7 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         val currentSerial = cells[11]
         val change = lineSerial?.let { currentSerial - it } ?: 0
         lineSerial = currentSerial
-        if (offset > 0 || scrollRemainder > 0f) {
+        if (offset > 0 || scrollRemainder > 0f || selection.active && change > 0) {
             val anchored = (offset + change).coerceIn(0, cells[2])
             if (anchored != offset) {
                 offset = anchored
@@ -629,24 +701,31 @@ internal class TerminalView(context: Context, private val terminal: TerminalBuff
         val cursorPhase = if (blink) SystemClock.uptimeMillis() % 1000 else 0L
         if (blink) postInvalidateDelayed(500 - cursorPhase % 500)
         val cursorVisible = capturing && (!blink || cursorPhase < 500)
+        val selected = selection.visible()
+        val selectionColor = (focusColor and 0xffffff) or 0x66000000
         val gpu = if (canvas.isHardwareAccelerated) surface else null
         val status = gpu?.drawStatus() ?: -1
         if (gpu != null && status >= 0) {
             clearCanvasCache()
             gpu.draw(terminal, offset, cells, width, height, text.typeface ?: Typeface.MONOSPACE, text.textSize,
                 textLeft, textTop, width - textRight, height - touchKeyInset - textBottom,
-                cellWidth, rowHeight, cellBaseline, radius, stroke, focusColor, cursorVisible, capturing && !fullscreen)
+                cellWidth, rowHeight, cellBaseline, radius, stroke, focusColor, cursorVisible, capturing && !fullscreen,
+                selected, selectionColor)
             if (status == 0) {
                 // The View occludes the old buffer until the texture has latched a frame at the new size.
                 fill.color = cells[8]
                 canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, fill)
                 postInvalidateOnAnimation()
-            }
+            } else if (selected != null) selection.drawHandles(canvas, focusColor)
             return
         }
         val renderer = canvasRenderer ?: TerminalCanvas().also { canvasRenderer = it }
         renderer.draw(canvas, terminal, offset, cells, text, width, height,
             textLeft, textTop, width - textRight, height - touchKeyInset - textBottom,
             cellWidth, rowHeight, cellBaseline, radius, stroke, focusColor, cursorVisible, capturing && !fullscreen)
+        if (selected != null) {
+            selection.drawHighlight(canvas, selected, selectionColor)
+            selection.drawHandles(canvas, focusColor)
+        }
     }
 }

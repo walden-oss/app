@@ -447,6 +447,17 @@ void Painter::grid(const Frame &frame, const Viewport &view, int width, int heig
     }
     drawBatch(0, 0, lines);
     drawImages(frame, view, 1);
+    if (view.selectionStart < view.selectionEnd && view.selectionColor) {
+        const int firstRow = view.selectionStart / columns;
+        const int lastRow = (view.selectionEnd - 1) / columns;
+        for (int row = firstRow; row <= lastRow; ++row) {
+            const int begin = std::max(0, view.selectionStart - row * columns);
+            const int end = std::min(columns, view.selectionEnd - row * columns);
+            quad(solids, {view.left + begin * view.cellWidth, view.top + row * view.lineHeight,
+                (end - begin) * view.cellWidth, view.lineHeight}, {}, view.selectionColor);
+        }
+        drawBatch(0, 0, solids);
+    }
     glDisable(GL_SCISSOR_TEST);
 }
 

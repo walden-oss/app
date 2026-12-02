@@ -167,7 +167,28 @@ static void benchmark(Terminal &term) {
         << " us median, " << dirty[frames * 95 / 100] / 1000.f << " us p95\n";
 }
 
+static void checkTextSelection() {
+    const auto id = Java_com_w57736e_walden_terminal_TerminalBuffer_create(nullptr, nullptr);
+    auto &term = *handle(id);
+    Java_com_w57736e_walden_terminal_TerminalBuffer_resizeScreen(nullptr, nullptr, id, 3, 16);
+    feed(term, "alpha_1 中e\xcc\x81\r\nsecond line");
+    assert((selectionBounds(SelectionGrid(term), 0, 3, true) == std::pair{0, 7}));
+    assert((selectionBounds(SelectionGrid(term), 0, 9, true) == std::pair{8, 10}));
+    assert(selectionText(SelectionGrid(term), 0, 8, 0, 11) == "中e\xcc\x81");
+    assert(selectionText(SelectionGrid(term), 0, 8, 1, 6) == "中e\xcc\x81\nsecond");
+    feed(term, "\r\nthird\r\nfourth");
+    assert(term.line_serial == 1);
+    assert(selectionText(SelectionGrid(term), 0, 0, 1, 6) == "alpha_1 中e\xcc\x81\nsecond");
+    assert(!selectionText(SelectionGrid(term), -1, 0, 1, 6));
+    feed(term, "\033[?2004h");
+    vterm_keyboard_start_paste(term.term);
+    vterm_keyboard_end_paste(term.term);
+    assert(term.output == "\033[200~\033[201~");
+    Java_com_w57736e_walden_terminal_TerminalBuffer_destroy(nullptr, nullptr, id);
+}
+
 int main() {
+    checkTextSelection();
     checkAlternateScreenResize();
     checkScrollbackReuse();
     const auto id = Java_com_w57736e_walden_terminal_TerminalBuffer_create(nullptr, nullptr);

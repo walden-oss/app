@@ -184,6 +184,14 @@ struct WaylandAhb::Impl {
     std::vector<std::unique_ptr<Connection>> connections;
     std::vector<std::shared_ptr<Allocation>> pool;
     std::vector<std::unique_ptr<Commit>> queued;
+    struct DeferredCopy {
+        std::unique_ptr<Commit> commit;
+        AHardwareBuffer* buffer;
+        uint32_t width, height;
+        uint64_t targetRevision, sequence;
+    };
+    std::vector<DeferredCopy> deferred;
+    uint64_t targetRevision = 0, nextSequence = 0, lastPosted = 0;
     uint32_t layer_width = 0, layer_height = 0;
     int destination_width = 0, destination_height = 0;
 
@@ -206,6 +214,7 @@ struct WaylandAhb::Impl {
     }
 
     void setTarget(ANativeWindow* target, int w, int h, bool resize = false) {
+        if (target != window || width != w || height != h || resize) ++targetRevision;
         width = w;
         height = h;
         if (target == window && layer && !resize) return;
@@ -219,6 +228,49 @@ struct WaylandAhb::Impl {
         window = target;
         layer_width = layer_height = 0;
         layer = target && inspect && submit ? ASurfaceControl_createFromWindow(target, "Workspace Wayland AHB") : nullptr;
+    }
+
+    void post(std::unique_ptr<Commit> commit, AHardwareBuffer* buffer, int fence,
+              uint32_t w, uint32_t h, int64_t timeline, uint64_t sequence) {
+        auto* change = ASurfaceTransaction_create();
+        if (layer_width != w || layer_height != h ||
+            destination_width != width || destination_height != height) {
+            const ARect source{0, 0, static_cast<int>(w), static_cast<int>(h)};
+            const ARect destination{0, 0, width, height};
+            ASurfaceTransaction_setGeometry(change, layer, source, destination, 0);
+            ASurfaceTransaction_setBufferDataSpace(change, layer, ADATASPACE_SRGB);
+            ASurfaceTransaction_setBufferTransparency(change, layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
+            ASurfaceTransaction_setVisibility(change, layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+            layer_width = w;
+            layer_height = h;
+            destination_width = width;
+            destination_height = height;
+        }
+        if (timeline) ASurfaceTransaction_setFrameTimeline(change, timeline);
+        submit(change, layer, buffer, fence,
+            new std::shared_ptr<Release>(commit->released), Release::ready);
+        ASurfaceTransaction_apply(change);
+        ASurfaceTransaction_delete(change);
+        queued.push_back(std::move(commit));
+        if (!release_events) wl_event_source_timer_update(release_timer, 2);
+        lastPosted = sequence;
+    }
+
+    void post_completed_copies() {
+        for (auto& copy : deferred) {
+            const size_t slot = *copy.commit->vulkan_slot;
+            const auto status = vulkan->copy_status(slot);
+            if (status == VulkanDmaBuf::CopyStatus::Pending) continue;
+            copy.commit->copy_complete();
+            if (status == VulkanDmaBuf::CopyStatus::Ready && layer &&
+                copy.targetRevision == targetRevision && copy.sequence > lastPosted) {
+                post(std::move(copy.commit), copy.buffer, -1, copy.width, copy.height, 0, copy.sequence);
+            } else {
+                vulkan->release(slot);
+                copy.commit.reset();
+            }
+        }
+        std::erase_if(deferred, [](const auto& copy) { return !copy.commit; });
     }
 
     static int read_fence(int fd) {
@@ -479,35 +531,22 @@ AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline) {
         fence = frame->acquire_fence;
         commit->vulkan_slot = frame->slot;
         commit->vulkan = self.vulkan.get();
+        if (frame->pending) {
+            self.deferred.push_back({std::move(commit), buffer, guest->width, guest->height,
+                self.targetRevision, ++self.nextSequence});
+            wl_event_source_timer_update(self.release_timer, 2);
+            return AhbPresentation::VulkanCopy;
+        }
         commit->watch_copy(self.loop, fence);
         result = AhbPresentation::VulkanCopy;
     }
-    auto* change = ASurfaceTransaction_create();
-    if (self.layer_width != guest->width || self.layer_height != guest->height ||
-        self.destination_width != self.width || self.destination_height != self.height) {
-        const ARect source{0, 0, static_cast<int>(guest->width), static_cast<int>(guest->height)};
-        const ARect destination{0, 0, self.width, self.height};
-        ASurfaceTransaction_setGeometry(change, self.layer, source, destination, 0);
-        ASurfaceTransaction_setBufferDataSpace(change, self.layer, ADATASPACE_SRGB);
-        ASurfaceTransaction_setBufferTransparency(change, self.layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
-        ASurfaceTransaction_setVisibility(change, self.layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
-        self.layer_width = guest->width;
-        self.layer_height = guest->height;
-        self.destination_width = self.width;
-        self.destination_height = self.height;
-    }
-    if (timeline) ASurfaceTransaction_setFrameTimeline(change, timeline);
-    self.submit(change, self.layer, buffer, fence,
-        new std::shared_ptr<Release>(commit->released), Release::ready);
-    ASurfaceTransaction_apply(change);
-    ASurfaceTransaction_delete(change);
-    self.queued.push_back(std::move(commit));
-    if (!self.release_events) wl_event_source_timer_update(self.release_timer, 2);
+    self.post(std::move(commit), buffer, fence, guest->width, guest->height, timeline, ++self.nextSequence);
     return result;
 }
 
 void WaylandAhb::retire() {
     auto& self = *impl;
+    self.post_completed_copies();
     bool retry = !self.release_events;
     std::erase_if(self.queued, [&](const auto& commit) {
         if (!commit->released->done()) {
@@ -526,5 +565,5 @@ void WaylandAhb::retire() {
         commit->release_buffer();
         return true;
     });
-    if (retry && !self.queued.empty()) wl_event_source_timer_update(self.release_timer, 2);
+    if (!self.deferred.empty() || (retry && !self.queued.empty())) wl_event_source_timer_update(self.release_timer, 2);
 }

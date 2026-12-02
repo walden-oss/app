@@ -443,14 +443,21 @@ std::optional<VulkanDmaBuf::Frame> VulkanDmaBuf::copy(const std::shared_ptr<Imag
             return Frame{slot.buffer, fence, index};
         }
     }
-    // Without an exportable fence, finish this copy before posting the AHB.
-    if (vkWaitForFences(device.logical, 1, &slot.flight, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return {};
+    slot.leased = true;
+    return Frame{slot.buffer, -1, index, true};
+}
+
+VulkanDmaBuf::CopyStatus VulkanDmaBuf::copy_status(size_t index) {
+    auto& slot = *impl->slots[index];
+    auto& device = *impl->device;
+    const auto status = vkGetFenceStatus(device.logical, slot.flight);
+    if (status == VK_NOT_READY) return CopyStatus::Pending;
+    slot.pending = false;
     if (slot.completion) {
         vkDestroySemaphore(device.logical, slot.completion, nullptr);
         slot.completion = VK_NULL_HANDLE;
     }
-    slot.leased = true;
-    return Frame{slot.buffer, -1, index};
+    return status == VK_SUCCESS ? CopyStatus::Ready : CopyStatus::Failed;
 }
 
 void VulkanDmaBuf::source_complete(size_t index) {

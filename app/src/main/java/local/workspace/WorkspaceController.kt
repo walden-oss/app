@@ -2,6 +2,11 @@ package local.workspace
 
 import android.content.Context
 import android.net.Uri
+import local.workspace.preset.CatalogConfig
+import local.workspace.preset.ConfigAssets
+import local.workspace.preset.ConfigBundle
+import local.workspace.preset.ConfigCatalog
+import local.workspace.preset.PreparedConfig
 import local.workspace.bridge.ShizukuAccess
 import local.workspace.bridge.SystemBusBridge
 import local.workspace.bridge.UsbAccess
@@ -153,7 +158,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val proot = RootlessEngine(context, binaries = prootBinaries, qemu = qemu)
     private val experimental = RootlessEngine(context, RuntimeMode.Experimental)
     private val engines = listOf(chroot, proot, experimental).associateBy { it.mode }
-    private val installer = PresetInstaller(context)
+    private val configAssets = ConfigAssets(File(context.filesDir, "config-assets"))
+    private val configCatalog = ConfigCatalog()
+    private val installer = PresetInstaller(context, configAssets)
     private val rootfsProvisioner = RootfsProvisioner(context, store, rootfsDepot, installer, engines, chroot::requireSuperuser)
     private val guestReadiness = GuestReadiness(context.cacheDir)
     private val desktopOverlayMemory = context.getSharedPreferences("desktop-overlays", Context.MODE_PRIVATE)
@@ -286,6 +293,48 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         installRootfs(RootfsInstall(preset?.name ?: release.name, RootfsImage.from(release),
             preset?.configuration ?: GuestConfiguration(), runtime, guestUsername = username,
             installRuntimePackages = installRuntimePackages && RuntimePackages.forDistribution(release.distroId) != null))
+        return true
+    }
+
+    suspend fun catalogConfigs(): List<CatalogConfig> = runInterruptible(Dispatchers.IO) { configCatalog.list() }
+
+    suspend fun catalogConfig(entry: CatalogConfig): PreparedConfig =
+        runInterruptible(Dispatchers.IO) { configCatalog.prepare(entry) }
+
+    suspend fun readConfigBundle(uri: Uri): PreparedConfig = runInterruptible(Dispatchers.IO) {
+        requireNotNull(context.contentResolver.openInputStream(uri)).use(ConfigBundle::read)
+    }
+
+    fun installConfig(config: PreparedConfig, archive: Uri?, runtime: RuntimeMode, username: String,
+        installRuntimePackages: Boolean,
+    ): Boolean {
+        if (!canStartRootfsWork() || state.value.rootfs.install != null) return false
+        val manifest = config.manifest
+        val release = manifest.configuration.recipe?.rootfs
+        if (archive == null && release == null) return false
+        state.update { it.copy(importing = true) }
+        scope.launch {
+            val plan = try {
+                runInterruptible(Dispatchers.IO) {
+                    val image = if (archive != null) {
+                        requireNotNull(context.contentResolver.openInputStream(archive)).use(store.images::capture).also {
+                            require(release == null || release.digest == it.digest) { tr(R.string.config_archive_mismatch) }
+                        }
+                    } else RootfsImage.from(checkNotNull(release))
+                    RootfsInstall(manifest.name, image, configAssets.store(config), runtime,
+                        expectedDistro = release?.distroId, guestUsername = username,
+                        installRuntimePackages = installRuntimePackages)
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                message(error.localizedMessage ?: tr(R.string.container_config_invalid))
+                null
+            } finally {
+                state.update { it.copy(importing = false) }
+            }
+            if (plan != null) installRootfs(plan)
+        }
         return true
     }
 

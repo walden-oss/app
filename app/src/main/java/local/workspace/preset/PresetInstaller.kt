@@ -13,7 +13,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-internal class PresetInstaller(private val context: Context) {
+internal class PresetInstaller(private val context: Context, private val configAssets: ConfigAssets) {
     @Volatile private var pty: SessionHandle? = null
 
     fun resize(rows: Int, columns: Int) {
@@ -23,15 +23,14 @@ internal class PresetInstaller(private val context: Context) {
 
     fun install(engine: GuestEngine, distribution: Distribution, rootfs: File, terminal: TerminalBuffer,
                 output: (ByteArray, Int) -> Unit, step: (String) -> Unit) {
-        val preset = distribution.configuration.recipe
+        val configuration = distribution.configuration
+        val preset = configuration.recipe
         for (command in preset?.prepare.orEmpty()) run(engine, distribution, rootfs, command, terminal, output, step)
         if (distribution.installRuntimePackages) installRuntimePackages(engine, distribution, rootfs, terminal, output, step)
         if (preset == null) return
         preset.packageCommand?.let { run(engine, distribution, rootfs, it, terminal, output, step) }
         for (file in preset.files) {
-            val content = file.text?.toByteArray() ?: context.assets.open(checkNotNull(file.asset)).use {
-                it.readNBytes(256 * 1024 + 1).also { data -> require(data.size <= 256 * 1024) }
-            }
+            val content = file.text?.encodeToByteArray() ?: readAsset(checkNotNull(file.asset), configuration.assetDigests)
             val command = GuestCommand(listOf("/bin/sh", "-c", writeFile, "workspace-file", file.path,
                 if (file.replace) "replace" else "create"), emptyMap(), "/")
             run(engine, distribution, rootfs, command, terminal, output, step, file.path, content)
@@ -40,6 +39,10 @@ internal class PresetInstaller(private val context: Context) {
             for (command in commands) run(engine, distribution, rootfs, command, terminal, output, step)
         }
     }
+
+    private fun readAsset(name: String, digests: Map<String, String>?): ByteArray =
+        if (digests != null) configAssets.read(digests.getValue(name))
+        else context.assets.open(name).use { it.readConfigBytes(ConfigAssetLimit) }
 
     fun installRuntimePackages(engine: GuestEngine, distribution: Distribution, rootfs: File, terminal: TerminalBuffer,
         output: (ByteArray, Int) -> Unit, step: (String) -> Unit = {},

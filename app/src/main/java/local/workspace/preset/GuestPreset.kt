@@ -36,14 +36,14 @@ internal data class GuestFile(val path: String, val text: String?, val asset: St
     fun encode() = JSONObject().put("path", path).put("text", text).put("asset", asset).put("replace", replace)
 
     companion object {
-        fun decode(json: JSONObject): GuestFile {
+        fun decode(json: JSONObject, relativeAssets: Boolean = false): GuestFile {
             val path = json.getString("path")
             val text = if (json.has("text")) json.getString("text") else null
             val asset = if (json.has("asset")) json.getString("asset") else null
             require(guestPath(path) && path != "/" && !path.endsWith('/') && (text == null) != (asset == null))
             require((text?.toByteArray()?.size ?: 0) <= 256 * 1024)
-            require(asset == null || (asset.startsWith("presets/files/") &&
-                asset.split('/').all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")) }))
+            require(asset == null || validConfigPath(asset) &&
+                asset.startsWith(if (relativeAssets) "assets/" else "presets/files/"))
             return GuestFile(path, text, asset, json.optBoolean("replace"))
         }
     }
@@ -114,14 +114,14 @@ internal data class GuestRecipe(
         .put("cleanup", cleanup.encoded())
 
     companion object {
-        fun decode(json: JSONObject, name: String): GuestRecipe {
+        fun decode(json: JSONObject, name: String, relativeAssets: Boolean = false): GuestRecipe {
             val rootfs = json.optJSONObject("rootfs")?.let { decodeRecipeRootfs(it, name) }
             val packages = json.optJSONArray("packages")?.strings(256).orEmpty()
             require(packages.all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9+._-]{0,127}")) }) { "Invalid package name" }
             val command = json.optJSONObject("packageInstall")?.let(GuestCommand::decode)
             require(packages.isEmpty() || command != null) { "A package install command is required" }
             return GuestRecipe(rootfs, packages, command,
-                json.commands("prepare"), json.optJSONArray("files").objects(32, GuestFile::decode),
+                json.commands("prepare"), json.optJSONArray("files").objects(32) { GuestFile.decode(it, relativeAssets) },
                 json.commands("setup"), json.commands("verify"), json.commands("cleanup"))
         }
 
@@ -129,14 +129,30 @@ internal data class GuestRecipe(
     }
 }
 
-internal data class GuestConfiguration(val launch: GuestLaunch = GuestLaunch(), val recipe: GuestRecipe? = null) {
-    fun encode() = JSONObject().put("schema", 1).put("launch", launch.encode()).put("install", recipe?.encode())
+internal data class GuestConfiguration(
+    val launch: GuestLaunch = GuestLaunch(),
+    val recipe: GuestRecipe? = null,
+    val assetDigests: Map<String, String>? = null,
+) {
+    fun encode() = JSONObject().put("schema", if (assetDigests == null) 1 else 2)
+        .put("launch", launch.encode()).put("install", recipe?.encode())
+        .put("assetDigests", assetDigests?.let(::JSONObject))
 
     companion object {
         fun decode(json: JSONObject, name: String): GuestConfiguration {
-            require(json.getInt("schema") == 1)
-            return GuestConfiguration(GuestLaunch.decode(json.getJSONObject("launch")),
-                json.optJSONObject("install")?.let { GuestRecipe.decode(it, name) })
+            val schema = json.getInt("schema")
+            require(schema in 1..2)
+            val digests = if (schema == 2) json.getJSONObject("assetDigests").let { assets ->
+                require(assets.length() <= 32)
+                assets.keys().asSequence().associateWith { name ->
+                    assets.getString(name).also {
+                        require(name.startsWith("assets/") && validConfigPath(name) && configDigest.matches(it))
+                    }
+                }
+            } else null
+            val recipe = json.optJSONObject("install")?.let { GuestRecipe.decode(it, name, digests != null) }
+            require(digests == null || recipe?.files.orEmpty().all { it.asset == null || it.asset in digests })
+            return GuestConfiguration(GuestLaunch.decode(json.getJSONObject("launch")), recipe, digests)
         }
     }
 }
@@ -205,7 +221,7 @@ private fun JSONArray.strings(maximum: Int): List<String> {
     return List(length()) { getString(it).also { value -> require(value.length <= 4096 && '\u0000' !in value) } }
 }
 
-private val presetId = Regex("[a-z0-9][a-z0-9-]{0,63}")
+internal val presetId = Regex("[a-z0-9][a-z0-9-]{0,63}")
 
 private fun guestPath(value: String): Boolean =
     value.startsWith('/') && value.length <= 1024 && value.none(Char::isISOControl) &&

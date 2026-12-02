@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_import_bundle">导入配置包</string>
+    <string name="config_catalog_refresh">刷新目录</string>
+    <string name="config_catalog_error">无法加载此配置。</string>
+    <string name="config_review_install">预览并安装</string>
+    <string name="config_select_rootfs">选择 rootfs 归档</string>
+    <string name="config_download_rootfs">改用下载</string>
+    <string name="config_local_rootfs_required">请选择本地 rootfs 归档以安装此配置。</string>
+    <string name="config_local_rootfs_selected">已选择本地 rootfs 归档</string>
+    <string name="config_archive_mismatch">所选归档的校验值与配置不符。</string>
+    <string name="config_saved_asset">配置资源</string>
+    <string name="config_install">安装</string>
+</resources>

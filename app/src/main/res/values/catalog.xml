@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_import_bundle">Import configuration bundle</string>
+    <string name="config_catalog_refresh">Refresh catalog</string>
+    <string name="config_catalog_error">Could not load this configuration.</string>
+    <string name="config_review_install">Review and install</string>
+    <string name="config_select_rootfs">Choose rootfs archive</string>
+    <string name="config_download_rootfs">Download instead</string>
+    <string name="config_local_rootfs_required">Choose a local rootfs archive to install this configuration.</string>
+    <string name="config_local_rootfs_selected">Local rootfs archive selected</string>
+    <string name="config_archive_mismatch">The archive checksum does not match this configuration.</string>
+    <string name="config_saved_asset">Configuration asset</string>
+    <string name="config_install">Install</string>
+</resources>

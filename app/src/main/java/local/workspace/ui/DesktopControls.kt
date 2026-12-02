@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,13 +25,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -137,13 +138,9 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     val stop = tr(R.string.text_end_desktop)
-                    Surface(onClick = close, modifier = Modifier.size(36.dp).semantics { contentDescription = stop },
-                        shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer) {
-                        Box(contentAlignment = Alignment.Center) {
-                            val color = LocalContentColor.current
-                            Canvas(Modifier.size(13.dp)) { drawRect(color) }
-                        }
+                    IconButton(onClick = close, modifier = Modifier.size(36.dp).semantics { contentDescription = stop }) {
+                        val color = MaterialTheme.colorScheme.error
+                        Canvas(Modifier.size(13.dp)) { drawRect(color) }
                     }
                     Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1)
                     IconButton(onClick = { expand(false) }, modifier = Modifier.size(36.dp)) {
@@ -151,29 +148,26 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
                     }
                 }
                 if (canDisplay) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val keyboard = tr(R.string.workspace_soft_keyboard)
-                        FilledTonalIconButton(onClick = { expand(false); input.toggleIme?.invoke(true) },
-                            modifier = Modifier.size(36.dp).semantics { contentDescription = keyboard }) {
+                    TextButton(onClick = {
+                        expand(false)
+                        input.toggleIme?.invoke(true)
+                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
                             TerminalKeyboardGlyph(LocalContentColor.current, Modifier.size(18.dp))
-                        }
-                        if (options.toolbarEnabled) {
-                            val shortcuts = tr(R.string.desktop_shortcuts_window)
-                            FilledTonalIconToggleButton(showShortcuts, { toggleShortcuts() },
-                                modifier = Modifier.size(36.dp).semantics { contentDescription = shortcuts }) {
-                                ShortcutRowsGlyph(Modifier.size(18.dp))
-                            }
+                            Text(tr(R.string.workspace_soft_keyboard), style = MaterialTheme.typography.labelLarge)
                         }
                     }
-                    Row(Modifier.fillMaxWidth().height(38.dp).padding(start = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        val label = tr(R.string.stats_overlay)
-                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                        Switch(statistics.enabled, {
-                            editStats = false
-                            setStatistics(statistics.copy(enabled = it))
-                        }, Modifier.scale(.76f).semantics { contentDescription = label })
+                    if (options.toolbarEnabled) {
+                        DesktopSidebarToggle(tr(R.string.desktop_shortcuts_window), showShortcuts, { toggleShortcuts() }) {
+                            ShortcutRowsGlyph(Modifier.size(18.dp))
+                        }
                     }
+                    DesktopSidebarToggle(tr(R.string.stats_overlay), statistics.enabled, { enabled ->
+                        editStats = false
+                        setStatistics(statistics.copy(enabled = enabled))
+                    })
                     if (statistics.enabled) {
                         val summary = tr(R.string.stats_runtime_edit)
                         Row(Modifier.fillMaxWidth().height(32.dp).clickable(role = Role.Button) { editStats = !editStats }
@@ -197,6 +191,18 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DesktopSidebarToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit,
+    icon: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 38.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange)
+        .padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        icon?.invoke()
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+        Switch(checked = checked, onCheckedChange = null, modifier = Modifier.scale(.76f))
     }
 }
 

@@ -7,6 +7,7 @@ import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.util.Rational
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -239,6 +240,7 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
                     activity?.setPictureInPictureParams(PictureInPictureParams.Builder().setAutoEnterEnabled(false).build())
             }
         }
+        if (visibleOutput && !inPictureInPicture) ImmersiveSystemBars()
         LaunchedEffect(started, state.running) {
             if (started && !state.running) desktop = null
         }
@@ -577,7 +579,7 @@ private fun FullscreenTerminalSurface(terminal: TerminalBuffer, active: Boolean,
     }
     if (active) {
         SetSystemBarAppearance(darkIcons = background.luminance() > .179f)
-        TerminalFullscreenBars()
+        ImmersiveSystemBars()
     }
     Surface(Modifier.fillMaxSize(), color = background) {
         Box(Modifier.fillMaxSize().imePadding()) { content() }
@@ -585,20 +587,26 @@ private fun FullscreenTerminalSurface(terminal: TerminalBuffer, active: Boolean,
 }
 
 @Composable
-private fun TerminalFullscreenBars() {
-    val window = (LocalContext.current as? ComponentActivity)?.window
+private fun ImmersiveSystemBars() {
+    val window = (LocalContext.current as? ComponentActivity)?.window ?: return
     DisposableEffect(window) {
-        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        val behavior = controller?.systemBarsBehavior
-        val enforceNavContrast = window?.isNavigationBarContrastEnforced
-        window?.isNavigationBarContrastEnforced = false
+        val decorView = window.decorView
+        val controller = WindowCompat.getInsetsController(window, decorView)
+        val behavior = controller.systemBarsBehavior
+        val enforceNavContrast = window.isNavigationBarContrastEnforced
         val bars = WindowInsetsCompat.Type.systemBars()
-        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(bars)
+        window.isNavigationBarContrastEnforced = false
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(bars)
+        val onFocus = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+            if (focused) controller.hide(bars)
+        }
+        decorView.viewTreeObserver.addOnWindowFocusChangeListener(onFocus)
         onDispose {
-            controller?.show(bars)
-            if (behavior != null) controller.systemBarsBehavior = behavior
-            if (window != null && enforceNavContrast != null) window.isNavigationBarContrastEnforced = enforceNavContrast
+            decorView.viewTreeObserver.removeOnWindowFocusChangeListener(onFocus)
+            controller.systemBarsBehavior = behavior
+            window.isNavigationBarContrastEnforced = enforceNavContrast
+            controller.show(bars)
         }
     }
 }

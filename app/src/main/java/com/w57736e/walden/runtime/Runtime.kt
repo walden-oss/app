@@ -72,6 +72,9 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
             .joinToString(" ") { "'" + it.replace("'", "'\\''") + "'" }
     }
 
+    fun catalog(linked: ExternalRootfs): ProcessBuilder = ProcessBuilder(requireSuperuser(), "-c",
+        command("catalog", listOf("--rootfs", linked.path, linked.user, "--catalog")))
+
     fun inspect(path: String, user: String): ExternalRootfs {
         val root = path.trim().trimEnd('/')
         val name = user.trim()

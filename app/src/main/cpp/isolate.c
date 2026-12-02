@@ -409,6 +409,12 @@ int main(int argc, char **argv)
     if (options.external) {
         int root = open_external_root(options.rootfs);
         read_identity(root, &options);
+        if (first + 1 == argc && !strcmp(argv[first], "--catalog")) {
+            close(app);
+            close(apps);
+            drop_privileges(options.uid, options.gid, false);
+            return catalog_files(root);
+        }
         if (inspect) {
             printf("WORKSPACE_ROOTFS\t%u\t%u\t%s\n", options.uid, options.gid, options.home);
             print_os_release(root);

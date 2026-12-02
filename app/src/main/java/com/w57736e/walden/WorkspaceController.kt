@@ -86,6 +86,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import com.w57736e.walden.launcher.CatalogFiles
+import com.w57736e.walden.launcher.LauncherApp
+import com.w57736e.walden.launcher.scanDesktopApps
 import java.io.Closeable
 import java.io.File
 
@@ -903,6 +906,14 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                     })
             }
         }
+    }
+
+    suspend fun desktopApps(distribution: Distribution, onlyId: String? = null): List<LauncherApp> = runInterruptible(Dispatchers.IO) {
+        val settings = store.preferences.settings(distribution)
+        val home = distribution.external?.home ?: store.sessionAccount(distribution, settings.guestUsername, prepare = false)?.home ?: "/root"
+        val reader = distribution.external?.let(chroot::catalog) ?: ProcessBuilder(
+            File(context.applicationInfo.nativeLibraryDir, "libwalden_catalog.so").path, store.rootfs(distribution).path)
+        CatalogFiles(reader).use { scanDesktopApps(it, home, settings.guestEnvironment, context.resources.configuration.locales[0], onlyId) }
     }
 
     fun reportDesktop(ready: Boolean) {

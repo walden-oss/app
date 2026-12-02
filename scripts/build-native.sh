@@ -39,7 +39,7 @@ if [[ $abi == arm64-v8a ]]; then
         "-DWORKSPACE_PACKAGE_ID=\"$app_package\"" \
         "$repo/app/src/main/cpp/isolate.c" "$repo/app/src/main/cpp/isolate_mounts.c" \
         "$repo/app/src/main/cpp/isolate_policy.c" "$repo/app/src/main/cpp/isolate_rootfs.c" "$repo/app/src/main/cpp/shm_bridge.c" \
-        "$repo/app/src/main/cpp/proc_view.c" -o "$out/libwalden_isolate.so"
+        "$repo/app/src/main/cpp/catalog_files.c" "$repo/app/src/main/cpp/proc_view.c" -o "$out/libwalden_isolate.so"
     "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -ffreestanding -fno-stack-protector -nostdlib \
         "$repo/app/src/main/cpp/guest_exe.c" -o "$out/libwalden_guest_exe.so"
 
@@ -52,6 +52,8 @@ if [[ $abi == arm64-v8a ]]; then
 fi
 "$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -pie -DWALDEN_ARCHIVE_LINKS_STANDALONE \
     "$native/archive_links.c" "$native/portable_links.c" -o "$out/libwalden_archive_links.so"
+"$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -pie -DWALDEN_CATALOG_STANDALONE \
+    "$repo/app/src/main/cpp/catalog_files.c" -o "$out/libwalden_catalog.so"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 rm -f -- "$out/libandroid-support.so" "$out/libffi.so"

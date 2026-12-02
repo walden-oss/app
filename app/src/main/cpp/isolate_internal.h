@@ -47,6 +47,7 @@ void desktop_mount(int root, const struct options *options);
 void drop_privileges(uid_t uid, gid_t gid, bool admin);
 void confine_admin(void);
 
+int catalog_files(int root);
 int open_external_root(const char *path);
 void read_identity(int root, struct options *options);
 void print_os_release(int root);

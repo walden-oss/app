@@ -23,6 +23,7 @@ Walden runs Linux terminals and Wayland apps on Android.
   - Chroot and experimental rootless runtime (ARM64)
   - PRoot binary updates and imports, QEMU user mode
   - Declarative presets and visual launch editor
+  - Community catalog and portable configuration bundles
   - Install progress, recovery and container reset
   - Optional runtime package installation
   - Per-container settings, user and administrator shells
@@ -90,7 +91,7 @@ Walden runs Linux terminals and Wayland apps on Android.
 ## Quickstart
 
 1. On Android 14 or later, install the universal APK or the APK for your device's ABI. [Latest release](https://github.com/walden-oss/app/releases/latest)
-2. In **Containers**, choose **Download a distribution** for a shell or **Guest preset → Fedora 45 (Niri)** for a desktop on ARM64.
+2. In **Containers**, choose **Download a distribution** for a shell or **Browse configurations → Fedora 45 (Niri)** for a desktop on ARM64.
 3. Select the container and return to the workbench. Tap **Open terminal** or **Niri**.
 
 ## Development and docs

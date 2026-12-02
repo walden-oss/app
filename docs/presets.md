@@ -11,20 +11,46 @@ creation or reset. You can edit the recipe and launch actions separately.
 An existing or linked rootfs can register a Wayland action that points to
 its own compositor executable and configuration.
 
-## Templates and fields
+## Community configurations and bundles
 
-The bundled [index](../app/src/main/assets/presets/index.json) contains a
-Fedora 45 template with Niri. Walden reads the template index from the APK.
-The index and each template use schema version 1. A template can declare a
-`configuration` object with `schema: 1`, a `launch` object and an
-`install` recipe. Walden also accepts the original flat template fields.
+Open **Containers → Browse configurations → Community** to browse
+[Walden Catalog](https://github.com/walden-oss/catalog). A catalog entry
+pins the commit and checksums for its manifest and assets.
+
+Open **Containers → Import configuration bundle** to load a
+`.waldenbundle` file. The ZIP holds `config.json` at its root and the
+files referenced under `assets/`. Pick a local rootfs archive or download
+the pinned image. If the manifest declares an image, a local archive must
+match its SHA-256. Walden shows the launch commands, install steps and
+file destinations before installation.
+
+Community configurations and bundles use the
+[version 2 schema](https://github.com/walden-oss/catalog/blob/main/schema/container-config/v2.schema.json).
+Their top-level fields include `schema: 2`, `id`, `name`, `version`,
+`launch` and an optional `install` recipe. This entry copies an asset
+relative to the manifest into an absolute guest path.
+
+```json
+{
+  "path": "/etc/niri/config.kdl",
+  "asset": "assets/niri/config.kdl",
+  "replace": true
+}
+```
+
+Walden saves the verified configuration and its assets alongside the
+installation metadata. Reset and resume reuse those bytes.
+The bundled [index](../app/src/main/assets/presets/index.json) and
+existing version 1 configurations retain their APK-relative asset paths.
+
+## Recipe fields
 
 | Recipe field | Purpose |
 | --- | --- |
-| `rootfs` | Image source, version, architecture (`aarch64`), HTTPS URL, byte count and SHA-256. Use `redirectHosts` for permitted redirects. An existing container can use its original archive. |
+| `rootfs` | Image source, version, architecture, HTTPS URL, byte count and SHA-256. Use `redirectHosts` for permitted redirects. A local bundle can omit this block and prompt for an archive. |
 | `prepare` | Commands before package installation. |
 | `packageInstall`, `packages` | Package command and package names to append to its arguments. |
-| `files` | Absolute guest `path` and either inline `text` or a bundled `asset` under `presets/files/`. Set `replace: true` to replace an existing file. |
+| `files` | Absolute guest `path` and either inline `text` or `asset`. Set `replace: true` to replace an existing file. |
 | `setup`, `verify`, `cleanup` | Initialization, checks and cleanup commands, in that order. A failed command stops installation. |
 
 Commands use an `argv` array with an absolute executable path.

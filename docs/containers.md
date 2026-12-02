@@ -11,7 +11,8 @@ Android treats root, accessibility and Shizuku grants for Walden separately.
 | Source | What Walden does |
 | --- | --- |
 | Download a distribution | Downloads a matching rootfs when the distribution publishes one, verifies its SHA-256 and installs the base system. |
-| Client presets | Installs a pinned base image followed by the chosen preset's packages and files. |
+| Browse configurations | Selects a built-in or community recipe with a pinned base image, packages and launch actions. |
+| Import configuration bundle | Reads a portable `.waldenbundle` and installs it over a downloaded or local rootfs archive. |
 | Import a local archive | Accepts root filesystems in tar, tar.gz, tar.xz or tar.bz2 format. |
 | Link an existing rootfs | Registers an existing directory below `/data/local/` and a non-root account already in its `/etc/passwd`. Requires Chroot. |
 

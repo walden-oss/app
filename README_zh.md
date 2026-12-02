@@ -23,6 +23,7 @@ Walden 在 Android 上运行 Linux 终端和 Wayland 应用。
   - Chroot 与实验性免 root 后端（ARM64）
   - PRoot 二进制更新与导入、QEMU 用户态模拟
   - 声明式预设与可视化启动动作编辑
+  - 社区配置目录与便携配置包
   - 安装进度、恢复与容器重置
   - 可选安装运行所需的软件包
   - 容器独立设置、普通与管理终端
@@ -90,7 +91,7 @@ Walden 在 Android 上运行 Linux 终端和 Wayland 应用。
 ## 快速开始
 
 1. 在 Android 14 或更新版本上安装通用 APK 或与设备 ABI 对应的 APK。[最新发布](https://github.com/walden-oss/app/releases/latest)
-2. 在「容器」中选择「下载发行版」安装 Shell 环境，或在 ARM64 设备上用「客户端预设 → Fedora 45 (Niri)」安装桌面。
+2. 在「容器」中选择「下载发行版」安装 Shell 环境，或在 ARM64 设备上用「浏览配置 → Fedora 45 (Niri)」安装桌面。
 3. 选中容器后回到工作台，点「启动终端」或「Niri」。
 
 ## 开发与文档

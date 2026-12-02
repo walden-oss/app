@@ -227,6 +227,7 @@ void Host::focus(Surface* s) {
     shown = s;
     if (!s) return;
     for (auto* d : seats) if (owns(d->resource)) enter(*d);
+    for (auto* d : data_devices) if (owns(d)) offer_selection(d);
     for (auto* editor : editors) if (owns(editor->resource)) zwp_text_input_v3_send_enter(editor->resource, s->resource);
 }
 

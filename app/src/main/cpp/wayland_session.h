@@ -136,6 +136,8 @@ public:
     std::vector<SeatDevice*> seats;
     std::vector<wl_resource*> outputs;
     std::vector<TextInput*> editors;
+    std::vector<wl_resource*> data_devices;
+    BufferRef selection;
     std::atomic_bool accepts_text = false;
     Surface* shown = nullptr;
     std::map<int, Surface*> windows;
@@ -181,6 +183,7 @@ public:
     bool start(int listener);
     void configure(Surface& surface);
     void focus(Surface* surface);
+    void offer_selection(wl_resource* device);
     void create_window(Surface& surface);
     void publish_window(Surface& surface);
     void remove_window(Surface& surface);
@@ -250,5 +253,6 @@ private:
 Surface* surface_of(wl_resource* resource);
 void bind_shell(wl_client* client, void* data, uint32_t version, uint32_t id);
 bool registerProtocols(Host& host);
+bool registerDataDevice(Host& host);
 void finish_callbacks(wl_list& callbacks, bool send);
 }

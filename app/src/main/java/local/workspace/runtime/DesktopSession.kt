@@ -9,6 +9,7 @@ import local.workspace.bridge.DeviceBridge
 import local.workspace.driver.MesaGpu
 import local.workspace.driver.MesaInstall
 import local.workspace.driver.VulkanLoader
+import local.workspace.driver.makeDriverReadable
 import local.workspace.model.DisplayPath
 import local.workspace.model.Distribution
 import local.workspace.model.ProbePreset
@@ -21,6 +22,7 @@ import android.system.Os
 import android.system.OsConstants
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import local.workspace.model.GuestArchitecture
+import org.json.JSONObject
 
 internal class DesktopSession(context: Context, val settings: Settings, distribution: Distribution,
     private val preset: ProbePreset? = null, val driver: MesaInstall? = null, rootConfirmed: Boolean = false,
@@ -31,18 +33,30 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     private val requestedRuntime = distribution.runtime(settings.runtime).let {
         if (it == RuntimeMode.Auto && !rootConfirmed) RuntimeMode.PRoot else it
     }
-    val useAhb = !requestedRuntime.rootless && driver == null && settings.panvkIcd.isNotEmpty() && settings.desktopAhb && settings.display != DisplayPath.Headless
+    private val environment = action?.command?.environment.orEmpty() + settings.guestEnvironment
+    private val configuredIcd = settings.panvkIcd.ifEmpty {
+        environment["VK_DRIVER_FILES"].orEmpty().ifEmpty { environment["VK_ICD_FILENAMES"].orEmpty() }
+    }
+    private val configuredTurnip = configuredIcd.contains("freedreno", ignoreCase = true) ||
+        configuredIcd.contains("turnip", ignoreCase = true)
+    val useAhb = !requestedRuntime.rootless && settings.desktopAhb && settings.display != DisplayPath.Headless &&
+        (driver?.presentation?.ahb ?: (settings.panvkIcd.isNotEmpty() && !configuredTurnip))
     val socket = File(storage, if (useAhb) "piperella-wayland-0" else "wayland-0")
     val ahbSocket = if (useAhb) File(storage, "ahb") else null
-    val wantsMali = if (driver != null) driver.gpu == MesaGpu.PanVk else settings.panvkIcd.isNotEmpty() || preset?.mali == true
-    val wantsKgsl = driver?.gpu == MesaGpu.Turnip
-    val gpuDevice = driver?.gpu?.deviceNode ?: MesaGpu.PanVk.deviceNode.takeIf { wantsMali }
-    val hardwareIcd = driver != null || settings.panvkIcd.isNotEmpty()
+    val wantsMali = if (driver != null) driver.gpu == MesaGpu.PanVk else
+        (configuredIcd.isNotEmpty() && !configuredTurnip) || preset?.mali == true
+    val wantsKgsl = if (driver != null) driver.gpu == MesaGpu.Turnip else configuredTurnip
+    val gpuDevice = when {
+        wantsMali -> MesaGpu.PanVk.deviceNode
+        wantsKgsl -> MesaGpu.Turnip.deviceNode
+        else -> null
+    }
+    val hardwareIcd = driver != null || configuredIcd.isNotEmpty()
     private val stageLoader = (distribution.architecture ?: GuestArchitecture.host) == GuestArchitecture.ARM64 &&
         GuestArchitecture.host == GuestArchitecture.ARM64
     val needsDriverMount get() = driver != null || hardwareIcd && stageLoader
     private val assets = context.assets
-    val wantsDmaHeap = useAhb && wantsMali && settings.nestedDmaHeap
+    val wantsDmaHeap = useAhb && wantsMali && settings.nestedDmaHeap && (driver?.presentation?.nestedHeap ?: true)
     private val external = distribution.external
     val guestUid = external?.uid ?: Process.myUid()
     val keymap = context.assets.open("workspace-us.xkb").bufferedReader().use { it.readText() }
@@ -61,18 +75,28 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         runCatching { Os.close(Os.open(device, OsConstants.O_RDWR or OsConstants.O_CLOEXEC, 0)) }.isSuccess
     } ?: true
 
-    fun stageDriver(): File? {
+    fun stageDriver(mode: RuntimeMode): File? {
         if (!needsDriverMount) return null
-        val target = File(storage, "workspace-driver")
+        val direct = mode == RuntimeMode.Chroot
+        val target = File(storage, if (direct) "workspace-driver" else "workspace-driver-rootless")
+        val guestPayload = if (direct && driver != null) MesaInstall.guestPayload else MesaInstall.guestDirectory
         if (target.isDirectory) return target
         try {
             Files.createDirectory(target.toPath())
             Os.chmod(target.path, 493)
-            driver?.directory?.toPath()?.let { source ->
-                // Preserve the upstream library aliases without copying each Gallium symlink's contents.
-                Files.walk(source).use { files ->
-                    files.filter { it != source }.forEach { entry ->
-                        Files.copy(entry, target.toPath().resolve(source.relativize(entry)), NOFOLLOW_LINKS)
+            driver?.let { installed ->
+                val source = installed.directory.toPath()
+                if (direct) {
+                    makeDriverReadable(installed.directory)
+                    val manifest = JSONObject(File(installed.directory, "driver.json").readText())
+                    manifest.getJSONObject("ICD").put("library_path", "$guestPayload/${installed.gpu.library}")
+                    File(target, "driver.json").writeText(manifest.toString())
+                } else {
+                    // PRoot guests can write bind mounts, so give them their own package contents.
+                    Files.walk(source).use { files ->
+                        files.filter { it != source }.forEach { entry ->
+                            Files.copy(entry, target.toPath().resolve(source.relativize(entry)), NOFOLLOW_LINKS)
+                        }
                     }
                 }
             }
@@ -82,11 +106,11 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                 assets.open("guest-vulkan/$libc/libvulkan.so.1").use { input ->
                     loader.outputStream().use { input.copyTo(it) }
                 }
-                loader.setReadable(true, false)
             }
-            if (File(target, "lib/libEGL_mesa.so.0").isFile) File(target, "egl.json").writeText(
-                """{"file_format_version":"1.0.0","ICD":{"library_path":"${MesaInstall.guestDirectory}/lib/libEGL_mesa.so.0"}}""")
-            else if (stageLoader && driver?.gpu == MesaGpu.PanVk) {
+            if (driver?.let { File(it.directory, "lib/libEGL_mesa.so.0").isFile } == true) {
+                File(target, "egl.json").writeText(
+                    """{"file_format_version":"1.0.0","ICD":{"library_path":"$guestPayload/lib/libEGL_mesa.so.0"}}""")
+            } else if (stageLoader && driver?.gpu == MesaGpu.PanVk) {
                 val egl = File(target, "egl-compat/libEGL_mesa.so.0")
                 egl.parentFile?.mkdir()
                 assets.open("guest-egl/mesa-26.2.7-aarch64.so").use { input ->
@@ -95,6 +119,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                 File(target, "egl-compat.json").writeText(
                     """{"file_format_version":"1.0.0","ICD":{"library_path":"${MesaInstall.guestDirectory}/egl-compat/libEGL_mesa.so.0"}}""")
             }
+            makeDriverReadable(target)
             return target
         } catch (error: Exception) {
             target.deleteRecursively()
@@ -116,13 +141,13 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         if (preset != null) add("HOME=${external?.home ?: settings.guestHome}")
         add("XDG_SESSION_TYPE=wayland")
         add("QT_QPA_PLATFORM=wayland")
-        val icd = driver?.let { "${MesaInstall.guestDirectory}/driver.json" } ?: settings.panvkIcd
+        val icd = driver?.let { "${MesaInstall.guestDirectory}/driver.json" } ?: configuredIcd
         addAll(DesktopCompatibility.environment(action, preset, settings.refreshHz, icd.isNotEmpty() && !softwareFallback))
         if (icd.isNotEmpty() && !softwareFallback) {
             add("VK_DRIVER_FILES=$icd")
             add("MESA_LOADER_DRIVER_OVERRIDE=zink")
             add("GALLIUM_DRIVER=zink")
-        } else {
+        } else if (softwareFallback || preset != null) {
             add("LIBGL_ALWAYS_SOFTWARE=1")
         }
         // Cached releases provide an ICD. EGL remains the distribution's configured vendor.
@@ -139,7 +164,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                 add("PROBE_WSI_NESTED_HEAP=1")
             }
         }
-        for ((name, value) in action?.command?.environment.orEmpty() + settings.guestEnvironment) {
+        for ((name, value) in environment) {
             val acceleration = name in accelerationVariables || name.startsWith("PROBE_WSI_")
             if ((!softwareFallback && driver == null) || !acceleration) add("$name=$value")
         }
@@ -193,6 +218,12 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
     private companion object {
         val PREPARE_DRIVER = """
             driver="${MesaInstall.guestDirectory}"
+            payload="${MesaInstall.guestPayload}"
+            [ -d "${'$'}payload" ] || payload="${'$'}driver"
+            if [ -n "${'$'}WORKSPACE_DRIVER_TARGET" ] && [ ! -r "${'$'}driver/driver.json" ]; then
+                echo 'Walden: the session Vulkan ICD manifest is not readable' >&2
+                exit 1
+            fi
             libc="${'$'}(getconf GNU_LIBC_VERSION 2>/dev/null)"
             version="${'$'}{libc##* }"
             if [ -z "${'$'}version" ] && [ -e /lib/ld-linux-aarch64.so.1 ]; then
@@ -219,13 +250,13 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
                 exit 1
             fi
 
-            if [ -d "${'$'}driver/lib" ]; then
-                export LD_LIBRARY_PATH="${'$'}driver/lib${'$'}{LD_LIBRARY_PATH:+:${'$'}LD_LIBRARY_PATH}"
+            if [ -d "${'$'}payload/lib" ]; then
+                export LD_LIBRARY_PATH="${'$'}payload/lib${'$'}{LD_LIBRARY_PATH:+:${'$'}LD_LIBRARY_PATH}"
                 if [ -r "${'$'}driver/egl.json" ]; then
                     export __EGL_VENDOR_LIBRARY_FILENAMES="${'$'}driver/egl.json"
                 fi
-                if [ -d "${'$'}driver/lib/dri" ]; then
-                    export LIBGL_DRIVERS_PATH="${'$'}driver/lib/dri"
+                if [ -d "${'$'}payload/lib/dri" ]; then
+                    export LIBGL_DRIVERS_PATH="${'$'}payload/lib/dri"
                 fi
             fi
             ${VulkanLoader.probe}

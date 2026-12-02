@@ -13,6 +13,7 @@ import java.io.FilterInputStream
 import java.io.InputStream
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.security.MessageDigest
@@ -26,9 +27,15 @@ internal data class MesaInstall(
     val id: String, val label: String, val target: String, val gpu: MesaGpu, val directory: File,
     val originalName: String = "", val source: MesaSource? = null, val match: DriverMatch = DriverMatch(),
     val architecture: GuestArchitecture = GuestArchitecture.ARM64, val layout: Int = 1,
+    private val recordedPresentation: DriverPresentation? = null,
 ) {
     val androidDownload get() = target == androidTarget || target == bannerlatorTarget
     val distributionSpecific get() = !androidDownload && target != glibcTarget
+    val presentation by lazy {
+        recordedPresentation ?: if (gpu == MesaGpu.PanVk && !androidDownload) {
+            runCatching { DriverPresentation.detect(File(directory, gpu.library)) }.getOrDefault(DriverPresentation())
+        } else DriverPresentation()
+    }
     val downloadFile get() = when {
         !androidDownload -> null
         originalName.endsWith(".zip") -> File(directory, "android-driver.zip").takeIf(File::isFile)
@@ -37,17 +44,58 @@ internal data class MesaInstall(
 
     fun accepts(device: DriverDevice) = device.accepts(gpu, architecture) && match.accepts(device)
 
-    fun supports(guest: Distribution?): Boolean {
-        if (androidDownload || (guest?.architecture != null && guest.architecture != architecture)) return false
-        if (guest == null) return !distributionSpecific
-        return if (distributionSpecific) guest.release?.target == target else guest.release?.id != "alpine"
-    }
+    fun supports(guest: Distribution?) = supportsLinuxDriver(target, architecture, guest)
 
     companion object {
         const val guestDirectory = "/tmp/workspace-driver"
+        const val guestPayload = "/tmp/workspace-driver-payload"
         const val androidTarget = "android_bionic"
         const val bannerlatorTarget = "android_wayland"
         const val glibcTarget = "linux_glibc"
+    }
+}
+
+internal data class DriverPresentation(val ahb: Boolean = false, val nestedHeap: Boolean = false) {
+    fun encode() = JSONObject().put("ahb", ahb).put("nestedHeap", nestedHeap)
+
+    companion object {
+        fun decode(record: JSONObject) = DriverPresentation(record.optBoolean("ahb"), record.optBoolean("nestedHeap"))
+
+        fun detect(library: File): DriverPresentation {
+            val variables = listOf("\u0000PIPERELLA_AHB_SOCKET\u0000", "\u0000PROBE_WSI_AHB\u0000", "\u0000PROBE_WSI_NESTED_HEAP\u0000")
+            val remaining = variables.toMutableSet()
+            library.inputStream().buffered().use { input ->
+                val bytes = ByteArray(65536)
+                var tail = ""
+                while (remaining.isNotEmpty()) {
+                    val count = input.read(bytes)
+                    if (count < 0) break
+                    val block = tail + String(bytes, 0, count, Charsets.ISO_8859_1)
+                    remaining.removeAll { it in block }
+                    tail = block.takeLast(32)
+                }
+            }
+            return DriverPresentation(variables[0] !in remaining && variables[1] !in remaining, variables[2] !in remaining)
+        }
+    }
+}
+
+internal fun supportsLinuxDriver(target: String, architecture: GuestArchitecture, guest: Distribution?): Boolean {
+    if (target == MesaInstall.androidTarget || target == MesaInstall.bannerlatorTarget) return false
+    val portable = target == MesaInstall.glibcTarget
+    if (guest == null) return portable
+    if ((guest.architecture ?: GuestArchitecture.host) != architecture) return false
+    return if (portable) guest.release?.id != "alpine" else guest.release?.target == target
+}
+
+internal fun makeDriverReadable(directory: File) {
+    Files.walk(directory.toPath()).use { files ->
+        files.forEach { file ->
+            when {
+                Files.isDirectory(file, NOFOLLOW_LINKS) -> Os.chmod(file.toString(), 493)
+                Files.isRegularFile(file, NOFOLLOW_LINKS) -> Os.chmod(file.toString(), 420)
+            }
+        }
     }
 }
 
@@ -104,7 +152,7 @@ internal class MesaDepot(files: File) {
                 MesaSource.identify(receipt.optString("source")) ?: legacy?.source,
                 receipt.optJSONObject("match")?.let(DriverMatch::decode) ?: legacy?.match ?: DriverMatch(),
                 receipt.optString("architecture").takeIf(String::isNotEmpty)?.let(GuestArchitecture::valueOf) ?: GuestArchitecture.ARM64,
-                receipt.optInt("layout", 1))
+                receipt.optInt("layout", 1), receipt.optJSONObject("presentation")?.let(DriverPresentation::decode))
             require(validTarget(target) && File(directory, gpu.library).isFile &&
                 (install.androidDownload || File(directory, "driver.json").isFile))
             install
@@ -207,11 +255,15 @@ internal class MesaDepot(files: File) {
                 DriverFormat.Zip -> unpackZip(archive, library, gpu)
             }
             validateDriver(library, gpu, icd, target, architecture)
+            val presentation = if (gpu == MesaGpu.PanVk && target !in setOf(MesaInstall.androidTarget, MesaInstall.bannerlatorTarget))
+                DriverPresentation.detect(library) else DriverPresentation()
             if (target in setOf(MesaInstall.androidTarget, MesaInstall.bannerlatorTarget) && format == DriverFormat.Zip)
                 Files.move(archive.toPath(), File(payload, "android-driver.zip").toPath())
             File(payload, "package.json").writeText(JSONObject().put("label", label).put("target", target)
                 .put("gpu", gpu.name).put("sha256", id).put("originalName", originalName)
-                .put("source", source?.id).put("match", match.encode()).put("architecture", architecture.name).put("layout", 2).toString())
+                .put("source", source?.id).put("match", match.encode()).put("architecture", architecture.name)
+                .put("presentation", presentation.encode()).put("layout", 2).toString())
+            if (target !in setOf(MesaInstall.androidTarget, MesaInstall.bannerlatorTarget)) makeDriverReadable(payload)
             val destination = File(root, id).toPath()
             val backup = File(stage, "previous").toPath()
             if (previous != null) Files.move(destination, backup, ATOMIC_MOVE)

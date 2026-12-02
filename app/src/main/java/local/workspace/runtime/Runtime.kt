@@ -123,7 +123,10 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
                 if (it.wantsDmaHeap) add("--dma-heap")
                 if (it.wantsKgsl) add("--kgsl")
                 if (it.hasDevices) add("--host-bridge")
-                if (it.stageDriver() != null) add("--session-driver")
+                if (it.stageDriver(mode) != null) {
+                    add("--session-driver")
+                    it.driver?.let { driver -> add("--driver-package=${driver.id}") }
+                }
             }
             request.systemBus?.let { add("--system-state=${it.directory.name}") }
             if (request.admin) add("--admin")
@@ -226,7 +229,7 @@ internal class RootlessEngine(
             mount("/run/dbus", it.runtime)
         }
         request.desktop?.takeIf(DesktopSession::gpuAccessible)
-            ?.stageDriver()?.let { mount("/tmp/workspace-driver", it) }
+            ?.stageDriver(mode)?.let { mount("/tmp/workspace-driver", it) }
         fun mountDevice(path: String, enabled: Boolean) {
             val device = File(path)
             if (enabled && device.canRead() && device.canWrite()) mount(path, device)

@@ -9,7 +9,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -17,6 +21,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -37,6 +42,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
@@ -90,7 +97,7 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
     val compatibleOnly = if (forContainer) !showAll else settings.driverCompatibleOnly
     val sources = MesaSource.entries.filter { candidate ->
         (forContainer || !candidate.distributionSpecific) &&
-            (!forContainer || candidate != MesaSource.Nihui) &&
+            (!forContainer || candidate.offersLinux) &&
             (!compatibleOnly || candidate.families.any { device.accepts(it, GuestArchitecture.ARM64) })
     }
     var sourceId by rememberSaveable(distribution?.id) { mutableStateOf("") }
@@ -108,10 +115,7 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
         catalog?.releases.orEmpty().filter {
             val exportOnly = it.target == MesaInstall.androidTarget || it.target == MesaInstall.bannerlatorTarget
             it.gpu == gpu && (!forContainer || !exportOnly) && (!compatibleOnly || (
-                it.accepts(device) && (!forContainer ||
-                    ((distribution?.architecture ?: GuestArchitecture.host) == it.architecture &&
-                        if (it.source.distributionSpecific) detected == it.target
-                        else distribution?.release?.id != "alpine"))))
+                it.accepts(device) && (!forContainer || it.supports(distribution))))
         }
     }
     val targets = releases.map { it.target }.distinct()
@@ -128,7 +132,7 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
     val relevant = forTarget.filter { (variant == null || it.match.variant == variant) &&
         (architecture == null || it.architecture == architecture) }
     var visible by remember(source, gpu, target, variant, architecture, compatibleOnly) { mutableIntStateOf(8) }
-    val importTarget = target ?: detected
+    val importTarget = target ?: detected ?: MesaInstall.glibcTarget.takeIf { forContainer && source?.distributionSpecific == false }
     val importArchitecture = architecture ?: distribution?.architecture ?: GuestArchitecture.host
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
         if (file != null && importTarget != null && gpu != null) controller.importDriver(file, importTarget, gpu, importArchitecture)
@@ -152,13 +156,8 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
     }
 
     SettingsPanel(tr(R.string.text_graphics_driver)) {
-        if (forContainer) ToggleRow(tr(R.string.driver_show_all), "", showAll) { showAll = it }
-        else ToggleRow(tr(R.string.driver_hide_incompatible), "", settings.driverCompatibleOnly) {
-            save(settings.copy(driverCompatibleOnly = it))
-        }
         val cached = drivers.installed.filter { item ->
-            !item.androidDownload && (forContainer || !item.distributionSpecific) &&
-                (!compatibleOnly || (item.supports(distribution) && item.accepts(device)))
+            if (forContainer) item.supports(distribution) else !item.androidDownload && !item.distributionSpecific
         }
         InstalledDriverRows(cached, selected, ready && !state.running && !state.importing,
             canSelect = { it.supports(distribution) && it.accepts(device) },
@@ -191,6 +190,10 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
             Icon(Icons.Default.Refresh, tr(R.string.text_check_for_updates))
         }
     }) {
+        if (forContainer) DriverFilterCheckbox(tr(R.string.driver_show_all), showAll) { showAll = it }
+        else DriverFilterCheckbox(tr(R.string.driver_hide_incompatible), settings.driverCompatibleOnly) {
+            save(settings.copy(driverCompatibleOnly = it))
+        }
         if (sources.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CatalogSelect(tr(R.string.driver_source), source, sources, { it.label }) { sourceId = it.id }
@@ -250,13 +253,26 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
             tr(if (source?.distributionSpecific == true && detected == null && !showAll)
                 R.string.driver_guest_target_unknown else R.string.text_no_matching_drivers))
         (drivers.error ?: catalog?.error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (source?.distributionSpecific == true) TextButton(onClick = { import.launch(arrayOf("*/*")) },
+        if (forContainer) TextButton(onClick = { import.launch(arrayOf("*/*")) },
             enabled = ready && importTarget != null && gpu != null) { Text(tr(R.string.text_import_archive)) }
     }
     val android = drivers.installed.filter { it.androidDownload && (!compatibleOnly || it.accepts(device)) }
     if (!forContainer && android.isNotEmpty()) SettingsPanel(tr(R.string.driver_android_downloads)) {
         InstalledDriverRows(android, "", ready && !state.running && !state.importing, canSelect = { it.downloadFile != null },
             select = { it?.let(::exportDriver) }, remove = controller::removeDriver)
+    }
+}
+
+@Composable
+private fun DriverFilterCheckbox(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox, onValueChange = onCheckedChange)
+            .padding(end = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked, onCheckedChange = null)
+        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
 

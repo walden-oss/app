@@ -1,5 +1,6 @@
 package local.workspace.driver
 
+import local.workspace.model.Distribution
 import local.workspace.model.GuestArchitecture
 import org.json.JSONObject
 
@@ -13,10 +14,12 @@ internal enum class MesaGpu(val label: String, val library: String, val manifest
 
 internal enum class MesaSource(
     val id: String, val label: String, val repo: String, val families: Set<MesaGpu>, val distributionSpecific: Boolean = false,
+    val offersLinux: Boolean = true,
 ) {
     LFDev("lfdev", "LFDev", "lfdevs/mesa-for-android-container", MesaGpu.entries.toSet(), true),
     ZenithBlue("zenithblue", "ZenithBlue", "zenithblue-oss/panvk-kbase-android", setOf(MesaGpu.PanVk)),
-    Nihui("nihui", "nihui", "nihui/mesa-turnip-android-driver", setOf(MesaGpu.Turnip)),
+    JimVulkan("jimvulkan", "JimVulkan", "JimVulkan/mali-panvk", setOf(MesaGpu.PanVk), offersLinux = false),
+    Nihui("nihui", "nihui", "nihui/mesa-turnip-android-driver", setOf(MesaGpu.Turnip), offersLinux = false),
     Banners("banners", "Banners", "The412Banner/Banners-Turnip", setOf(MesaGpu.Turnip));
 
     fun parse(release: UpstreamDriverRelease): List<MesaRelease> = parsers.getValue(this).parse(release)
@@ -62,6 +65,7 @@ internal data class MesaRelease(
     val bytes get() = file.bytes
     val title get() = if (match.variant.isEmpty()) tag else "$tag · ${match.variant}"
     fun accepts(device: DriverDevice) = device.accepts(gpu, architecture) && match.accepts(device)
+    fun supports(guest: Distribution?) = supportsLinuxDriver(target, architecture, guest)
 }
 
 private fun interface DriverSourceParser {
@@ -70,7 +74,7 @@ private fun interface DriverSourceParser {
 
 private val parsers: Map<MesaSource, DriverSourceParser> = mapOf(
     MesaSource.LFDev to LFDevParser, MesaSource.ZenithBlue to ZenithBlueParser,
-    MesaSource.Nihui to NihuiParser, MesaSource.Banners to BannersParser,
+    MesaSource.JimVulkan to JimVulkanParser, MesaSource.Nihui to NihuiParser, MesaSource.Banners to BannersParser,
 )
 
 private object LFDevParser : DriverSourceParser {
@@ -129,6 +133,14 @@ private object NihuiParser : DriverSourceParser {
     override fun parse(release: UpstreamDriverRelease) = release.assets
         .filter { it.name == "mesa-turnip-android-${release.tag}.zip" }
         .map { MesaRelease(release.tag, it, MesaInstall.androidTarget, MesaGpu.Turnip, MesaSource.Nihui, DriverFormat.Zip) }
+}
+
+private object JimVulkanParser : DriverSourceParser {
+    private val archive = Regex("mali-panvk-[0-9]+\\.[0-9]+\\.[0-9]+(?:-devel)?-r[0-9]+\\.zip")
+
+    override fun parse(release: UpstreamDriverRelease) = release.assets
+        .filter { archive.matches(it.name) }
+        .map { MesaRelease(release.tag, it, MesaInstall.androidTarget, MesaGpu.PanVk, MesaSource.JimVulkan, DriverFormat.Zip) }
 }
 
 private object BannersParser : DriverSourceParser {

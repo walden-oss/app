@@ -33,24 +33,33 @@ session. Background blur uses Android's window compositor when available.
 
 ## Mesa builds
 
-**Settings → Linux session → Mesa driver file** lists portable Linux ICDs
-from ZenithBlue and Banners, plus Android packages for export. Turn on
-**Hide drivers incompatible with this device** to filter by Android ABI,
-GPU family and the GPU variants declared by the release.
+**Settings → Linux session → Mesa driver file** lists Linux ICDs from
+ZenithBlue and Banners that work across glibc distributions. Android
+packages from Banners, JimVulkan, nihui and ZenithBlue are available for
+export. Each package targets a GPU family and ABI. Under **Driver releases**,
+turn on **Hide drivers incompatible with this device** to filter the catalog.
 
-Open a container's driver settings to browse LFDev packages for that
-container. Walden selects the distro, version and ABI from the root
-filesystem. **Show all drivers** exposes the distro and version selectors.
+Open a container's driver settings to browse its compatible Linux packages,
+including LFDev and drivers shared by glibc distributions. Walden selects
+the distro, version and ABI from the root filesystem. **Show all drivers**
+in **Driver releases** exposes the distro and version selectors.
 Swipe a cached package to reveal its remove action.
 
 PanVK kbase uses `/dev/mali0` and Turnip KGSL uses `/dev/kgsl-3d0`.
-Chroot mounts the staged driver read-only. PRoot uses software rendering
+Chroot mounts the Android-side cached payload read-only for the session.
+Walden generates fresh ICD and loader paths under the session's temporary
+directory. PRoot uses software rendering
 if Android denies access to the required GPU device. Walden uses the
 guest Vulkan loader when installed and stages a compatible ARM64 loader
 for the session when it is missing. The fallback loaders are built from
 Debian and Alpine packages. Driver injection leaves the root filesystem
 untouched. Select the container's existing driver for an in-place Mesa
 or AHB configuration.
+
+A downloaded or imported PanVK package that implements Walden's AHB WSI
+protocol can use **Direct AHB output** in Chroot. The driver still controls
+which transport it can negotiate. The per-session log reports whether
+frames used AHB or SHM.
 
 For a PanVK package without its own EGL library, Walden can use a Mesa
 26.2.7 EGL vendor library built with the [Wayland SHM patch](../scripts/mesa-egl/wayland-zink-kopper.patch).

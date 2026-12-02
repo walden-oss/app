@@ -270,10 +270,12 @@ private fun SettingsDetail(
                 terminalShortcuts = { onDetail(SettingDetail.TerminalShortcuts) },
                 desktopControls = { onDetail(SettingDetail.DesktopControls) })
             SettingSection.Linux -> {
-                LinuxSettings(settings, runtime, distribution, controller,
-                    state.drivers.installed.firstOrNull {
-                        it.id == settings.mesaPackage && (distribution != null || !it.distributionSpecific)
-                    }?.label, save,
+                val driver = state.drivers.installed.firstOrNull {
+                    it.id == settings.mesaPackage && (distribution != null || !it.distributionSpecific)
+                }
+                LinuxSettings(settings, runtime, distribution, controller, driver?.label,
+                    driver?.presentation?.ahb ?: settings.panvkIcd.isNotEmpty(),
+                    driver?.presentation?.nestedHeap ?: settings.panvkIcd.isNotEmpty(), save,
                     editConfiguration = { onDetail(SettingDetail.Configuration) }, openDrivers = { onDetail(SettingDetail.Mesa) })
                 if (distribution == null) {
                     PRootSettings(state.prootBinaries, controller)
@@ -581,7 +583,8 @@ private enum class LinuxDialog { Environment, Username }
 
 @Composable
 private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution: Distribution?,
-                          controller: WorkspaceController, driverLabel: String?, save: (Settings) -> Unit,
+                          controller: WorkspaceController, driverLabel: String?, driverAhb: Boolean,
+                          driverNestedHeap: Boolean, save: (Settings) -> Unit,
                           editConfiguration: () -> Unit, openDrivers: () -> Unit) {
     var dialogue by rememberSaveable { mutableStateOf<LinuxDialog?>(null) }
     SettingsPanel(tr(R.string.text_container_runtime)) {
@@ -618,15 +621,14 @@ private fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distribution
     SettingsPanel(tr(R.string.text_graphics_driver)) {
         SettingAction(tr(R.string.text_mesa_driver_file), driverLabel
             ?: settings.panvkIcd.ifEmpty { tr(R.string.text_existing_guest_driver) }, onClick = openDrivers)
-        val ahbAvailable = !runtime.rootless && settings.mesaPackage.isEmpty() &&
-            settings.panvkIcd.isNotEmpty() && settings.display != DisplayPath.Headless
+        val ahbAvailable = !runtime.rootless && driverAhb && settings.display != DisplayPath.Headless
         if (ahbAvailable) ToggleRow(tr(R.string.text_direct_ahb_output), tr(R.string.text_enable_for_compatible_panvk_wsi_swapchains), settings.desktopAhb) {
             save(settings.copy(desktopAhb = it))
         }
         ToggleRow(tr(R.string.text_asynchronous_acquire_fences), tr(R.string.text_submit_frames_asynchronously_when_supported_by_the_driver), settings.acquireFence) {
             save(settings.copy(acquireFence = it))
         }
-        if (ahbAvailable && settings.desktopAhb) ToggleRow(tr(R.string.text_nested_dma_heap), tr(R.string.text_allow_the_nested_compositor_to_use_the_specified_allocator), settings.nestedDmaHeap) {
+        if (ahbAvailable && settings.desktopAhb && driverNestedHeap) ToggleRow(tr(R.string.text_nested_dma_heap), tr(R.string.text_allow_the_nested_compositor_to_use_the_specified_allocator), settings.nestedDmaHeap) {
             save(settings.copy(nestedDmaHeap = it))
         }
     }

@@ -191,6 +191,7 @@ struct options {
     const char *rootfs;
     const char *desktop_path;
     const char *driver_path;
+    const char *driver_package;
     const char *system_path;
     const char *guest_user;
     char home[PATH_MAX];
@@ -506,6 +507,8 @@ static void launch_guest(int container, const struct options *options, int gate,
     if (options->desktop_path) desktop_mount(root, options);
     if (options->driver_path)
         mount_session_directory(root, options->driver_path, "workspace-driver", options->app_uid, true);
+    if (options->driver_package)
+        mount_session_directory(root, options->driver_package, "workspace-driver-payload", options->app_uid, true);
     if (options->devices) {
         char devices[224];
         snprintf(devices, sizeof(devices), "%s/workspace-host", options->desktop_path);
@@ -729,7 +732,7 @@ int main(int argc, char **argv)
     long uid = strtol(argv[3], &end, 10);
     require(!*end && uid >= 10000 && uid <= 99999, "Invalid session credentials");
     int first = 4;
-    char desktop[192], driver[224], system[192];
+    char desktop[192], driver[224], driver_package[224], system[192];
     struct options options = {.uid = (uid_t)uid, .gid = (gid_t)uid, .app_uid = (uid_t)uid,
         .home = "/root", .shell = "/bin/sh"};
     bool inspect = false;
@@ -782,6 +785,12 @@ int main(int argc, char **argv)
             int length = snprintf(driver, sizeof(driver), "%s/workspace-driver", desktop);
             require(length > 0 && (size_t)length < sizeof(driver), "Invalid session driver directory");
             options.driver_path = driver;
+            if (first < argc && !strncmp(argv[first], "--driver-package=", 17)) {
+                const char *digest = argv[first++] + 17;
+                require(strlen(digest) == 64 && strspn(digest, "0123456789abcdef") == 64, "Invalid Mesa package ID");
+                snprintf(driver_package, sizeof(driver_package), "/data/data/%s/files/mesa/%s", package, digest);
+                options.driver_package = driver_package;
+            }
         } else if (first < argc && !strncmp(argv[first], "--driver=", 9)) {
             const char *digest = argv[first++] + 9;
             require(strlen(digest) == 64 && strspn(digest, "0123456789abcdef") == 64, "Invalid Mesa package ID");

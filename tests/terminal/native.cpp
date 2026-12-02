@@ -115,8 +115,24 @@ static void checkAlternateScreenResize() {
     feed(term, "\033[?1049l");
     assert(!term.history.empty());
     for (const auto &row : term.history)
-        assert(row[0].chars[0] == 'M');
+        assert(row.cells[0].chars[0] == 'M');
 
+    Java_local_workspace_terminal_TerminalBuffer_destroy(nullptr, nullptr, id);
+}
+
+static void checkScrollbackReuse() {
+    const auto id = Java_local_workspace_terminal_TerminalBuffer_create(nullptr, nullptr);
+    auto &term = *handle(id);
+    Java_local_workspace_terminal_TerminalBuffer_resizeScreen(nullptr, nullptr, id, 4, 12);
+    for (int i = 0; i < 12; ++i) feed(term, "history\r\n");
+    auto before = snapshot(term, 4);
+    auto after = snapshot(term, 3);
+    assert(before->historyIds[1] == after->historyIds[0]);
+    assert(before->rows[1] == after->rows[0]);
+
+    ++term.paletteRevision;
+    ++term.revision;
+    assert(snapshot(term, 3)->rows[0] != after->rows[0]);
     Java_local_workspace_terminal_TerminalBuffer_destroy(nullptr, nullptr, id);
 }
 
@@ -153,6 +169,7 @@ static void benchmark(Terminal &term) {
 
 int main() {
     checkAlternateScreenResize();
+    checkScrollbackReuse();
     const auto id = Java_local_workspace_terminal_TerminalBuffer_create(nullptr, nullptr);
     auto &term = *handle(id);
     runChecks(term);

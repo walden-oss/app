@@ -150,6 +150,11 @@ internal fun WorkspaceScreen(state: WorkspaceState, controller: WorkspaceControl
     val navigation = remember(stack) { WorkspaceNavigation(stack) }
     val currentRoute = navigation.current
     var desktop by remember { mutableStateOf<DesktopSession?>(null) }
+    val workbenchVisible = currentRoute == WorkspaceTab.Home && desktop == null
+    DisposableEffect(controller, workbenchVisible) {
+        controller.workbenchVisible(workbenchVisible)
+        onDispose { controller.workbenchVisible(false) }
+    }
     val homeScroll = rememberScrollState()
     val containerId = state.selected?.id
     val sessionTerminal = state.terminal?.takeIf { containerId != null && state.lastLaunch?.distributionId == containerId }

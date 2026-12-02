@@ -45,7 +45,6 @@ import local.workspace.tr
 
 internal fun readinessStatus(report: ReadinessReport?) = when {
     report == null || report.checking -> R.string.workspace_checking
-    report.authorization -> R.string.workspace_check_authorize
     report.blocked -> R.string.workspace_check_attention
     report.ready -> R.string.text_ready
     else -> R.string.workspace_check_partial
@@ -62,7 +61,7 @@ internal fun ReadinessGlyph(report: ReadinessReport?, modifier: Modifier = Modif
 
 @Composable
 internal fun ReadinessDialog(
-    state: WorkspaceState, refresh: (Boolean) -> Unit, connectShizuku: () -> Unit, close: () -> Unit,
+    state: WorkspaceState, refresh: () -> Unit, connectShizuku: () -> Unit, close: () -> Unit,
 ) {
     val container = state.selected ?: return
     val report = state.readiness?.takeIf { it.distributionId == container.id }
@@ -138,11 +137,9 @@ internal fun ReadinessDialog(
         confirmButton = {
             if (detail != null) TextButton(onClick = { opened = null }) { Text(tr(R.string.text_back)) }
             else if (!state.running) {
-                val authorization = report?.authorization == true
-                Button(onClick = { refresh(authorization) }, enabled = report?.checking != true) {
-                    if (!authorization) Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-                    Text(tr(if (authorization) R.string.workspace_check_authorize_button else R.string.workspace_check_again),
-                        if (authorization) Modifier else Modifier.padding(start = 8.dp))
+                Button(onClick = refresh, enabled = report?.checking != true) {
+                    Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                    Text(tr(R.string.workspace_check_again), Modifier.padding(start = 8.dp))
                 }
             } else TextButton(onClick = close) { Text(tr(R.string.workspace_close)) }
         },

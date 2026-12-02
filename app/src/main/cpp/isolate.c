@@ -204,6 +204,7 @@ static void confine_admin(void)
 }
 
 struct options {
+    bool probe;
     const char *rootfs;
     const char *desktop_path;
     const char *driver_path;
@@ -511,8 +512,9 @@ static void launch_guest(int container, const struct options *options, int gate,
     close(source);
     char mounted[48];
     fd_path(root, &mounted);
-    if (mount(NULL, mounted, NULL, MS_BIND | MS_REMOUNT | MS_NODEV | MS_NOSUID, NULL))
-        fail("restrict rootfs");
+    unsigned long root_flags = MS_BIND | MS_REMOUNT | MS_NODEV | MS_NOSUID;
+    if (options->probe) root_flags |= MS_RDONLY;
+    if (mount(NULL, mounted, NULL, root_flags, NULL)) fail("restrict rootfs");
     if (fchdir(root)) fail("enter mounted rootfs");
     build_device_directory(root, options->mali, options->kgsl, options->dma_heap, options->uncached_dma_heap);
     build_sys_view(root);
@@ -771,6 +773,10 @@ int main(int argc, char **argv)
         options.guest_user = name;
         first += 2;
     }
+    if (first < argc && !strcmp(argv[first], "--probe")) {
+        options.probe = true;
+        ++first;
+    }
     if (first < argc && !strncmp(argv[first], "--desktop=", 10)) {
         const char *leaf = argv[first++] + 10;
         require(!strncmp(leaf, "ww-", 3) && strlen(leaf) > 3 && strlen(leaf) <= 32 &&
@@ -864,7 +870,8 @@ int main(int argc, char **argv)
         close(root);
     }
     if (first < argc && !strcmp(argv[first], "--admin")) {
-        require(!options.desktop_path && !options.system_path, "Administrator access is limited to the maintenance shell");
+        require(!options.probe && !options.desktop_path && !options.system_path,
+                "Administrator access is limited to the maintenance shell");
         options.admin = true;
         options.uid = 0;
         options.gid = 0;

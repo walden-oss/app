@@ -35,6 +35,7 @@ internal data class SessionRequest(
     val account: GuestAccount? = null,
     val redirectPrivilegedPorts: Boolean = false,
     val chrootDevices: ChrootDevices = ChrootDevices(),
+    val probeStorage: File? = null,
 )
 
 internal interface GuestEngine {
@@ -119,6 +120,7 @@ internal class ChrootEngine(private val context: Context) : GuestEngine {
         val arguments = buildList {
             linked?.let { addAll(listOf("--rootfs", it.path, it.user)) }
             account?.let { addAll(listOf("--user", it.username)) }
+            if (request.probeStorage != null) add("--probe")
             request.desktop?.let {
                 add("--desktop=${it.storage.name}")
                 if (it.useAhb) add("--ahb")
@@ -182,8 +184,9 @@ internal class RootlessEngine(
             "\\Linux\\walden\\6.17.0\\#1\\${checkNotNull(architecture).nameOnLinux}\\localdomain\\-1\\"
         check(Files.isDirectory(request.rootfs.toPath(), NOFOLLOW_LINKS))
         val rootfs = request.rootfs.canonicalFile
-        val storage = checkNotNull(rootfs.parentFile)
-        val links = File(rootfs, if (request.distribution.legacyLinks) ".l2s" else ".walden-l2s")
+        val probeStorage = request.probeStorage
+        val storage = probeStorage ?: checkNotNull(rootfs.parentFile)
+        val links = File(probeStorage ?: rootfs, if (request.distribution.legacyLinks) ".l2s" else ".walden-l2s")
         if (upstream) check(links.mkdir() || Files.isDirectory(links.toPath(), NOFOLLOW_LINKS))
         val arguments = buildList {
             if (interactive) addAll(listOf(File(bin, "libwalden_pty.so").path, "--framed"))
@@ -205,7 +208,12 @@ internal class RootlessEngine(
             else arguments += listOf("--mount", target, source.path)
         }
         if (upstream) {
-            prepareRuntimeDirectories(rootfs, emulatorSource != null)
+            if (probeStorage == null) prepareRuntimeDirectories(rootfs, emulatorSource != null)
+            else {
+                prepareRuntimeDirectories(probeStorage, emulatorSource != null)
+                mount("/dev", File(probeStorage, "dev"))
+                if (emulatorSource != null) mount("/run/walden", File(probeStorage, "run/walden"))
+            }
             mount("/proc", File("/proc"))
             mount("/dev/fd", File("/proc/self/fd"))
             mount("/proc/cpuinfo", File("/proc/cpuinfo"))
@@ -223,7 +231,7 @@ internal class RootlessEngine(
         val sharedMemory = shm.takeIf { it.mkdir() || Files.isDirectory(it.toPath(), NOFOLLOW_LINKS) }
         if (sharedMemory != null) Os.chmod(sharedMemory.path, 0x3ff)
         sharedMemory?.let { mount("/dev/shm", it) }
-        for ((target, file) in mountTable(rootfs, sharedMemory)) mount(target, file)
+        for ((target, file) in mountTable(rootfs, storage, sharedMemory)) mount(target, file)
         request.procSnapshot?.listFiles()?.filter(File::isFile)?.forEach { file ->
             mount("/proc/${file.name}", file)
         }
@@ -246,7 +254,7 @@ internal class RootlessEngine(
         mountDevice("/dev/kgsl-3d0", request.desktop?.wantsKgsl == true)
         if (!upstream) arguments += "--"
         val guest = request.systemBus?.wrap(request.command) ?: request.command
-        val emulator = emulatorSource?.let(qemu::forSession)
+        val emulator = emulatorSource?.let { qemu.forSession(it, probeStorage ?: context.cacheDir) }
         if (emulator != null) arguments += "--qemu=${emulator.path}"
         val guestCommand = if (upstream) {
             val wrapper = "/run/walden/proot-exec"
@@ -305,8 +313,7 @@ internal class RootlessEngine(
 
     private data class GuestMount(val source: String, val target: String, val type: String, val backing: File)
 
-    private fun mountTable(rootfs: File, sharedMemory: File?): List<Pair<String, File>> {
-        val storage = checkNotNull(rootfs.parentFile)
+    private fun mountTable(rootfs: File, storage: File, sharedMemory: File?): List<Pair<String, File>> {
         val mounts = listOfNotNull(
             GuestMount("walden-rootfs", "/", "walden-rootless", rootfs),
             GuestMount("proc", "/proc", "proc", File("/proc")),

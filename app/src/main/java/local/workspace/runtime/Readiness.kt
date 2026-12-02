@@ -24,7 +24,7 @@ internal data class ReadinessReport(
     val checks: List<ReadinessCheck> = emptyList(),
     val detail: String? = null,
     val checking: Boolean = false,
-    val authorization: Boolean = false,
+    val detectedRelease: GuestRelease? = null,
     val releaseVersion: String? = null,
 ) {
     val blocked get() = detail != null || checks.any { it.required && it.passed == false }
@@ -38,6 +38,10 @@ internal data class LaunchReadiness(
     val startedAt: Long,
     val checks: List<ReadinessCheck> = emptyList(),
 )
+
+internal fun chrootCheck(passed: Boolean?, evidence: String? = null) =
+    ReadinessCheck("chroot", tr(R.string.workspace_check_chroot), passed,
+        tr(R.string.workspace_check_chroot_detail), required = true, evidence = evidence)
 
 internal const val systemBusCheckKey = "system-bus"
 
@@ -92,19 +96,22 @@ internal class GuestReadiness(private val cache: File) {
             listOf("action:" + action.id, action.command.argv.first(), action.command.workingDirectory,
                 (action.requiredFiles + listOfNotNull(config)).distinct().joinToString("\n"))
         }
-        val log = File.createTempFile("readiness-", ".log", cache)
-        val process = try {
-            engine.start(request.copy(command = listOf("/bin/sh", "-c", probe, "workspace-probe") + paths))
-                .redirectOutput(log).start()
-        } catch (error: Exception) {
-            log.delete()
-            throw error
-        }
+        val directory = java.nio.file.Files.createTempDirectory(cache.toPath(), "readiness-").toFile()
+        val log = File(directory, "probe.log")
+        var process: Process? = null
         try {
-            val finished = process.waitFor(if (mode == RuntimeMode.Chroot) 20 else 8, TimeUnit.SECONDS)
+            val child = engine.start(request.copy(
+                command = listOf("/bin/sh", "-c", probe, "workspace-probe") + paths,
+                probeStorage = directory,
+            )).redirectOutput(log).start()
+            process = child
+            val finished = child.waitFor(if (mode == RuntimeMode.Chroot) 20 else 8, TimeUnit.SECONDS)
             var bus: GuestEvent? = null
-            val output = GuestOutput(log.inputStream()) { if (it.notice.isBusStatus) bus = it }
-                .use { it.readNBytes(32 * 1024) }.decodeToString()
+            var enteredChroot = false
+            val output = GuestOutput(log.inputStream()) {
+                if (it.notice.isBusStatus) bus = it
+                if (it.notice == GuestNotice.CHROOT_READY) enteredChroot = true
+            }.use { it.readNBytes(32 * 1024) }.decodeToString()
             val results = output.lineSequence().mapNotNull { line ->
                 val parts = line.trimEnd('\r').split('\t', limit = 4)
                 if (parts.size >= 3 && parts[0] == "WS_PROBE" && parts[2] in setOf("ok", "fail")) {
@@ -114,9 +121,9 @@ internal class GuestReadiness(private val cache: File) {
             }.toMap()
             val detail = when {
                 !finished -> tr(R.string.workspace_check_timeout)
-                process.exitValue() != 0 || results["shell"]?.first != true ->
-                    output.lines().lastOrNull { it.isNotBlank() && !it.startsWith("WS_PROBE") }?.take(500)
-                        ?: tr(R.string.text_session_exited_with_status_1_see_log, process.exitValue())
+                child.exitValue() != 0 || results["shell"]?.first != true ->
+                    output.lineSequence().lastOrNull { it.isNotBlank() && !it.startsWith("WS_") }?.take(500)
+                        ?: tr(R.string.text_session_exited_with_status_1_see_log, child.exitValue())
                 checks.any { it.required && it.key !in results } ->
                     tr(R.string.workspace_check_incomplete)
                 else -> null
@@ -124,16 +131,28 @@ internal class GuestReadiness(private val cache: File) {
             val completed = checks.map { check ->
                 results[check.key]?.let { (passed, evidence) -> check.copy(passed = passed, evidence = evidence) } ?: check
             }
-            val version = if (finished && process.exitValue() == 0) output.lineSequence().firstNotNullOfOrNull {
+            val version = if (finished && child.exitValue() == 0) output.lineSequence().firstNotNullOfOrNull {
                 it.trimEnd('\r').takeIf { line -> line.startsWith("WS_RELEASE\t") }
                     ?.substringAfter('\t')?.let(GuestRelease::exactVersion)
             } else null
-            return ReadinessReport(id, mode, completed +
-                listOfNotNull(request.systemBus?.let { systemBusCheck(bus) }), detail, releaseVersion = version)
+            val release = if (finished && child.exitValue() == 0) {
+                output.replace("\r\n", "\n")
+                    .substringAfter("WS_OS_RELEASE_BEGIN\n", "")
+                    .substringBefore("\nWS_OS_RELEASE_END")
+                    .let(GuestRelease::parse)
+            } else null
+            val runtimeChecks = listOfNotNull(
+                if (mode == RuntimeMode.Chroot) chrootCheck(enteredChroot, detail.takeUnless { enteredChroot }) else null,
+                request.systemBus?.let { systemBusCheck(bus) },
+            )
+            return ReadinessReport(id, mode, runtimeChecks + completed, detail,
+                detectedRelease = release, releaseVersion = version)
         } finally {
-            runCatching { process.outputStream.close() }
-            if (process.isAlive) process.destroyForcibly()
-            log.delete()
+            process?.let {
+                runCatching { it.outputStream.close() }
+                if (it.isAlive) it.destroyForcibly()
+            }
+            directory.deleteRecursively()
         }
     }
 
@@ -167,6 +186,14 @@ internal class GuestReadiness(private val cache: File) {
             while [ "${'$'}#" -ge 4 ]; do
                 report "${'$'}1" action "${'$'}2" "${'$'}3" "${'$'}4"
                 shift 4
+            done
+            for release_file in /etc/os-release /usr/lib/os-release; do
+                if [ -r "${'$'}release_file" ]; then
+                    printf 'WS_OS_RELEASE_BEGIN\n'
+                    head -c 8192 "${'$'}release_file"
+                    printf '\nWS_OS_RELEASE_END\n'
+                    break
+                fi
             done
             if command -v lsb_release >/dev/null 2>&1; then
                 if command -v timeout >/dev/null 2>&1; then set -- timeout 2 lsb_release

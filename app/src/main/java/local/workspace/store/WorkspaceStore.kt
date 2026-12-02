@@ -337,13 +337,14 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
     }
 
     @Synchronized
-    fun saveReportedVersion(distribution: Distribution, version: String): GuestRelease? {
-        val release = distribution.release ?: return null
-        if (version == release.reportedVersion) return release
+    fun saveReadinessRelease(distribution: Distribution, detected: GuestRelease?, version: String?): GuestRelease? {
+        val release = detected ?: distribution.release ?: return null
+        val updated = release.copy(reportedVersion = version ?: release.reportedVersion
+            ?: distribution.release?.takeIf { it.id == release.id && it.version == release.version }?.reportedVersion)
+        if (updated == distribution.release) return updated
         val file = metadata(distribution.id)
         val data = file.readOrNull()?.let(::JSONObject) ?: return null
         if (data.optString("storageId", distribution.id) != distribution.storageId) return null
-        val updated = release.copy(reportedVersion = version)
         file.write(data.put("detectedRelease", updated.encode()).toString())
         return updated
     }
@@ -567,18 +568,18 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
     }
 
     @Synchronized
-    fun sessionAccount(distribution: Distribution, username: String): GuestAccount? {
+    fun sessionAccount(distribution: Distribution, username: String, prepare: Boolean = true): GuestAccount? {
         if (distribution.external != null) return null
         if (distribution.guestUsername.isEmpty()) return null
         val name = username.ifEmpty { distribution.guestUsername }
         val root = rootfs(distribution).toPath()
         val temporary = root.resolve("tmp")
-        if (Files.isDirectory(temporary, NOFOLLOW_LINKS) && Os.lstat(temporary.toString()).st_mode and 0xfff != 0x3ff)
+        if (prepare && Files.isDirectory(temporary, NOFOLLOW_LINKS) && Os.lstat(temporary.toString()).st_mode and 0xfff != 0x3ff)
             Os.chmod(temporary.toString(), 0x3ff)
-        return guestAccount(root, name)
+        return guestAccount(root, name, prepare)
     }
 
-    private fun guestAccount(root: Path, username: String): GuestAccount {
+    private fun guestAccount(root: Path, username: String, prepare: Boolean = true): GuestAccount {
         require(validGuestUsername(username)) { tr(R.string.guest_username_invalid) }
         val directory = root.resolve("etc")
         require(Files.isDirectory(directory, NOFOLLOW_LINKS)) { tr(R.string.guest_account_database) }
@@ -608,6 +609,7 @@ internal class WorkspaceStore(files: File, private val nativeDirectory: File,
         require(byUid.isEmpty() || owned != null) { tr(R.string.guest_account_uid_taken, uid) }
         val previousName = managed?.first()
         val home = managed?.get(5)?.takeUnless { it == "/root" } ?: "/home/$username"
+        if (!prepare) return GuestAccount(username, uid, uid, home)
         val homePath = root.resolve(home.drop(1))
         val createHome = !Files.exists(homePath, NOFOLLOW_LINKS)
         safeParents(root, homePath)

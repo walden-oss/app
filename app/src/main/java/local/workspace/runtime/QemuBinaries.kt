@@ -32,8 +32,8 @@ internal class QemuBinaries(private val context: Context) {
         executable(guest)?.let { preferences.getString(guest.name, null)?.let { release -> guest to release } }
     }.toMap())
 
-    fun forSession(source: File): File {
-        val copy = File.createTempFile("qemu-session-", "", context.cacheDir)
+    fun forSession(source: File, directory: File): File {
+        val copy = File.createTempFile("qemu-session-", "", directory)
         try {
             Files.copy(source.toPath(), copy.toPath(), REPLACE_EXISTING)
             Os.chmod(copy.path, 0b101000000)

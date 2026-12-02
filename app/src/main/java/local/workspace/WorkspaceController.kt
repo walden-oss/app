@@ -47,6 +47,7 @@ import local.workspace.runtime.QemuState
 import local.workspace.runtime.RootlessEngine
 import local.workspace.runtime.SessionHandle
 import local.workspace.runtime.SessionRequest
+import local.workspace.runtime.chrootCheck
 import local.workspace.runtime.isBusStatus
 import local.workspace.runtime.systemBusCheck
 import local.workspace.store.WorkspaceStore
@@ -68,6 +69,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
@@ -149,8 +151,29 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val engines = listOf(chroot, proot, experimental).associateBy { it.mode }
     private val installer = PresetInstaller(context)
     private val guestReadiness = GuestReadiness(context.cacheDir)
+    private val workbenchVisible = MutableStateFlow(false)
     private var readinessJob: Job? = null
     private var readinessRequest = 0L
+    private var checkingTarget: ReadinessTarget? = null
+
+    private data class ReadinessTarget(
+        val containerId: String,
+        val storageId: String,
+        val settingsRevision: Int,
+        val shizukuAuthorized: Boolean,
+        val prootSource: PRootSource,
+        val prootVersion: String?,
+        val emulatorVersion: String?,
+    )
+
+    private fun WorkspaceState.readinessTarget() = selected?.takeUnless { running || importing }?.let { distribution ->
+        ReadinessTarget(distribution.id, distribution.storageId, settingsRevision, shizukuAuthorized,
+            prootBinaries.selected, prootBinaries.installed[prootBinaries.selected], qemu.installed[distribution.architecture])
+    }
+
+    fun workbenchVisible(visible: Boolean) {
+        workbenchVisible.value = visible
+    }
     val guestPresets by lazy {
         runCatching { context.assets.open("presets/index.json").bufferedReader().use { GuestPreset.index(it.readText()) } }
     }
@@ -170,7 +193,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             usb.foreground(value)
         }
     private var session: Job? = null
-    private var detection: Job? = null
     private var rootfsDownload: Job? = null
 
     fun refreshPRootBinaries() = updatePRootBinaries { prootBinaries.latest() }
@@ -193,7 +215,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         scope.launch {
             val result = runCatching { withContext(Dispatchers.IO) { qemu.import(architecture, uri) } }
             state.update { it.copy(qemu = qemu.state().copy(error = result.exceptionOrNull()?.localizedMessage)) }
-            if (result.isSuccess) refreshReadiness()
         }
     }
 
@@ -208,8 +229,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 error = result.exceptionOrNull()?.localizedMessage,
             )
             state.update { it.copy(prootBinaries = current) }
-            if (current.selected != previous.selected ||
-                current.installed[current.selected] != previous.installed[previous.selected]) refreshReadiness()
         }
     }
 
@@ -424,23 +443,18 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 probeSettings = store.probeSettings(defaults), prootBinaries = prootBinaries.state(), qemu = qemu.state(),
                 rootfs = RootfsState(install = checkpoint?.plan, installStep = checkpoint?.step,
                     installFailed = checkpoint?.failed == true, installError = checkpoint?.error))
-            if (selected?.release == null) detectRootfs()
             scope.launch(Dispatchers.IO) { runCatching { store.purgeRemoved() }.onFailure { message(it.localizedMessage) } }
         }.onFailure { message(it.localizedMessage) }
         scope.launch {
-            state.distinctUntilChanged { before, after ->
-                before.selected?.id == after.selected?.id &&
-                    before.settingsRevision == after.settingsRevision &&
-                    before.running == after.running &&
-                    before.importing == after.importing &&
-                    before.shizukuAuthorized == after.shizukuAuthorized
-            }.collect { current ->
-                if (current.selected == null || current.running || current.importing) {
+            combine(state, workbenchVisible) { current, visible ->
+                if (visible) current.readinessTarget() else null
+            }.distinctUntilChanged().collect { target ->
+                if (target != null) refreshReadiness()
+                else if (readinessJob?.isActive == true) {
                     readinessRequest++
                     readinessJob?.cancel()
-                    if (current.readiness?.checking == true)
-                        state.update { it.copy(readiness = it.readiness?.takeUnless(ReadinessReport::checking)) }
-                } else refreshReadiness()
+                    state.update { it.copy(readiness = it.readiness?.takeUnless(ReadinessReport::checking)) }
+                }
             }
         }
     }
@@ -449,27 +463,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         runCatching { store.settings(distribution).also { store.select(distribution) } }
             .onSuccess { settings -> state.update { it.copy(selected = distribution, settings = settings) } }
             .onFailure { message(it.localizedMessage) }
-        if (distribution.release == null) detectRootfs()
     }
     fun shizuku() = access.connect()
-
-    fun detectRootfs(target: Distribution? = state.value.selected) {
-        val distribution = target ?: return
-        val external = distribution.external ?: return
-        detection?.cancel()
-        detection = scope.launch {
-            val updated = runCatching {
-                runInterruptible(Dispatchers.IO) {
-                    val inspected = chroot.inspect(external.path, external.user)
-                    if (inspected == external) distribution else store.attach(distribution.name, inspected)
-                }
-            }.getOrNull() ?: return@launch
-            state.update { current ->
-                current.copy(distributions = current.distributions.map { if (it.id == updated.id) updated else it },
-                    selected = if (current.selected?.id == updated.id) updated else current.selected)
-            }
-        }
-    }
 
     fun detectDriverDevice() {
         if (state.value.drivers.device != null) return
@@ -762,7 +757,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         state.update { it.copy(importing = true) }
         scope.launch {
             try {
-                detection?.cancelAndJoin()
                 readinessJob?.cancelAndJoin()
                 runInterruptible(Dispatchers.IO) { store.remove(distribution) }
                 message(tr(if (distribution.external == null) R.string.container_deleted else R.string.container_unlinked,
@@ -881,7 +875,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
-    private fun launcherCheck(distribution: Distribution, mode: RuntimeMode): ReadinessCheck {
+    private fun launcherCheck(distribution: Distribution, mode: RuntimeMode, passed: Boolean? = true): ReadinessCheck {
         val architecture = distribution.architecture?.takeIf { it.emulator != null }
         val binary = prootBinaries.state().takeIf { mode == RuntimeMode.PRoot }
         val source = binary?.let { if (architecture == null) it.selected else PRootSource.Builtin }
@@ -891,7 +885,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             if (source != null) add(tr(source.title))
             if (architecture != null) add(tr(R.string.workspace_check_launcher_emulation, architecture.nameOnLinux))
         }.joinToString("\n")
-        return ReadinessCheck("launcher", tr(R.string.workspace_check_launcher), true, description,
+        return ReadinessCheck("launcher", tr(R.string.workspace_check_launcher), passed, description,
             badge = version?.let { "$it@${mode.label}" } ?: mode.label)
     }
 
@@ -911,30 +905,28 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private fun createSystemBus(distribution: Distribution) =
         SystemBusBridge(context, distribution.external?.uid ?: android.os.Process.myUid(), access::radioSnapshot)
 
-    fun refreshReadiness(authorize: Boolean = false) {
+    fun refreshReadiness() {
         val current = state.value
+        val target = current.readinessTarget() ?: return
         val distribution = current.selected ?: return
-        if (current.running || current.importing) return
+        if (readinessJob?.isActive == true && checkingTarget == target) return
+        checkingTarget = target
         val configured = distribution.runtime(current.settings.runtime)
         val mode = if (configured == RuntimeMode.Auto) {
             if (rootConfirmed) RuntimeMode.Chroot else RuntimeMode.PRoot
         } else configured
         val requestId = ++readinessRequest
         readinessJob?.cancel()
-        val launcher = launcherCheck(distribution, mode)
+        val launcher = launcherCheck(distribution, mode, passed = null)
         val actions = distribution.configuration.launch.orderedActions
-        val pending = ReadinessReport(distribution.id, mode,
-            checks = listOf(launcher) + guestReadiness.checks(actions), checking = true)
-        if (mode == RuntimeMode.Chroot && !rootConfirmed && !authorize) {
-            state.update { it.copy(readiness = pending.copy(checking = false, authorization = true)) }
-            return
-        }
+        val pending = ReadinessReport(distribution.id, mode, checks = listOfNotNull(launcher,
+            chrootCheck(null).takeIf { mode == RuntimeMode.Chroot }) + guestReadiness.checks(actions), checking = true)
         state.update { it.copy(readiness = pending) }
         readinessJob = scope.launch {
             val result = try {
                 runInterruptible(Dispatchers.IO) {
                     val settings = current.settings
-                    val account = store.sessionAccount(distribution, settings.guestUsername)
+                    val account = store.sessionAccount(distribution, settings.guestUsername, prepare = false)
                     val devices = settings.devices
                     val bridge = if (devices.status) runCatching { createSystemBus(distribution) } else null
                     val sample = if (mode.rootless && devices.syncStats)
@@ -951,20 +943,23 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                                 }) else null,
                             cpuCheck(mode, devices.syncStats, sample),
                         )
-                        result.copy(checks = listOf(launcher) + result.checks + extras)
+                        result.copy(checks = listOf(launcher.copy(passed = true)) + result.checks + extras)
                     }
                 }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                pending.copy(checking = false, detail = error.localizedMessage ?: tr(R.string.text_launch_failed))
+                val failure = error.localizedMessage ?: tr(R.string.text_launch_failed)
+                pending.copy(checking = false, detail = failure, checks = pending.checks.map { check ->
+                    if (check.key == "launcher") check.copy(passed = false, evidence = failure) else check
+                })
             }
-            val release = result.releaseVersion?.let { version ->
-                withContext(Dispatchers.IO) { runCatching { store.saveReportedVersion(distribution, version) }.getOrNull() }
-            }
-            // StateFlow can retain an earlier, equal pending report when a check is restarted.
-            if (readinessRequest != requestId || state.value.selected?.id != distribution.id) return@launch
-            if (mode == RuntimeMode.Chroot) rootConfirmed = result.checks.any { it.key == "shell" && it.passed == true }
+            if (readinessRequest != requestId || state.value.readinessTarget() != target) return@launch
+            val release = if (result.detectedRelease != null || result.releaseVersion != null) withContext(Dispatchers.IO) {
+                runCatching { store.saveReadinessRelease(distribution, result.detectedRelease, result.releaseVersion) }.getOrNull()
+            } else null
+            if (readinessRequest != requestId || state.value.readinessTarget() != target) return@launch
+            result.checks.firstOrNull { it.key == "chroot" }?.passed?.let { rootConfirmed = it }
             state.update { value ->
                 if (value.selected?.id != distribution.id) value
                 else value.copy(readiness = result, selected = release?.let { value.selected.copy(release = it) } ?: value.selected,

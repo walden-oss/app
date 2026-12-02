@@ -151,9 +151,6 @@ internal fun DriverSettings(state: WorkspaceState, controller: WorkspaceControll
     LaunchedEffect(source, ready) {
         if (source != null && catalog == null && ready) controller.refreshDrivers(source)
     }
-    LaunchedEffect(distribution?.id, detected) {
-        if (distribution != null && detected == null) controller.detectRootfs(distribution)
-    }
 
     SettingsPanel(tr(R.string.text_graphics_driver)) {
         val cached = drivers.installed.filter { item ->

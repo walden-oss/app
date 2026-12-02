@@ -85,7 +85,6 @@
     <string name="workspace_install_unpack">Unpacking rootfs</string>
     <string name="workspace_install_publish">Registering container</string>
     <string name="workspace_checking">Checking guest</string>
-    <string name="workspace_check_authorize">Chroot authorization required</string>
     <string name="workspace_check_attention">Check guest compatibility</string>
     <string name="workspace_check_details">Readiness details</string>
     <string name="workspace_check_again">Check again</string>
@@ -114,7 +113,6 @@
     <string name="workspace_install_pause">Pause</string>
     <string name="workspace_install_resume">Resume</string>
     <string name="workspace_install_discard">Discard</string>
-    <string name="workspace_check_authorize_button">Authorize chroot</string>
     <string name="workspace_check_last_launch">Last desktop launch</string>
     <string name="container_actions">Container actions</string>
     <string name="container_delete">Delete container</string>
@@ -315,4 +313,6 @@
     <string name="graphics_pace_vulkan_detail">Use FIFO presentation to reduce frames rendered ahead of the display.</string>
     <string name="graphics_faster_shm">Vectorized shared-memory copies</string>
     <string name="graphics_faster_shm_detail">Use CPU vector instructions for color conversion and copies on supported architectures.</string>
+    <string name="workspace_check_chroot">Chroot isolation</string>
+    <string name="workspace_check_chroot_detail">Waits for the system root manager and verifies that the launcher entered the isolated guest.</string>
 </resources>

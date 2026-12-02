@@ -84,7 +84,6 @@
     <string name="workspace_install_unpack">解包 rootfs</string>
     <string name="workspace_install_publish">注册容器</string>
     <string name="workspace_checking">正在检查客户端</string>
-    <string name="workspace_check_authorize">需要 Chroot 授权</string>
     <string name="workspace_check_attention">客户端兼容性需要检查</string>
     <string name="workspace_check_details">就绪详情</string>
     <string name="workspace_check_again">重新检查</string>
@@ -113,7 +112,6 @@
     <string name="workspace_install_pause">暂停</string>
     <string name="workspace_install_resume">继续</string>
     <string name="workspace_install_discard">丢弃</string>
-    <string name="workspace_check_authorize_button">授权 chroot</string>
     <string name="workspace_check_last_launch">上次桌面启动</string>
     <string name="container_actions">容器操作</string>
     <string name="container_delete">删除容器</string>
@@ -314,4 +312,6 @@
     <string name="graphics_pace_vulkan_detail">优先使用 FIFO 呈现，减少超前渲染的帧。</string>
     <string name="graphics_faster_shm">共享内存向量化拷贝</string>
     <string name="graphics_faster_shm_detail">在支持的架构上使用 CPU 向量指令转换颜色与复制像素。</string>
+    <string name="workspace_check_chroot">Chroot 隔离</string>
+    <string name="workspace_check_chroot_detail">通过系统 root 管理器授权，并确认启动器已进入隔离环境。</string>
 </resources>

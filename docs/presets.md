@@ -4,8 +4,9 @@ Open a container’s settings, select **Linux session**, then open
 **Container configuration**. The Launch tab previews the workspace buttons.
 Use **+ → App launcher** to add the application picker to this container.
 **Custom command** opens the terminal or Wayland command editor. Tap an
-action to rename it, open its menu to make it primary, or drag to reorder. The two shell buttons can
-be enabled independently. A saved action is used the next time it starts.
+action to rename it, open its menu to make it primary, or drag to reorder.
+The two shell buttons can be enabled independently. A saved action is used
+the next time it starts.
 
 Managed containers can also have an installation recipe. It runs during
 creation or reset. You can edit the recipe and launch actions separately.
@@ -65,9 +66,10 @@ The `terminal` and `wayland` kinds take command fields. A Wayland action can
 request a session bus with `dbusSession`, which defaults to `true`.
 `requiresFiles` lists paths for the readiness check.
 
-A `launcher` action opens the native application picker. Choose its ID
-when authoring a manifest. The container editor generates one automatically.
-This example can go directly in `launch.actions`.
+A `launcher` action opens the native application picker. The container
+editor generates its ID automatically. For a local configuration bundle,
+choose an ID and add the entry to `launch.actions`. As of Walden 0.6.0,
+the community catalog's v2 validator accepts only terminal and Wayland actions.
 
 ```json
 { "id": "my-apps", "label": "Applications", "kind": "launcher" }

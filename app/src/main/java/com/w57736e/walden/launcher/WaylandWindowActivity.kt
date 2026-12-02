@@ -1,0 +1,113 @@
+package com.w57736e.walden.launcher
+
+import android.app.ActivityManager
+import android.content.ComponentName
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.Bundle
+import android.os.IBinder
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import com.w57736e.walden.WorkspaceApplication
+import com.w57736e.walden.input.FocusedWorkspaceKeyboard
+import com.w57736e.walden.input.HardwareInputRouter
+import com.w57736e.walden.ui.WorkspaceTheme
+
+class WaylandWindowActivity : ComponentActivity() {
+    private val keyboard = HardwareInputRouter()
+    private lateinit var request: WindowRequest
+    private var requestedWindow = 0
+    private var bound = false
+    private var session by mutableStateOf<AppWindowSession?>(null)
+    private val windowId get() = requestedWindow.takeIf { it > 0 } ?: session?.firstId ?: 0
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val service = (binder as WaylandWindowService.Connection).service
+            session = service.open(request, requestedWindow)
+            if (session == null) finishAndRemoveTask()
+        }
+        override fun onServiceDisconnected(name: ComponentName) { finishAndRemoveTask() }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        request = WindowRequest.from(intent) ?: run { finishAndRemoveTask(); return }
+        requestedWindow = intent.data?.lastPathSegment?.toIntOrNull() ?: 0
+        val service = Intent(this, WaylandWindowService::class.java)
+        startForegroundService(service)
+        bound = bindService(service, connection, BIND_AUTO_CREATE)
+        val workspace = (application as WorkspaceApplication).workspace.state.value
+        setContent {
+            WorkspaceTheme(workspace.appearance, workspace.fonts) {
+                val active = session
+                val guest = active?.guest
+                val id = windowId
+                val top = active?.windows?.get(id)
+                val closed = active?.ended == true || (active != null && id > 0 && top == null)
+                LaunchedEffect(closed) { if (closed) finishAndRemoveTask() }
+                LaunchedEffect(active, id) { if (id > 0) active?.focus(id, hasWindowFocus()) }
+                LaunchedEffect(guest, top?.title, top?.appId) {
+                    if (guest != null) {
+                        val label = top?.title?.takeIf(String::isNotBlank) ?: guest.app.entry.name
+                        title = label
+                        @Suppress("DEPRECATION")
+                        setTaskDescription(ActivityManager.TaskDescription(label, guest.app.icon))
+                    }
+                }
+                val layers = if (active != null && top != null) active.children(id) else emptyList()
+                BackHandler {
+                    val target = layers.lastOrNull { it.popup }?.id ?: id
+                    if (active == null) finishAndRemoveTask() else active.closeWindow(target)
+                }
+                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
+                    if (active != null && top != null && guest != null) AndroidView(
+                        factory = { WindowLayers(it, active, guest.desktop.settings, keyboard, id) },
+                        update = { it.show(layers) }, modifier = Modifier.fillMaxSize())
+                    else if (!closed) CircularProgressIndicator()
+                }
+            }
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = keyboard.dispatch(event) || super.dispatchKeyEvent(event)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) keyboard.clearPressed()
+        FocusedWorkspaceKeyboard.focus(keyboard, hasFocus)
+        if (windowId > 0) session?.focus(windowId, hasFocus)
+    }
+
+    override fun onDestroy() {
+        session?.focus(windowId, false)
+        if (isFinishing) session?.closeWindow(windowId)
+        if (bound) unbindService(connection)
+        super.onDestroy()
+    }
+}
+
+private fun AppWindowSession.children(id: Int) = buildList {
+    fun append(parent: Int) {
+        for (window in windows.values.sortedBy { it.id }) if (window.parent == parent) {
+            add(window)
+            append(window.id)
+        }
+    }
+    append(id)
+}

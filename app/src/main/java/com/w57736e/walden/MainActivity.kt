@@ -23,7 +23,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        controller = WorkspaceController(this)
+        controller = (application as WorkspaceApplication).workspace
         enableEdgeToEdge()
         setContent {
             val state by controller.state.collectAsState()
@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        controller.close()
+        if (isFinishing) controller.stop()
         super.onDestroy()
     }
 }

@@ -27,6 +27,7 @@ internal abstract class WaylandInputView(context: Context, settings: Settings, t
     private val movePixels: (Float, Float) -> Unit = { _, _ -> },
 ) : SurfaceView(context) {
     protected abstract val host: DesktopSurface
+    protected open val keyboardWindowId get() = windowId
     protected open val inputSize get() = width to height
     private val options = settings.desktop
 
@@ -35,8 +36,9 @@ internal abstract class WaylandInputView(context: Context, settings: Settings, t
         event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
     }
 
-    private fun event(type: Int, action: Int, code: Int, x: Double, y: Double) = host.event(type, action, code, x, y, windowId)
-    private fun edit(bytes: ByteArray, preedit: Boolean) = host.editText(bytes, preedit, windowId)
+    private fun event(type: Int, action: Int, code: Int, x: Double, y: Double) = host.event(type, action, code, x, y,
+        if (type == DesktopSurface.KEY) keyboardWindowId else windowId)
+    private fun edit(bytes: ByteArray, preedit: Boolean) = host.editText(bytes, preedit, keyboardWindowId)
 
     private var panning = false
     private var panX = 0f

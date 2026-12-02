@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.annotation.StringRes
 
 class WorkspaceApplication : Application() {
+    internal val workspace by lazy { WorkspaceController(this) }
+
     override fun onCreate() {
         super.onCreate()
         appContext = this

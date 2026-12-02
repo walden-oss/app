@@ -456,4 +456,8 @@
     <string name="text_android_keycode">Android keycode %1$d</string>
     <string name="launcher_kind">Applications</string>
     <string name="launcher_action_id">Action ID</string>
+    <string name="launcher_container_busy">This container is in use</string>
+    <string name="launcher_app_missing">This application or launcher action is no longer available</string>
+    <string name="launcher_no_window">The application exited before opening a window</string>
+    <string name="launcher_notification">Linux applications are running</string>
 </resources>

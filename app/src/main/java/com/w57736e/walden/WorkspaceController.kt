@@ -89,6 +89,8 @@ import org.json.JSONObject
 import com.w57736e.walden.launcher.CatalogFiles
 import com.w57736e.walden.launcher.LauncherApp
 import com.w57736e.walden.launcher.scanDesktopApps
+import com.w57736e.walden.model.DisplayPath
+import com.w57736e.walden.launcher.AppGuest
 import java.io.Closeable
 import java.io.File
 
@@ -207,11 +209,25 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         state.update { it.copy(shizuku = value, shizukuAuthorized = authorized) }
     }
     val usb = UsbAccess(context)
-    private val sessionRunner = GuestSessionRunner(scope, context.cacheDir, engines, store::rootfs,
+    private fun runner(scope: CoroutineScope, transcript: SessionTranscript) = GuestSessionRunner(scope, context.cacheDir, engines, store::rootfs,
         { distribution, username -> store.sessionAccount(distribution, username) },
         ::createSystemBus, access::procSnapshot, { distribution, mode ->
             launcherCheck(distribution, mode)
         }, ::cpuCheck, transcript)
+    private val sessionRunner = runner(scope, transcript)
+    private val appContainers = mutableMapOf<String, Int>()
+
+    fun reserveApp(containerId: String) {
+        check(!state.value.importing && !state.value.drivers.removing &&
+            state.value.rootfs.install?.targetId != containerId) { tr(R.string.launcher_container_busy) }
+        appContainers[containerId] = appContainers.getOrDefault(containerId, 0) + 1
+    }
+
+    fun releaseApp(containerId: String) {
+        val count = appContainers[containerId] ?: return
+        if (count == 1) appContainers.remove(containerId) else appContainers[containerId] = count - 1
+    }
+
     private var rootConfirmed: Boolean
         get() = sessionRunner.rootConfirmed
         set(value) { sessionRunner.rootConfirmed = value }
@@ -221,7 +237,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     val driverLibrary = DriverLibrary(context, scope, depot, store.preferences,
         readState = { state.value.drivers },
         updateState = { change -> state.update { it.copy(drivers = change(it.drivers)) } },
-        canRemove = { !state.value.running && !state.value.importing },
+        canRemove = { !state.value.running && !state.value.importing && appContainers.isEmpty() },
         settingsChanged = ::reloadSettings, message = ::message)
     @Volatile var mediaForeground = false
         set(value) {
@@ -688,6 +704,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     }
 
     fun deleteContainer(distribution: Distribution) {
+        if (distribution.id in appContainers) return message(tr(R.string.launcher_container_busy))
         if (!canStartRootfsWork() || state.value.rootfs.install?.targetId == distribution.id) return
         state.update { it.copy(importing = true) }
         scope.launch {
@@ -715,6 +732,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     }
 
     fun resetContainer(distribution: Distribution, archive: Uri? = null) {
+        if (distribution.id in appContainers) return message(tr(R.string.launcher_container_busy))
         if (!canStartRootfsWork() || state.value.rootfs.install != null || distribution.external != null) return
         val current = state.value.distributions.firstOrNull { it.id == distribution.id } ?: return
         fun resetPlan(image: RootfsImage) = RootfsInstall(current.name, image, current.configuration, current.runtimePin,
@@ -927,20 +945,40 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         return runCatching {
             require(presetIndex != null || (action?.kind == GuestActionKind.Wayland && action in distribution.configuration.launch.actions))
             val preset = presetIndex?.let { ProbePreset(settings.retainedProbeProfiles[it]) }
-            val driver = settings.mesaPackage.takeIf { preset == null && it.isNotEmpty() }?.let {
-                val installed = requireNotNull(depot.find(it)) { tr(R.string.text_cached_mesa_driver_is_unavailable_download_it_again_or_choose_a_g) }
-                installed.takeIf {
-                    it.supports(distribution) && (state.value.drivers.device?.let(it::accepts) != false)
-                }.also { matching ->
-                    if (matching == null) message(tr(R.string.driver_guest_incompatible))
-                }
-            }
+            val driver = if (preset == null) desktopDriver(settings, distribution) else null
             DesktopSession(context, preset?.applyTo(settings) ?: settings, distribution, preset, driver, rootConfirmed, action) {
                 mediaForeground
             }
         }
             .onFailure { message(it.localizedMessage) }.getOrNull()
     }
+
+    private fun desktopDriver(settings: Settings, distribution: Distribution) =
+        settings.mesaPackage.takeIf { it.isNotEmpty() }?.let { id ->
+            val installed = requireNotNull(depot.find(id)) { tr(R.string.text_cached_mesa_driver_is_unavailable_download_it_again_or_choose_a_g) }
+            installed.takeIf { it.supports(distribution) && state.value.drivers.device?.let(it::accepts) != false }
+                .also { if (it == null) message(tr(R.string.driver_guest_incompatible)) }
+        }
+
+    suspend fun prepareApp(containerId: String, actionId: String, desktopId: String, scope: CoroutineScope,
+                           foreground: () -> Boolean): AppGuest {
+        val distribution = state.value.distributions.firstOrNull { it.id == containerId }
+        val action = distribution?.configuration?.launch?.actions?.firstOrNull {
+            it.id == actionId && it.kind == GuestActionKind.Launcher
+        }
+        require(distribution != null && action != null) { tr(R.string.launcher_app_missing) }
+        val app = desktopApps(distribution, desktopId).singleOrNull() ?: error(tr(R.string.launcher_app_missing))
+        val settings = store.preferences.settings(distribution).copy(display = DisplayPath.DirectSurface)
+        val log = SessionTranscript(scope, SessionLogStore.logLimit)
+        val runner = runner(scope, log).also { it.rootConfirmed = rootConfirmed }
+        val desktop = DesktopSession(context, settings, distribution, driver = desktopDriver(settings, distribution),
+            rootConfirmed = rootConfirmed, action = action.copy(command = app.entry.command), foreground = foreground)
+        val plan = GuestLaunch(distribution, settings, distribution.runtime(settings.runtime), desktop, false, null, emptyList())
+        return AppGuest(app, desktop, runner, plan, log)
+    }
+
+    fun archiveApp(guest: AppGuest, started: Long) = archive(SessionLogEntry(started,
+        guest.app.entry.name, guest.log.snapshot(), guest.desktop.containerId))
 
     fun startDesktop(desktop: DesktopSession) = start(desktop = desktop)
 

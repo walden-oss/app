@@ -87,7 +87,7 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, aut
 
     if (global) ShizukuBanner(shizuku, authorized, connectShizuku)
     SettingsPanel(tr(R.string.text_status_sync)) {
-        ToggleRow(tr(R.string.system_device_status), tr(R.string.text_read_only_status), preferences.status) {
+        ToggleRow(tr(R.string.system_device_status), "", preferences.status, badge = tr(R.string.text_read_only_status)) {
             save(preferences.copy(status = it))
         }
         if (runtime != RuntimeMode.Chroot) ToggleRow(tr(R.string.text_proot_system_statistics), tr(R.string.text_cpu_memory_and_load), preferences.syncStats) {
@@ -102,16 +102,16 @@ internal fun DeviceSettings(preferences: DevicePreferences, shizuku: String, aut
     }
     SettingsPanel(tr(R.string.text_audio_and_camera)) {
         Text(tr(R.string.text_speakers), style = MaterialTheme.typography.titleSmall)
-        Text(tr(R.string.text_auto_enables_playback_in_chroot_proot_can_be_enabled_manually), style = MaterialTheme.typography.bodySmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (mode in SpeakerMode.entries) {
-                FilterChip(preferences.speaker == mode, { save(preferences.copy(speaker = mode)) },
-                    label = { Text(mode.label) })
-            }
+        ChoiceGroup(SpeakerMode.entries, preferences.speaker, { save(preferences.copy(speaker = it)) }) {
+            Text(it.label)
+        }
+        if (preferences.speaker == SpeakerMode.Auto) {
+            Text(tr(R.string.text_auto_enables_playback_in_chroot_proot_can_be_enabled_manually),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (preferences.speaker != SpeakerMode.Disabled)
             AudioRouteChoices(true, preferences.audioOutput) { save(preferences.copy(audioOutput = it)) }
-        ToggleRow(tr(R.string.text_microphone), tr(R.string.text_capture_while_the_desktop_is_in_the_foreground), preferences.microphone) {
+        ToggleRow(tr(R.string.text_microphone), "", preferences.microphone) {
             if (!it) save(preferences.copy(microphone = false))
             else microphone.launch(Manifest.permission.RECORD_AUDIO)
         }

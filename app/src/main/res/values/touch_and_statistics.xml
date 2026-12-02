@@ -14,7 +14,6 @@
     <string name="key_interrupt">Interrupt with Ctrl+C</string>
     <string name="stats_overlay">Performance overlay</string>
     <string name="stats_show_overlay">Show on the desktop</string>
-    <string name="stats_explanation">Shows frames submitted by Walden. The 1% low uses the slowest frame intervals over five seconds.</string>
     <string name="stats_history">Frame-rate history</string>
     <string name="stats_details">Display and buffer details</string>
     <string name="stats_top_left">Top left</string>

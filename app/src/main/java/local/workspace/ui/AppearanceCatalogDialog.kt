@@ -5,10 +5,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -131,7 +134,7 @@ internal fun NerdFontDialog(state: WorkspaceState, controller: WorkspaceControll
         CatalogList(catalog, shown, { it.family }, selected, { it.label }, { entry ->
             val size = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(entry.size / 1048576.0)
             listOf(entry.version.takeUnless { it == "-" }.orEmpty(), entry.license,
-                tr(R.string.font_size_mib, size)).filter(String::isNotBlank).joinToString("  ·  ")
+                tr(R.string.font_size_mib, size)).filter(String::isNotBlank)
         }, marker = { entry -> state.fonts.any { it.id == entry.digest } }) { selected = it.family }
         if (previewFace != null) TerminalPreview(LocalTerminalPalette.current, previewFace)
         state.fontProgress?.let {
@@ -210,7 +213,7 @@ private fun SearchCatalog(value: String, edit: (String) -> Unit, loading: Boolea
 
 @Composable
 private fun <T> ColumnScope.CatalogList(catalog: CatalogResult<T>, entries: List<T>, id: (T) -> String, selected: String?,
-    title: (T) -> String, subtitle: (T) -> String = { "" }, marker: (T) -> Boolean = { false }, choose: (T) -> Unit) {
+    title: (T) -> String, metadata: (T) -> List<String> = { emptyList() }, marker: (T) -> Boolean = { false }, choose: (T) -> Unit) {
     if (entries.isEmpty()) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (catalog.loading) CircularProgressIndicator(Modifier.size(30.dp))
@@ -221,7 +224,7 @@ private fun <T> ColumnScope.CatalogList(catalog: CatalogResult<T>, entries: List
     }
     if (catalog.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
     catalog.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
         itemsIndexed(entries, key = { _, item -> id(item) }) { index, item ->
             val active = selected == id(item)
             val top = if (index == 0) 18.dp else 6.dp
@@ -229,11 +232,13 @@ private fun <T> ColumnScope.CatalogList(catalog: CatalogResult<T>, entries: List
             Surface(onClick = { choose(item) }, modifier = Modifier.fillMaxWidth().semantics { this.selected = active },
                 shape = RoundedCornerShape(top, top, bottom, bottom),
                 color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(title(item), style = MaterialTheme.typography.titleSmall)
-                        subtitle(item).takeIf(String::isNotBlank)?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val badges = metadata(item)
+                        if (badges.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            badges.forEach { MetadataBadge(it) }
                         }
                     }
                     if (active || marker(item)) Icon(Icons.Default.Check,

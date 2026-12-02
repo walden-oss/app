@@ -23,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -119,7 +120,7 @@ internal fun ReadinessDialog(
                                 }
                             }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
                             checks.forEachIndexed { index, check ->
                                 ReadinessRow(check, first = index == 0, last = index == checks.lastIndex) { opened = check.key }
                             }
@@ -159,7 +160,7 @@ private fun ReadinessRow(check: ReadinessCheck, first: Boolean, last: Boolean, o
     Surface(onClick = open, shape = RoundedCornerShape(top, top, bottom, bottom),
         color = colors.surfaceContainerHighest) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

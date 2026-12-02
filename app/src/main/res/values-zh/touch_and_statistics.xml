@@ -14,7 +14,6 @@
     <string name="key_interrupt">Ctrl+C 中断</string>
     <string name="stats_overlay">性能叠层</string>
     <string name="stats_show_overlay">在桌面显示</string>
-    <string name="stats_explanation">显示 Walden 提交的帧数。1% low 取最近五秒内最慢的帧间隔计算。</string>
     <string name="stats_history">帧率曲线</string>
     <string name="stats_details">显示与缓冲明细</string>
     <string name="stats_top_left">左上角</string>

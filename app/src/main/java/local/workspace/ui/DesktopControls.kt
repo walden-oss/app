@@ -36,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -170,7 +171,7 @@ internal fun BoxWithConstraintsScope.DesktopControlOverlay(
                     })
                     if (statistics.enabled) {
                         val summary = tr(R.string.stats_runtime_edit)
-                        Row(Modifier.fillMaxWidth().height(32.dp).clickable(role = Role.Button) { editStats = !editStats }
+                        Row(Modifier.fillMaxWidth().minimumInteractiveComponentSize().height(32.dp).clickable(role = Role.Button) { editStats = !editStats }
                             .semantics { stateDescription = tr(if (editStats) R.string.install_log_expanded else R.string.install_log_collapsed) }
                             .padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)

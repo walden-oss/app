@@ -24,7 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -137,8 +136,10 @@ private fun LaunchConfiguration(launch: GuestLaunch, hasNonRootAccount: Boolean,
                     shapes = ListItemDefaults.segmentedShapes(index, ordered.size),
                     content = { Text(action.label) },
                     supportingContent = {
-                        Text(if (primary) tr(R.string.container_action_primary_kind, action.kind.label()) else action.kind.label(),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(action.kind.label(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (primary) MetadataBadge(tr(R.string.container_action_primary_badge))
+                        }
                     },
                     leadingContent = if (enabled && (canMoveUp || canMoveDown)) ({
                         Icon(Icons.Default.Menu, tr(R.string.container_action_reorder),
@@ -229,7 +230,7 @@ private fun ActionEditor(original: GuestAction?, close: () -> Unit, save: (Guest
         ChoiceGroup(GuestActionKind.entries, kind, { kind = it }) { Text(it.label(), maxLines = 1) }
         CommandFields(command) {
             if (kind == GuestActionKind.Wayland) ToggleRow(tr(R.string.container_action_dbus), "", sessionBus) { sessionBus = it }
-            Input(required, { required = it }, tr(R.string.container_action_required_files), multiline = true)
+            Input(required, { required = it }, tr(R.string.container_action_required_files), multiline = true, hint = tr(R.string.container_one_absolute_path_per_line))
         }
     }
 }
@@ -369,7 +370,7 @@ private fun RootfsRecipeEditor(distribution: Distribution, recipe: GuestRecipe, 
             EditField(tr(R.string.container_install_url), source?.url.orEmpty()),
             EditField("SHA-256", source?.digest.orEmpty()),
             EditField(tr(R.string.container_install_size), source?.size?.toString().orEmpty(), numeric = true),
-            EditField(tr(R.string.container_install_redirects), source?.hosts.orEmpty().joinToString("\n"), multiline = true))
+            EditField(tr(R.string.container_install_redirects), source?.hosts.orEmpty().joinToString("\n"), tr(R.string.container_one_entry_per_line), multiline = true))
     }
     EditDialog(tr(R.string.container_install_source), fields, close) { values ->
         val rootfs = if (values[2].isBlank()) null else {
@@ -397,7 +398,7 @@ private fun PackageEditor(recipe: GuestRecipe, close: () -> Unit, save: (GuestRe
     }) {
         ToggleRow(tr(R.string.container_install_package_command), "", useCommand) { useCommand = it }
         if (useCommand) {
-            Input(packages, { packages = it }, tr(R.string.container_install_one_package), multiline = true)
+            Input(packages, { packages = it }, tr(R.string.container_install_one_package), multiline = true, hint = tr(R.string.container_one_entry_per_line))
             CommandFields(command)
         }
     }
@@ -472,9 +473,10 @@ private fun CommandFields(draft: CommandDraft, advancedFields: @Composable () ->
 }
 
 @Composable
-private fun Input(value: String, change: (String) -> Unit, label: String, multiline: Boolean = false, remove: (() -> Unit)? = null) {
+private fun Input(value: String, change: (String) -> Unit, label: String, multiline: Boolean = false, hint: String? = null, remove: (() -> Unit)? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(value, change, Modifier.weight(1f), label = { Text(label) },
+        SettingsField(value, change, Modifier.weight(1f), label = { Text(label) },
+            supportingText = hint?.let { { Text(it) } },
             singleLine = !multiline, minLines = if (multiline) 3 else 1, maxLines = if (multiline) 8 else 1)
         if (remove != null) IconButton(onClick = remove) {
             Icon(Icons.Default.Clear, tr(R.string.container_config_remove))

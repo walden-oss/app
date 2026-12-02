@@ -29,16 +29,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -47,6 +51,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -65,11 +71,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import kotlin.math.roundToInt
 import kotlinx.serialization.Serializable
 import local.workspace.WorkspaceController
 import local.workspace.WorkspaceState
@@ -146,24 +154,26 @@ internal fun SettingsWorkspace(
             key(distribution?.id, active, detail) {
                 LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
                     item {
-                        when {
-                            detail == SettingDetail.Keyboard -> KeyboardEditor(settings, save)
-                            detail == SettingDetail.TerminalShortcuts -> TerminalShortcutEditor(state.appearance.terminalShortcuts) {
-                                controller.saveAppearance(state.appearance.copy(terminalShortcuts = it))
-                            }
-                            detail == SettingDetail.DesktopControls ->
-                                DesktopOverlaySettings(controller, state.appearance.desktopOverlays, settings.desktop,
-                                    { save(settings.copy(desktop = it)) }) { onDetail(SettingDetail.DesktopShortcuts) }
-                            detail == SettingDetail.DesktopShortcuts ->
-                                TerminalShortcutEditor(state.appearance.desktopOverlays.shortcuts, defaultDesktopShortcuts, terminal = false) {
-                                    val appearance = controller.state.value.appearance
-                                    controller.saveAppearance(appearance.copy(desktopOverlays = appearance.desktopOverlays.copy(shortcuts = it)))
+                        CompositionLocalProvider(LocalSettingsSwitchIcons provides (distribution == null)) {
+                            when {
+                                detail == SettingDetail.Keyboard -> KeyboardEditor(settings, save)
+                                detail == SettingDetail.TerminalShortcuts -> TerminalShortcutEditor(state.appearance.terminalShortcuts) {
+                                    controller.saveAppearance(state.appearance.copy(terminalShortcuts = it))
                                 }
-                            detail == SettingDetail.Mesa -> DriverSettings(state, controller, settings, distribution, save)
-                            detail == SettingDetail.Configuration && distribution != null -> ContainerConfigurationEditor(distribution, state, controller)
-                            active != null -> SettingsDetail(state, controller, settings, runtime, distribution, active,
-                                homeViewportHeight, save, onDetail)
-                            else -> SectionMenu(sections, null, onSection, Modifier.fillMaxWidth())
+                                detail == SettingDetail.DesktopControls ->
+                                    DesktopOverlaySettings(controller, state.appearance.desktopOverlays, settings.desktop,
+                                        { save(settings.copy(desktop = it)) }) { onDetail(SettingDetail.DesktopShortcuts) }
+                                detail == SettingDetail.DesktopShortcuts ->
+                                    TerminalShortcutEditor(state.appearance.desktopOverlays.shortcuts, defaultDesktopShortcuts, terminal = false) {
+                                        val appearance = controller.state.value.appearance
+                                        controller.saveAppearance(appearance.copy(desktopOverlays = appearance.desktopOverlays.copy(shortcuts = it)))
+                                    }
+                                detail == SettingDetail.Mesa -> DriverSettings(state, controller, settings, distribution, save)
+                                detail == SettingDetail.Configuration && distribution != null -> ContainerConfigurationEditor(distribution, state, controller)
+                                active != null -> SettingsDetail(state, controller, settings, runtime, distribution, active,
+                                    homeViewportHeight, save, onDetail)
+                                else -> SectionMenu(sections, null, onSection, Modifier.fillMaxWidth())
+                            }
                         }
                         if (distribution != null && detail == null &&
                             (active == null || active == SettingSection.Linux)) {
@@ -327,7 +337,7 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
                     label = { Text("$rate Hz") })
             }
             FilterChip(settings.refreshHz !in rates, onClick = { dialogue = DisplayDialog.Refresh },
-                label = { Text(if (settings.refreshHz in rates) tr(R.string.text_custom) else "${settings.refreshHz} Hz · ${tr(R.string.text_custom)}") })
+                label = { Text(if (settings.refreshHz in rates) tr(R.string.text_custom) else "${settings.refreshHz} Hz") })
         }
     }
     if (settings.display != DisplayPath.Headless) {
@@ -335,7 +345,7 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
         fun update(options: StatisticsPreferences) =
             save(settings.copy(desktop = settings.desktop.copy(statistics = options)))
         SettingsPanel(tr(R.string.stats_overlay)) {
-            ToggleRow(tr(R.string.stats_show_overlay), tr(R.string.stats_explanation), stats.enabled) { update(stats.copy(enabled = it)) }
+            ToggleRow(tr(R.string.stats_show_overlay), "", stats.enabled) { update(stats.copy(enabled = it)) }
             if (stats.enabled) StatisticsControls(stats, ::update)
         }
     }
@@ -347,10 +357,10 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
             listOf(30, 50, 75, 100, 125, 150, 200, 250, 300), { "$it%" }) {
             save(settings.copy(desktop = settings.desktop.copy(renderScale = it)))
         }
-        ToggleRow(tr(R.string.text_fullscreen), tr(R.string.text_hide_android_system_bars_on_the_desktop), settings.fullscreen) {
+        ToggleRow(tr(R.string.text_fullscreen), "", settings.fullscreen) {
             save(settings.copy(fullscreen = it))
         }
-        ToggleRow(tr(R.string.text_hdr_output), tr(R.string.text_request_android_hdr_for_this_window), settings.hdr) {
+        ToggleRow(tr(R.string.text_hdr_output), "", settings.hdr) {
             save(settings.copy(hdr = it))
         }
         ToggleRow(tr(R.string.text_keep_screen_awake), "", settings.desktop.keepAwake) {
@@ -376,8 +386,9 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
             }
             Icon(painterResource(glyph), orientation.label, Modifier.size(22.dp))
         }
-        SettingAction(tr(R.string.text_buffers_and_display_mode), tr(R.string.text_1_buffers, settings.buffers) +
+        SettingAction(tr(R.string.text_buffers_and_display_mode),
             if (settings.frameCapHz == 0) tr(R.string.text_follow_refresh_rate) else tr(R.string.text_cap_1_hz, settings.frameCapHz),
+            badge = tr(R.string.text_1_buffers, settings.buffers),
             onClick = { dialogue = DisplayDialog.Buffers })
     }
     when (dialogue) {
@@ -389,19 +400,33 @@ private fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
             listOf(EditField(tr(R.string.text_refresh_rate_hz), settings.refreshHz.toString(), numeric = true)), { dialogue = null }) { (value) ->
             settings.copy(refreshHz = value.toInt()).validate().also(save)
         }
-        DisplayDialog.Buffers -> EditDialog(tr(R.string.text_buffers_and_display_mode),
-            listOf(
-                EditField(tr(R.string.text_frame_cap_hz), settings.frameCapHz.toString(), tr(R.string.text_0_follows_the_refresh_rate), numeric = true),
-                EditField(tr(R.string.text_number_of_buffers), settings.buffers.toString(), "2–8", numeric = true),
-                EditField(tr(R.string.text_android_display_mode_id), settings.displayModeId.toString(), tr(R.string.text_0_uses_the_system_default), numeric = true),
-            ), { dialogue = null }) { (cap, buffers, mode) ->
-            settings.copy(frameCapHz = cap.toInt(), buffers = buffers.toInt(), displayModeId = mode.toInt()).validate().also(save)
-        }
+        DisplayDialog.Buffers -> BufferSettingsDialog(settings, editFrameCap = true, { dialogue = null }, save)
         null -> Unit
     }
 }
 
 private enum class DisplayDialog { Resolution, Refresh, Buffers }
+
+@Composable
+internal fun BufferSettingsDialog(settings: Settings, editFrameCap: Boolean, close: () -> Unit, save: (Settings) -> Unit) {
+    var buffers by rememberSaveable { mutableStateOf(settings.buffers.coerceIn(2, 8)) }
+    val fields = listOfNotNull(
+        if (editFrameCap) EditField(tr(R.string.text_frame_cap_hz), settings.frameCapHz.toString(),
+            tr(R.string.text_0_follows_the_refresh_rate), numeric = true) else null,
+        EditField(tr(R.string.text_android_display_mode_id), settings.displayModeId.toString(),
+            tr(R.string.text_0_uses_the_system_default), numeric = true),
+    )
+    EditDialog(tr(R.string.text_buffers_and_display_mode), fields, close, leadingContent = {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(tr(R.string.text_number_of_buffers), style = MaterialTheme.typography.titleSmall)
+            Text(buffers.toString(), style = MaterialTheme.typography.labelLarge)
+        }
+        Slider(buffers.toFloat(), { buffers = it.roundToInt() }, valueRange = 2f..8f, steps = 5)
+    }) { values ->
+        val cap = if (editFrameCap) values.first().toInt() else settings.frameCapHz
+        save(settings.copy(frameCapHz = cap, buffers = buffers, displayModeId = values.last().toInt()).validate())
+    }
+}
 
 @Composable
 internal fun ResolutionEditor(settings: Settings, geometry: DesktopGeometry, close: () -> Unit, save: (Pair<Int, Int>) -> Unit) {
@@ -417,11 +442,11 @@ internal fun ResolutionEditor(settings: Settings, geometry: DesktopGeometry, clo
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(width, { if (it.length <= 4 && it.all { ch -> ch in '0'..'9' }) width = it },
+                    SettingsField(width, { if (it.length <= 4 && it.all { ch -> ch in '0'..'9' }) width = it },
                         modifier = Modifier.weight(1f), label = { Text(tr(R.string.workspace_resolution_width)) },
                         singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next))
                     Text("×", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(height, { if (it.length <= 4 && it.all { ch -> ch in '0'..'9' }) height = it },
+                    SettingsField(height, { if (it.length <= 4 && it.all { ch -> ch in '0'..'9' }) height = it },
                         modifier = Modifier.weight(1f), label = { Text(tr(R.string.workspace_resolution_height)) },
                         singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done))
                 }
@@ -497,11 +522,8 @@ private fun InputSettings(settings: Settings, save: (Settings) -> Unit, global: 
         SettingAction(tr(R.string.terminal_shortcuts_title), tr(R.string.terminal_shortcuts_summary), onClick = terminalShortcuts)
     }
     SettingsPanel(tr(R.string.text_touch_mode)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (mode in TouchMode.entries) {
-                FilterChip(mode == settings.touch, onClick = { save(settings.copy(touch = mode)) },
-                    label = { Text(mode.label) })
-            }
+        ChoiceGroup(TouchMode.entries, settings.touch, { save(settings.copy(touch = it)) }) { mode ->
+            Text(mode.label)
         }
         Text(when (settings.touch) {
             TouchMode.Direct -> tr(R.string.text_send_multitouch_events_directly_to_the_linux_desktop)
@@ -712,7 +734,8 @@ internal data class EditField(val label: String, val initial: String, val hint: 
 
 @Composable
 internal fun EditDialog(title: String, fields: List<EditField>, close: () -> Unit,
-    confirmLabel: String = tr(R.string.text_save), submit: (List<String>) -> Unit) {
+    confirmLabel: String = tr(R.string.text_save), leadingContent: (@Composable ColumnScope.() -> Unit)? = null,
+    submit: (List<String>) -> Unit) {
     val values = remember(fields) { mutableStateListOf<String>().apply { addAll(fields.map(EditField::initial)) } }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
@@ -720,10 +743,11 @@ internal fun EditDialog(title: String, fields: List<EditField>, close: () -> Uni
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                leadingContent?.invoke(this)
                 for ((index, field) in fields.withIndex()) {
                     val edit: (String) -> Unit = { values[index] = it; error = null }
                     if (field.linkedAccount) GuestUsernameField(values[index], edit, field.hint, existingAccount = true)
-                    else OutlinedTextField(values[index], edit, Modifier.fillMaxWidth(),
+                    else SettingsField(values[index], edit, Modifier.fillMaxWidth(),
                         label = { Text(field.label) },
                         supportingText = field.hint?.let { hint -> { Text(hint) } },
                         keyboardOptions = if (field.numeric) KeyboardOptions(keyboardType = KeyboardType.Number)
@@ -760,31 +784,38 @@ internal fun SettingsPanel(title: String, action: (@Composable () -> Unit)? = nu
 }
 
 @Composable
-internal fun SettingAction(title: String, detail: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun SettingAction(title: String, detail: String, modifier: Modifier = Modifier, badge: String? = null, onClick: () -> Unit) {
     Surface(onClick = onClick, modifier = modifier.fillMaxWidth(), color = Color.Transparent,
         shape = RoundedCornerShape(11.dp)) {
         Row(Modifier.heightIn(min = 52.dp).padding(vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall)
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
+            badge?.let { MetadataBadge(it) }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, Modifier.size(19.dp))
         }
     }
 }
 
+private val LocalSettingsSwitchIcons = staticCompositionLocalOf { false }
+
 @Composable
-internal fun ToggleRow(title: String, detail: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+internal fun ToggleRow(title: String, detail: String, value: Boolean, badge: String? = null, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(value = value, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             if (detail.isNotEmpty())
                 Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            badge?.let { MetadataBadge(it) }
         }
-        Switch(value, onChange)
+        Switch(value, onCheckedChange = null, thumbContent = if (LocalSettingsSwitchIcons.current) {
+            { Icon(if (value) Icons.Default.Check else Icons.Default.Close, null, Modifier.size(SwitchDefaults.IconSize)) }
+        } else null)
     }
 }
 

@@ -38,7 +38,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
@@ -413,7 +412,7 @@ private fun TerminalSchemeEditor(initial: TerminalScheme, existing: Boolean, nam
         }) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TerminalPreview(palette, LocalTerminalTypeface.current)
-            OutlinedTextField(name, { input -> name = input.filterNot(Char::isISOControl).take(60) },
+            SettingsField(name, { input -> name = input.filterNot(Char::isISOControl).take(60) },
                 Modifier.fillMaxWidth(), label = { Text(tr(R.string.terminal_scheme_name)) }, singleLine = true,
                 isError = duplicate, supportingText = if (duplicate) { { Text(tr(R.string.terminal_scheme_duplicate)) } } else null)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -479,7 +478,7 @@ private fun TerminalColorPicker(role: String, initial: Int, close: () -> Unit, s
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Box(Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(10.dp))
                 .background(Color(parsed ?: initial)))
-            OutlinedTextField(hex, { input ->
+            SettingsField(hex, { input ->
                 hex = input.take(7)
                 TerminalPalette.parseHex(hex)?.let { value ->
                     val current = hsv(value)

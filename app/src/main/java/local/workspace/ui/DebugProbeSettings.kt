@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Button
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -72,7 +73,7 @@ internal fun DebugProbeSettings(
                     label = { Text(settings.dimensions?.let(geometry::orient)?.dimensionLabel() ?: tr(R.string.text_custom)) })
             }
             SettingAction(tr(R.string.probe_timing),
-                "${settings.refreshHz} Hz  ·  ${settings.benchmarkSeconds} s") { dialog = ProbeDialog.Timing }
+                "${settings.refreshHz} Hz", badge = tr(R.string.text_1_s, settings.benchmarkSeconds)) { dialog = ProbeDialog.Timing }
             SettingAction(tr(R.string.text_buffers_and_display_mode), tr(R.string.text_1_buffers, settings.buffers)) {
                 dialog = ProbeDialog.Buffers
             }
@@ -146,12 +147,7 @@ internal fun DebugProbeSettings(
             save(settings.copy(refreshHz = rate.toInt(), frameCapHz = cap.toInt(), benchmarkSeconds = duration.toInt(),
                 statisticsSeconds = interval.toInt()).validate())
         }
-        ProbeDialog.Buffers -> EditDialog(tr(R.string.text_buffers_and_display_mode), listOf(
-            EditField(tr(R.string.text_number_of_buffers), settings.buffers.toString(), "2–8", numeric = true),
-            EditField(tr(R.string.text_android_display_mode_id), settings.displayModeId.toString(), numeric = true),
-        ), { dialog = null }) { (buffers, mode) ->
-            save(settings.copy(buffers = buffers.toInt(), displayModeId = mode.toInt()).validate())
-        }
+        ProbeDialog.Buffers -> BufferSettingsDialog(settings, editFrameCap = false, { dialog = null }, save)
         null -> Unit
     }
 }
@@ -196,8 +192,8 @@ private fun ProbeProfileEditor(profile: JSONObject, baseline: Settings, update: 
             }
         }) { update(JSONObject(profile.toString()).put("launch.source", it)) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (key in probeGroups.keys) FilterChip(false, { group = key }, label = { Text(tr(key)) })
-        FilterChip(false, { group = R.string.probe_raw_json }, label = { Text(tr(R.string.probe_raw_json)) })
+        for (key in probeGroups.keys) AssistChip({ group = key }, label = { Text(tr(key)) })
+        AssistChip({ group = R.string.probe_raw_json }, label = { Text(tr(R.string.probe_raw_json)) })
     }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

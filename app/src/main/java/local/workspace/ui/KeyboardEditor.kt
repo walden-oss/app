@@ -160,14 +160,17 @@ internal fun KeyboardEditor(settings: Settings, save: (Settings) -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(tr(R.string.text_key_mappings), style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            last?.let { event ->
-                                val scan = if (event.physicalCode > 0) tr(R.string.text_scan_code_1_202, event.physicalCode) else ""
-                                val device = event.deviceName.takeIf(String::isNotBlank)?.plus(" · ").orEmpty()
-                                tr(R.string.text_1_2_android_keycode_3, device, scan, event.androidCode)
-                            } ?: tr(R.string.text_applies_in_the_linux_desktop),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        val event = last
+                        if (event == null) {
+                            Text(tr(R.string.text_applies_in_the_linux_desktop), style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            if (event.deviceName.isNotBlank()) Text(event.deviceName, style = MaterialTheme.typography.bodyMedium)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (event.physicalCode > 0) MetadataBadge(tr(R.string.text_scan_code_1, event.physicalCode))
+                                MetadataBadge(tr(R.string.text_android_keycode, event.androidCode))
+                            }
+                        }
                     }
                     TextButton(onClick = { listening = !listening }) {
                         Text(if (listening) tr(R.string.text_pause_key_detection) else tr(R.string.text_start_key_detection))

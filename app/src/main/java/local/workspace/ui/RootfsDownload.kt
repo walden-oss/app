@@ -33,8 +33,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -128,13 +128,13 @@ internal fun RootfsDownloadDialog(state: WorkspaceState, controller: WorkspaceCo
 
 @Composable
 internal fun RuntimePackagesOption(value: Boolean, update: (Boolean) -> Unit) {
-    ToggleRow(tr(R.string.workspace_install_runtime_packages), tr(R.string.workspace_runtime_packages_desc), value, update)
+    ToggleRow(tr(R.string.workspace_install_runtime_packages), tr(R.string.workspace_runtime_packages_desc), value, onChange = update)
 }
 
 @Composable
 internal fun InstallAccountFields(enabled: Boolean, updateEnabled: (Boolean) -> Unit,
     username: String, updateUsername: (String) -> Unit) {
-    ToggleRow(tr(R.string.guest_install_account), tr(R.string.guest_install_account_detail), enabled, updateEnabled)
+    ToggleRow(tr(R.string.guest_install_account), tr(R.string.guest_install_account_detail), enabled, onChange = updateEnabled)
     if (enabled) GuestUsernameField(username, updateUsername)
 }
 
@@ -149,9 +149,8 @@ internal fun RootfsImportDialog(initialName: String, defaultUsername: String, cl
         title = { Text(tr(R.string.text_import_distribution)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text(tr(R.string.text_distribution_name)) },
-                    supportingText = { Text(tr(R.string.text_choose_a_tar_or_tar_gz_file)) })
+                SettingsField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(tr(R.string.text_distribution_name)) })
                 InstallAccountFields(dropPrivileges, { dropPrivileges = it }, username, { username = it })
                 RuntimePackagesOption(runtimePackages) { runtimePackages = it }
             }
@@ -159,7 +158,7 @@ internal fun RootfsImportDialog(initialName: String, defaultUsername: String, cl
         confirmButton = {
             Button(onClick = { choose(name.trim(), username.takeIf { dropPrivileges }.orEmpty(), runtimePackages) },
                 enabled = name.trim().length in 1..80 && (!dropPrivileges || validGuestUsername(username))) {
-                Text(tr(R.string.text_choose_file))
+                Text(tr(R.string.text_choose_tar))
             }
         },
         dismissButton = { TextButton(onClick = close) { Text(tr(R.string.text_cancel)) } },
@@ -253,7 +252,7 @@ private fun InstallLogCard(terminal: TerminalBuffer, height: Dp, expanded: Boole
         Surface(Modifier.width(width), shape = MaterialTheme.shapes.large, color = fill, contentColor = ink) {
             Column {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 32.dp).semantics {
+                    Modifier.fillMaxWidth().minimumInteractiveComponentSize().heightIn(min = 32.dp).semantics {
                         stateDescription = tr(if (expanded) R.string.install_log_expanded else R.string.install_log_collapsed)
                     }.clickable(role = Role.Button, onClick = toggle).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,

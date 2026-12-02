@@ -61,7 +61,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,6 +73,8 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -670,15 +671,16 @@ private fun Home(state: WorkspaceState, controller: WorkspaceController, modifie
         Spacer(Modifier.height(16.dp))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val count = state.settings.keyMap.size + state.settings.androidKeyMap.size
-            val display = "${state.settings.refreshHz} Hz · " + desktopGeometry(state.settings).resolve(state.settings).dimensionLabel()
+            val display = desktopGeometry(state.settings).resolve(state.settings).dimensionLabel()
+            val refreshBadge = "${state.settings.refreshHz} Hz"
             val input = if (count == 0) tr(R.string.text_hardware_keys_and_touch_controls) else tr(R.string.text_1_hardware_key_mappings, count)
             if (maxWidth >= 580.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    QuickSetting(SettingSection.Display, display, Modifier.weight(1f), onSettings)
+                    QuickSetting(SettingSection.Display, display, Modifier.weight(1f), onSettings, refreshBadge)
                     QuickSetting(SettingSection.Input, input, Modifier.weight(1f), onSettings)
                 }
             } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuickSetting(SettingSection.Display, display, Modifier.fillMaxWidth(), onSettings)
+                QuickSetting(SettingSection.Display, display, Modifier.fillMaxWidth(), onSettings, refreshBadge)
                 QuickSetting(SettingSection.Input, input, Modifier.fillMaxWidth(), onSettings)
             }
         }
@@ -714,7 +716,7 @@ internal fun WorkspaceHero(title: String, graphicMinWidth: Dp = 0.dp,
 }
 
 @Composable
-private fun QuickSetting(section: SettingSection, detail: String, modifier: Modifier, onSettings: (SettingSection) -> Unit) {
+private fun QuickSetting(section: SettingSection, detail: String, modifier: Modifier, onSettings: (SettingSection) -> Unit, badge: String? = null) {
     Surface(onClick = { onSettings(section) }, modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(23.dp)) {
         Row(Modifier.fillMaxWidth().padding(15.dp), horizontalArrangement = Arrangement.spacedBy(13.dp),
@@ -722,10 +724,11 @@ private fun QuickSetting(section: SettingSection, detail: String, modifier: Modi
             Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(13.dp)) {
                 SettingGlyph(section, Modifier.size(44.dp).padding(10.dp))
             }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(section.title, style = MaterialTheme.typography.titleMedium)
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            badge?.let { MetadataBadge(it) }
         }
     }
 }
@@ -787,9 +790,12 @@ private fun Debug(state: WorkspaceState, controller: WorkspaceController, onGrap
     onGuestPreset: (Int) -> Unit) {
     var section by rememberSaveable { mutableStateOf(DebugSection.Probe) }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(section == DebugSection.Probe, { section = DebugSection.Probe }, label = { Text(tr(R.string.probe_settings)) })
-            FilterChip(section == DebugSection.Logs, { section = DebugSection.Logs }, label = { Text(tr(R.string.text_session_log)) })
+        PrimaryTabRow(selectedTabIndex = section.ordinal) {
+            for (tab in DebugSection.entries) {
+                Tab(selected = section == tab, onClick = { section = tab }, text = {
+                    Text(tr(if (tab == DebugSection.Probe) R.string.probe_settings else R.string.text_session_log))
+                })
+            }
         }
         when (section) {
             DebugSection.Probe -> DebugProbeSettings(state, controller, onGraphics, onGuestPreset)
@@ -820,7 +826,7 @@ private fun SessionLogs(state: WorkspaceState, controller: WorkspaceController) 
                 if (time == live) tr(R.string.current_session_log) else {
                     val entry = entries.first { it.time == time }
                     val timestamp = date.format(java.util.Date(time))
-                    if (entry.distribution.isEmpty()) timestamp else "${entry.distribution} · $timestamp"
+                    if (entry.distribution.isEmpty()) timestamp else tr(R.string.session_log_entry, entry.distribution, timestamp)
                 }
             }) { time -> archive = time.takeUnless { it == live } }
             if (text.isNotBlank()) TerminalHistory(text)

@@ -43,11 +43,13 @@ internal fun BoxScope.DesktopStartupStatus(log: SessionTranscript?, loading: Boo
     Column(Modifier.align(Alignment.Center).padding(horizontal = 8.dp).widthIn(max = 480.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         WorkspaceLoadingIndicator(Modifier.size(32.dp))
-        val line = log?.latestLine?.collectAsState()?.value.orEmpty()
-        val plain = remember(line) { terminalEscapes.replace(line, "") }
-        Text(plain.ifBlank { tr(if (timedOut) R.string.workspace_frame_missing else R.string.workspace_frame_wait) },
-            color = MaterialTheme.colorScheme.onSurface, style = style, textAlign = TextAlign.Center, maxLines = 1,
-            softWrap = false, overflow = TextOverflow.Ellipsis)
+        if (!overlay) {
+            val line = log?.latestLine?.collectAsState()?.value.orEmpty()
+            val plain = remember(line) { terminalEscapes.replace(line, "") }
+            Text(plain.ifBlank { tr(if (timedOut) R.string.workspace_frame_missing else R.string.workspace_frame_wait) },
+                color = MaterialTheme.colorScheme.onSurface, style = style, textAlign = TextAlign.Center, maxLines = 1,
+                softWrap = false, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

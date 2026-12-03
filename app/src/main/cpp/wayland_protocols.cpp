@@ -168,7 +168,7 @@ const struct zwp_text_input_v3_interface text_methods = {
     [](wl_client*, wl_resource*, const char*, int32_t, int32_t) {},
     [](wl_client*, wl_resource*, uint32_t) {},
     [](wl_client*, wl_resource*, uint32_t, uint32_t) {},
-    no_region,
+    [](wl_client*, wl_resource*, int32_t, int32_t, int32_t, int32_t) {},
     [](wl_client*, wl_resource* r) {
         auto* editor = editor_of(r);
         ++editor->commits;

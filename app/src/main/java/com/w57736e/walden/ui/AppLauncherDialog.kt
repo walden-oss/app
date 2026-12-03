@@ -85,6 +85,10 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
         dismiss()
     }
     val canPin = remember(context) { context.getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported }
+    val scheme = MaterialTheme.colorScheme
+    val itemColors = ListItemDefaults.segmentedColors(containerColor = scheme.surfaceContainerHigh,
+        contentColor = scheme.onSurface, selectedContainerColor = scheme.secondaryContainer,
+        selectedContentColor = scheme.onSecondaryContainer)
     val focus = remember { FocusRequester() }
     val scroll = rememberLazyGridState()
     LaunchedEffect(index, query, layout) {
@@ -171,7 +175,7 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                     } else LazyVerticalGrid(GridCells.Fixed(columns), modifier = gestures, state = scroll,
                         horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
                         itemsIndexed(results, key = { _, app -> app.entry.id }) { i, app ->
-                            LauncherItem(app, layout, i, results.size, i == index, { launch(app) },
+                            LauncherItem(app, layout, i, results.size, i == index, itemColors, { launch(app) },
                                 if (canPin && !app.entry.terminal) ({ pinApp(context, distribution.id, action.id, app) }) else null,
                                 if (catalog?.mangoHud != null) ({ launch(app, true) }) else null)
                         }

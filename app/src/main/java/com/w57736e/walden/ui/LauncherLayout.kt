@@ -61,16 +61,16 @@ private fun AppIcon(app: LauncherApp, size: Dp) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun LauncherItem(app: LauncherApp, layout: LauncherLayout, index: Int, count: Int, selected: Boolean,
-                         launch: () -> Unit, pin: (() -> Unit)?, mango: (() -> Unit)?) {
+                         colors: ListItemColors, launch: () -> Unit, pin: (() -> Unit)?, mango: (() -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
     val hold: (() -> Unit)? = if (pin == null && mango == null) null else ({ menu = true })
     Box {
         if (layout == LauncherLayout.Grid) {
-            val colors = MaterialTheme.colorScheme
             val shape = MaterialTheme.shapes.medium
             Surface(Modifier.fillMaxWidth().height(gridTileHeight).clip(shape)
                 .combinedClickable(onClick = launch, onLongClick = hold), shape = shape,
-                color = if (selected) colors.secondaryContainer else colors.surfaceContainerHigh) {
+                color = if (selected) colors.selectedContainerColor else colors.containerColor,
+                contentColor = if (selected) colors.selectedContentColor else colors.contentColor) {
                 Column(Modifier.fillMaxSize().padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
                     AppIcon(app, 40.dp)
@@ -81,7 +81,7 @@ internal fun LauncherItem(app: LauncherApp, layout: LauncherLayout, index: Int, 
         } else {
             val columns = if (layout == LauncherLayout.Columns) 2 else 1
             val rowsInColumn = (count - index % columns + columns - 1) / columns
-            SegmentedListItem(selected = selected, onClick = launch, onLongClick = hold,
+            SegmentedListItem(selected = selected, onClick = launch, onLongClick = hold, colors = colors,
                 shapes = ListItemDefaults.segmentedShapes(index / columns, rowsInColumn),
                 modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 leadingContent = { AppIcon(app, 32.dp) },

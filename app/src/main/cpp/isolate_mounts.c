@@ -234,6 +234,13 @@ void desktop_mount(int root, const struct options *options)
     bind_file(source, runtime, options->ahb ? "piperella-wayland-0" : "wayland-0", options->app_uid, unix_socket);
     if (options->ahb) bind_file(source, runtime, "ahb", options->app_uid, unix_socket);
     if (fchown(runtime, options->uid, options->gid)) fail("set guest runtime owner");
+    int marker = openat(source, "output-namespace", O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (marker >= 0) {
+        struct stat file;
+        if (!fstat(marker, &file) && S_ISREG(file.st_mode) && file.st_uid == options->app_uid && file.st_nlink == 1)
+            (void)dprintf(marker, "%d\n", getpid());
+        close(marker);
+    }
     close(runtime);
     close(source);
 }

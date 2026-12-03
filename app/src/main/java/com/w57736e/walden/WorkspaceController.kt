@@ -1058,10 +1058,10 @@ internal class WorkspaceController(private val context: Context) : Closeable {
             var exitCode: Int? = null
             try {
                 kotlinx.coroutines.coroutineScope {
-                    val monitor = desktop?.takeIf { it.action != null && it.settings.desktop.outputScale == 0 }?.let {
+                    val monitor = desktop?.takeIf { it.observeOutput }?.let {
                         launch {
-                            com.w57736e.walden.display.observeGuestOutput(it.storage, it.socket,
-                                File(context.applicationInfo.nativeLibraryDir, "libwalden_output_scale.so"),
+                            com.w57736e.walden.display.observeGuestOutput(it.socket,
+                                File(context.applicationInfo.nativeLibraryDir, "libwalden_output_scale.so"), it::guestRuntimeDirectory,
                                 { if (it.activeRuntime == RuntimeMode.Chroot) chroot.requireSuperuser() else null }) { scale ->
                                 scaleDetection.withLock {
                                     if (state.value.distributions.any { row -> row.id == distribution.id && row.detectedScale != scale })

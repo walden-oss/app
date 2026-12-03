@@ -166,7 +166,18 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
         Os.chmod(x11.path, 0x3ff)
     }
 
+    val observeOutput get() = action?.kind == com.w57736e.walden.preset.GuestActionKind.Wayland && settings.desktop.outputScale == 0
+    private val outputNamespace = File(storage, "output-namespace")
+
+    fun guestRuntimeDirectory(): File? = when (activeRuntime) {
+        null -> null
+        RuntimeMode.Chroot -> outputNamespace.takeIf { it.length() in 1..12 }?.readText()?.trim()?.toIntOrNull()
+            ?.takeIf { it > 0 }?.let { File("/proc/$it/root/run/user/$guestUid") }
+        else -> storage
+    }
+
     fun launchBindings(mode: RuntimeMode, softwareFallback: Boolean): DesktopBindings {
+        if (observeOutput && mode == RuntimeMode.Chroot) runCatching { outputNamespace.createNewFile() }
         val hardware = !softwareFallback && (mode.rootless || settings.chrootDevices.gpu)
         return DesktopBindings(storage, useAhb && hardware, hasDevices, wantsMali && hardware, wantsKgsl && hardware,
             if (hardware) stageDriver(mode) else null, driver?.id)

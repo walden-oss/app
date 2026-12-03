@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.w57736e.walden.R
 import com.w57736e.walden.WorkspaceController
+import com.w57736e.walden.display.FrameStatistics
 import com.w57736e.walden.display.DesktopSurface
 import com.w57736e.walden.display.WaylandWindow
 import com.w57736e.walden.runtime.DesktopSession
@@ -50,7 +51,22 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
         private set
     private val focused = mutableSetOf<Int>()
     private val pending = linkedSetOf<Int>()
-    val host: DesktopSurface = DesktopSurface({}, onWindow = { window -> main.post { changed(window) } },
+    private class StatsListener(val low: Boolean, val update: (FrameStatistics) -> Unit)
+    private val statsListeners = mutableSetOf<StatsListener>()
+
+    fun observeStats(low: Boolean, update: (FrameStatistics) -> Unit): AutoCloseable {
+        val listener = StatsListener(low, update)
+        statsListeners.add(listener)
+        host.collectFrameStats(true, statsListeners.any { it.low })
+        return AutoCloseable {
+            statsListeners.remove(listener)
+            if (!ended) host.collectFrameStats(statsListeners.isNotEmpty(), statsListeners.any { it.low })
+        }
+    }
+
+    val host: DesktopSurface = DesktopSurface({}, onStats = { sample ->
+        main.post { statsListeners.forEach { it.update(sample) } }
+    }, onWindow = { window -> main.post { changed(window) } },
         onEditor = { id -> main.post { editorWindow = id } },
         onPresented = { id -> main.post { if (id in windows) presented.add(id) } }) {
         ready.complete(Unit)

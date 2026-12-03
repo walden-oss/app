@@ -11,6 +11,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.displayCutout
@@ -19,11 +21,18 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import android.os.SystemClock
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import com.w57736e.walden.model.StatisticsMetric
+import com.w57736e.walden.ui.EdgeDock
+import com.w57736e.walden.ui.FrameStatisticsOverlay
+import com.w57736e.walden.ui.FrameSample
 import com.w57736e.walden.display.DesktopInputPort
 import com.w57736e.walden.display.OutputWindow
 import com.w57736e.walden.ui.DesktopBackHandler
@@ -47,6 +56,7 @@ class WaylandWindowActivity : ComponentActivity() {
     private lateinit var request: WindowRequest
     private var requestedWindow = 0
     private var bound = false
+    private var visible by mutableStateOf(false)
     private var session by mutableStateOf<AppWindowSession?>(null)
     private val windowId get() = requestedWindow.takeIf { it > 0 } ?: session?.firstId ?: 0
 
@@ -117,12 +127,42 @@ class WaylandWindowActivity : ComponentActivity() {
                         factory = { WindowLayers(it, active, guest.desktop, keyboard, id, input, settings) },
                         update = { it.show(layers, active.editorWindow, settings) },
                         modifier = Modifier.fillMaxSize().windowInsetsPadding(insets))
+                    val stats = settings.desktop.statistics
+                    if (visible && !pip && stats.enabled && active != null && top != null && guest != null && id in active.presented) {
+                        val view = LocalView.current
+                        val samples = remember(active) { mutableStateOf<FrameSample?>(null) }
+                        val scale = guest.desktop.windowScale
+                        val size = remember(top.width, top.height, scale) {
+                            scale.raster(scale.pixels(top.width)) to scale.raster(scale.pixels(top.height))
+                        }
+                        DisposableEffect(active, id, stats.metrics, size) {
+                            val subscription = active.observeStats(StatisticsMetric.Low in stats) { frame ->
+                                samples.value = FrameSample.append(samples.value, frame.copy(width = size.first,
+                                    height = size.second, refreshHz = view.display?.refreshRate), StatisticsMetric.Graph in stats)
+                            }
+                            onDispose { subscription.close() }
+                        }
+                        var placement by remember(active, stats.placement) { mutableStateOf(
+                            if (settings.desktop.rememberOverlays) controller.desktopOverlays(request.container).statistics ?: stats.placement
+                            else stats.placement) }
+                        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(insets).padding(6.dp)) {
+                            EdgeDock(placement, { next ->
+                                placement = next
+                                if (settings.desktop.rememberOverlays) controller.rememberDesktopOverlays(request.container,
+                                    controller.desktopOverlays(request.container).copy(statistics = next))
+                            }) { modifier -> FrameStatisticsOverlay(stats, samples, modifier, allowBlur = true) }
+                        }
+                    }
                     if (!closed && !pip) DesktopStartupStatus(active?.log, active == null || id !in active.presented,
                         settings.desktop.showLaunchLog)
                 }
             }
         }
     }
+
+    override fun onStart() { super.onStart(); visible = true }
+
+    override fun onStop() { visible = false; super.onStop() }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)

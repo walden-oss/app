@@ -50,6 +50,7 @@ internal open class WindowInputFrame(context: Context) : FrameLayout(context) {
         val left = x.toInt()
         val top = y.toInt()
         icon.setBounds(left, top, left + icon.intrinsicWidth, top + icon.intrinsicHeight)
+        icon.invalidateSelf()
     }
 
     fun hideCursor() {

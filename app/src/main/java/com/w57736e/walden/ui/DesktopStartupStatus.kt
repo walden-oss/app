@@ -2,7 +2,9 @@ package com.w57736e.walden.ui
 
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,6 +16,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.PlatformTextStyle
@@ -32,30 +38,38 @@ internal fun BoxScope.DesktopStartupStatus(log: SessionTranscript?, loading: Boo
     if (!loading) return
     val label = MaterialTheme.typography.labelSmall
     val style = label.copy(lineHeight = label.fontSize, platformStyle = PlatformTextStyle(includeFontPadding = false))
-    Column(Modifier.align(AbsoluteAlignment.TopLeft).fillMaxWidth().padding(4.dp), horizontalAlignment = AbsoluteAlignment.Left) {
+    if (overlay && log != null) StartupTranscript(log, style, Modifier.align(AbsoluteAlignment.TopLeft)
+        .fillMaxWidth().fillMaxHeight(.5f).padding(4.dp).padding(bottom = 24.dp))
+    Column(Modifier.align(Alignment.Center).padding(horizontal = 8.dp).widthIn(max = 480.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
         WorkspaceLoadingIndicator(Modifier.size(32.dp))
         val line = log?.latestLine?.collectAsState()?.value.orEmpty()
         val plain = remember(line) { terminalEscapes.replace(line, "") }
         Text(plain.ifBlank { tr(if (timedOut) R.string.workspace_frame_missing else R.string.workspace_frame_wait) },
-            color = MaterialTheme.colorScheme.onSurface, style = style, textAlign = TextAlign.Left, maxLines = 1,
+            color = MaterialTheme.colorScheme.onSurface, style = style, textAlign = TextAlign.Center, maxLines = 1,
             softWrap = false, overflow = TextOverflow.Ellipsis)
-        if (overlay && log != null) StartupTranscript(log, style)
     }
 }
 
 @Composable
-private fun StartupTranscript(log: SessionTranscript, style: TextStyle) {
+private fun StartupTranscript(log: SessionTranscript, style: TextStyle, modifier: Modifier) {
     val text by log.text.collectAsState()
     val lines = remember(text) { text.trimEnd('\n', '\r').lines() }
     val scroll = rememberLazyListState()
-    LaunchedEffect(lines.size) {
-        if (!scroll.isScrollInProgress && lines.isNotEmpty()) scroll.scrollToItem(lines.lastIndex)
+    var follow by remember { mutableStateOf(true) }
+    LaunchedEffect(scroll) {
+        snapshotFlow { scroll.isScrollInProgress to scroll.canScrollForward }.collect { (moving, forward) ->
+            if (moving) follow = !forward
+        }
     }
-    LazyColumn(state = scroll, horizontalAlignment = AbsoluteAlignment.Left) {
+    LaunchedEffect(lines.size) {
+        if (follow && lines.isNotEmpty()) scroll.scrollToItem(lines.lastIndex)
+    }
+    LazyColumn(modifier, state = scroll, horizontalAlignment = AbsoluteAlignment.Left) {
         items(lines.size) { index ->
             val line = lines[index]
             Text(remember(line) { terminalEscapes.replace(line, "") }, style = style, color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Left, softWrap = false, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                textAlign = TextAlign.Left)
         }
     }
 }

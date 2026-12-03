@@ -17,6 +17,7 @@ void Host::commit(Surface& surface) {
     if ((surface.toplevel || surface.popup) && !surface.configure) configure(surface);
     wl_list_insert_list(surface.active_callbacks.prev, &surface.pending_callbacks);
     wl_list_init(&surface.pending_callbacks);
+    surface.inputRegion = surface.pendingInput;
     const bool viewChanged = surface.pendingView != surface.currentView;
     if (surface.attached) {
         auto* resource = surface.pending.resource;
@@ -267,6 +268,8 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
     Host host(width, height, hz, cap, fullscreen, std::move(text), stats_seconds);
     host.scale_percent = std::clamp<int>(output_scale, 50, 400);
     host.target.fitBuffer = host.scale_percent != 100;
+    host.cursor_x = host.logical(width) / 2.0;
+    host.cursor_y = host.logical(height) / 2.0;
     host.headless = !surface && !windowed;
     host.target.vectorized = graphics_options & FastShm;
     host.target_width = view_width;

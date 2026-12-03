@@ -82,6 +82,13 @@ struct Window {
     explicit Window(int handle) : id(handle) {}
 };
 
+struct RegionRect {
+    int x, y, width, height;
+    bool add;
+    bool contains(double px, double py) const { return px >= x && py >= y && px - x < width && py - y < height; }
+};
+using InputRegion = std::vector<RegionRect>;
+
 struct Surface {
     Host* host;
     wl_resource* resource;
@@ -93,6 +100,13 @@ struct Surface {
     std::unique_ptr<Window> window;
     BufferRef parent;
     BufferRef pending, ready;
+    std::shared_ptr<const InputRegion> pendingInput, inputRegion;
+    bool accepts(double x, double y) const {
+        if (!inputRegion) return true;
+        for (auto i = inputRegion->rbegin(); i != inputRegion->rend(); ++i)
+            if (i->contains(x, y)) return i->add;
+        return false;
+    }
     bool attached = false;
     wl_resource *viewport = nullptr, *fraction = nullptr;
     ViewportState pendingView{}, currentView{};
@@ -153,6 +167,7 @@ public:
     Surface* shown = nullptr;
     std::map<int, Surface*> windows;
     int next_window = 0;
+    int pointer_source = 0, pointer_target = 0;
     jmethodID window_changed = nullptr, focused_editor = nullptr, window_presented = nullptr;
     std::set<uint32_t> keys;
     std::set<int> touches;

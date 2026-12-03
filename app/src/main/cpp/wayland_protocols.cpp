@@ -9,7 +9,11 @@ namespace walden::wayland {
 namespace {
 void destroy(wl_client*, wl_resource* resource) { wl_resource_destroy(resource); }
 void no_request(wl_client*, wl_resource*) {}
-void no_region(wl_client*, wl_resource*, int32_t, int32_t, int32_t, int32_t) {}
+template<bool Add>
+void change_region(wl_client*, wl_resource* r, int32_t x, int32_t y, int32_t width, int32_t height) {
+    if (width > 0 && height > 0)
+        static_cast<InputRegion*>(wl_resource_get_user_data(r))->push_back({x, y, width, height, Add});
+}
 void no_size(wl_client*, wl_resource*, int32_t, int32_t) {}
 void no_surface(wl_client*, wl_resource*, wl_resource*) {}
 
@@ -62,7 +66,10 @@ const struct wl_surface_interface surface_methods = {
         wl_resource_set_implementation(callback, nullptr, data, drop_callback);
     },
     .set_opaque_region = no_surface,
-    .set_input_region = no_surface,
+    .set_input_region = [](wl_client*, wl_resource* r, wl_resource* region) {
+        surface_of(r)->pendingInput = region ?
+            std::make_shared<InputRegion>(*static_cast<InputRegion*>(wl_resource_get_user_data(region))) : nullptr;
+    },
     .commit = [](wl_client*, wl_resource* r) {
         auto* surface = surface_of(r);
         surface->host->commit(*surface);
@@ -85,7 +92,7 @@ const struct wl_surface_interface surface_methods = {
     .get_release = nullptr,
 };
 
-const struct wl_region_interface region_methods = {destroy, no_region, no_region};
+const struct wl_region_interface region_methods = {destroy, change_region<true>, change_region<false>};
 const struct wl_compositor_interface compositor_methods = {
     [](wl_client* client, wl_resource* parent, uint32_t id) {
         auto* resource = wl_resource_create(client, &wl_surface_interface, wl_resource_get_version(parent), id);
@@ -99,7 +106,9 @@ const struct wl_compositor_interface compositor_methods = {
     [](wl_client* client, wl_resource*, uint32_t id) {
         auto* resource = wl_resource_create(client, &wl_region_interface, 1, id);
         if (!resource) { wl_client_post_no_memory(client); return; }
-        wl_resource_set_implementation(resource, &region_methods, nullptr, nullptr);
+        wl_resource_set_implementation(resource, &region_methods, new InputRegion, [](wl_resource* r) {
+            delete static_cast<InputRegion*>(wl_resource_get_user_data(r));
+        });
     },
     destroy
 };

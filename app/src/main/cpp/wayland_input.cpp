@@ -71,6 +71,22 @@ void Host::input(Input event) {
             else if (s == shown) focus(nullptr);
             return;
         }
+        if (event.type == Input::Pointer || event.type == Input::Touch) {
+            while (s->subsurface && s->parent.resource && !s->accepts(event.x, event.y)) {
+                event.x += s->window->x;
+                event.y += s->window->y;
+                s = surface_of(s->parent.resource);
+                if (!s || !s->window) return;
+            }
+            pointer_source = event.window_id;
+            pointer_target = s->accepts(event.x, event.y) ? s->window->id : 0;
+            if (!pointer_target) return;
+        } else if (event.window_id == pointer_source &&
+            (event.type == Input::Button || event.type == Input::Axis || event.type == Input::AxisStop || event.type == Input::Cancel)) {
+            auto target = windows.find(pointer_target);
+            if (target == windows.end()) return;
+            s = target->second;
+        }
         if (event.type == Input::Cancel && shown != s) return;
         focus(s);
     }

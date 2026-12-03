@@ -19,7 +19,7 @@ internal data class DesktopGeometry(val nativeSize: Pair<Int, Int>, val portrait
     val refreshRates: List<Int>, val activeRefreshHz: Int?, val windowSize: IntSize) {
     fun resolve(settings: Settings, measured: IntSize = windowSize): Pair<Int, Int> {
         if (settings.followsWindow && measured.width > 0 && measured.height > 0) {
-            val scale = minOf(1.0, 8192.0 / maxOf(measured.width, measured.height))
+            val scale = minOf(settings.desktop.renderScale / 100.0, 8192.0 / maxOf(measured.width, measured.height))
             return (measured.width * scale).roundToInt().coerceAtLeast(64) to
                 (measured.height * scale).roundToInt().coerceAtLeast(64)
         }

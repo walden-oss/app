@@ -84,7 +84,8 @@ internal data class Distribution(val id: String, val name: String, val external:
     val release: GuestRelease? = external?.release, val configuration: GuestConfiguration = GuestConfiguration(),
     val image: RootfsImage? = null, val storageId: String = id, val legacyLinks: Boolean = false,
     val architecture: GuestArchitecture? = null, val runtimePin: RuntimeMode? = null,
-    val guestUsername: String = defaultGuestUsername, val installRuntimePackages: Boolean = false) {
+    val guestUsername: String = defaultGuestUsername, val installRuntimePackages: Boolean = false,
+    val detectedScale: Int? = null) {
     val hasNonRootAccount get() = external?.let { it.uid > 0 } ?: guestUsername.isNotEmpty()
     val canOpenUserShell get() = hasNonRootAccount && configuration.launch.showUserShell
     val chrootOnly get() = external != null

@@ -49,7 +49,7 @@ import com.w57736e.walden.model.StatisticsPreferences
 import com.w57736e.walden.tr
 
 @Composable
-internal fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
+internal fun DisplaySettings(settings: Settings, detectedScale: Int, save: (Settings) -> Unit) {
     val context = LocalContext.current
     val supportsPip = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
     var dialogue by rememberSaveable { mutableStateOf<DisplayDialog?>(null) }
@@ -120,7 +120,12 @@ internal fun DisplaySettings(settings: Settings, save: (Settings) -> Unit) {
         ToggleRow(tr(R.string.text_headless), "", settings.display == DisplayPath.Headless) {
             save(settings.copy(display = if (it) DisplayPath.Headless else DisplayPath.DirectSurface))
         }
-        if (settings.resolution == "native" && !settings.followsWindow) CatalogSelect(tr(R.string.workspace_render_scale), settings.desktop.renderScale,
+        CatalogSelect(tr(R.string.desktop_interface_scale), settings.desktop.outputScale,
+            (listOf(0, 50, 75, 100, 125, 150, 175, 200, 250, 300, 400) + settings.desktop.outputScale + detectedScale).distinct().sorted(),
+            { if (it == 0) tr(R.string.desktop_auto_scale, detectedScale) else "$it%" }) {
+            save(settings.copy(desktop = settings.desktop.copy(outputScale = it)))
+        }
+        if (settings.followsWindow || settings.dimensions == null) CatalogSelect(tr(R.string.workspace_render_scale), settings.desktop.renderScale,
             listOf(30, 50, 75, 100, 125, 150, 200, 250, 300), { "$it%" }) {
             save(settings.copy(desktop = settings.desktop.copy(renderScale = it)))
         }

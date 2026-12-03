@@ -101,7 +101,8 @@ internal class WorkspaceStore(files: File, nativeDirectory: File,
                 runtimePin = savedRuntime.takeIf(String::isNotEmpty)?.let(RuntimeMode::valueOf),
                 guestUsername = info.optString("guestUsername",
                     if (info.optBoolean("managedUser", info.has("preset"))) "workspace-${Process.myUid()}" else defaultGuestUsername),
-                installRuntimePackages = info.optBoolean("installRuntimePackages"))
+                installRuntimePackages = info.optBoolean("installRuntimePackages"),
+                detectedScale = info.optInt("detectedScale").takeIf { it in 50..400 })
             val configuration = configured?.let { GuestConfiguration.decode(it, name) }
                 ?: info.optJSONObject("preset")?.let(GuestPreset::decode)?.configuration
                 ?: migrateLegacyDesktop(distribution, root, preferences.settings(distribution))
@@ -156,6 +157,13 @@ internal class WorkspaceStore(files: File, nativeDirectory: File,
     }
 
     @Synchronized
+    fun recordScale(distribution: Distribution, scale: Int) {
+        val file = metadata(distribution.id)
+        val data = file.readOrNull()?.let(::JSONObject) ?: return
+        file.write(data.put("detectedScale", scale).toString())
+    }
+
+    @Synchronized
     fun saveConfiguration(distribution: Distribution, configuration: GuestConfiguration) {
         val file = metadata(distribution.id)
         val data = JSONObject(checkNotNull(file.readOrNull()))
@@ -177,7 +185,7 @@ internal class WorkspaceStore(files: File, nativeDirectory: File,
         val current = distributions().firstOrNull { row ->
             row.external?.let { it.path == source.path && it.user == source.user } == true
         }
-        val entry = current?.copy(name = name.trim(), external = source, release = source.release)
+        val entry = current?.copy(name = name.trim(), external = source, release = source.release, detectedScale = null)
             ?: Distribution(UUID.randomUUID().toString(), name.trim(), source)
         val directory = File(distros, entry.id).apply { mkdirs() }
         val metadata = AtomicFile(File(directory, "metadata.json"))

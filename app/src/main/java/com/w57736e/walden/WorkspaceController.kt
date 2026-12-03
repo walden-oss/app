@@ -86,6 +86,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import com.w57736e.walden.display.guestOutputScale
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.w57736e.walden.launcher.CatalogFiles
 import com.w57736e.walden.launcher.LauncherApp
 import com.w57736e.walden.launcher.scanDesktopApps
@@ -149,6 +152,7 @@ internal data class DriverCatalog(
 
 internal class WorkspaceController(private val context: Context) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scaleDetection = Mutex()
     private val transcript = SessionTranscript(scope, SessionLogStore.logLimit)
     val liveLog get() = transcript.text
     fun logSnapshot() = transcript.snapshot()
@@ -482,6 +486,9 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
 
     init {
+        scope.launch { state.map { it.selected?.takeIf { row -> row.detectedScale == null }?.id }.distinctUntilChanged().collect { id ->
+            state.value.distributions.firstOrNull { it.id == id }?.let { detectScale(it) }
+        } }
         scope.launch { state.map { it.settings.devices }.distinctUntilChanged().collect(usb::configure) }
         runCatching {
             val distributions = store.distributions()
@@ -926,12 +933,37 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         }
     }
 
+    private fun catalog(distribution: Distribution) = CatalogFiles(distribution.external?.let(chroot::catalog) ?: ProcessBuilder(
+        File(context.applicationInfo.nativeLibraryDir, "libwalden_catalog.so").path, store.rootfs(distribution).path))
+
+    private fun desktopHome(distribution: Distribution, settings: Settings) = distribution.external?.home
+        ?: store.sessionAccount(distribution, settings.guestUsername, prepare = false)?.home ?: "/root"
+
+    suspend fun detectScale(distribution: Distribution): Int = scaleDetection.withLock {
+        val current = state.value.distributions.firstOrNull { it.id == distribution.id } ?: return@withLock 100
+        current.detectedScale?.let { return@withLock it }
+        val settings = store.preferences.settings(current)
+        val scale = try {
+            runInterruptible(Dispatchers.IO) {
+                catalog(current).use { files -> guestOutputScale(desktopHome(current, settings), settings.guestEnvironment) {
+                    files.read(it)?.decodeToString()
+                } }.also { store.recordScale(current, it) }
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return@withLock 100
+        }
+        state.update { value -> value.copy(
+            selected = value.selected?.let { if (it.id == current.id) it.copy(detectedScale = scale) else it },
+            distributions = value.distributions.map { if (it.id == current.id) it.copy(detectedScale = scale) else it }) }
+        scale
+    }
+
     suspend fun desktopApps(distribution: Distribution, onlyId: String? = null): List<LauncherApp> = runInterruptible(Dispatchers.IO) {
         val settings = store.preferences.settings(distribution)
-        val home = distribution.external?.home ?: store.sessionAccount(distribution, settings.guestUsername, prepare = false)?.home ?: "/root"
-        val reader = distribution.external?.let(chroot::catalog) ?: ProcessBuilder(
-            File(context.applicationInfo.nativeLibraryDir, "libwalden_catalog.so").path, store.rootfs(distribution).path)
-        CatalogFiles(reader).use { scanDesktopApps(it, home, settings.guestEnvironment, context.resources.configuration.locales[0], onlyId) }
+        catalog(distribution).use { scanDesktopApps(it, desktopHome(distribution, settings), settings.guestEnvironment,
+            context.resources.configuration.locales[0], onlyId) }
     }
 
     fun reportDesktop(ready: Boolean) {
@@ -971,7 +1003,8 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         val settings = store.preferences.settings(distribution).copy(display = DisplayPath.DirectSurface)
         val log = SessionTranscript(scope, SessionLogStore.logLimit)
         val runner = runner(scope, log).also { it.rootConfirmed = rootConfirmed }
-        val desktop = DesktopSession(context, settings, distribution, driver = desktopDriver(settings, distribution),
+        val resolved = distribution.copy(detectedScale = distribution.detectedScale ?: detectScale(distribution))
+        val desktop = DesktopSession(context, settings, resolved, driver = desktopDriver(settings, distribution),
             rootConfirmed = rootConfirmed, action = action.copy(command = app.entry.command), foreground = foreground)
         val plan = GuestLaunch(distribution, settings, distribution.runtime(settings.runtime), desktop, false, null, emptyList())
         return AppGuest(app, desktop, runner, plan, log)

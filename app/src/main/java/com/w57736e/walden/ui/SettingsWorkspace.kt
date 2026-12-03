@@ -271,7 +271,12 @@ private fun SettingsDetail(
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         when (section) {
-            SettingSection.Display -> DisplaySettings(settings, save)
+            SettingSection.Display -> {
+                androidx.compose.runtime.LaunchedEffect(distribution?.id) {
+                    if (distribution != null && distribution.detectedScale == null) controller.detectScale(distribution)
+                }
+                DisplaySettings(settings, distribution?.detectedScale ?: 100, save)
+            }
             SettingSection.Input -> InputSettings(settings, save, distribution == null,
                 keyboard = { onDetail(SettingDetail.Keyboard) },
                 terminalShortcuts = { onDetail(SettingDetail.TerminalShortcuts) },

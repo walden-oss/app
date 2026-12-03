@@ -338,4 +338,6 @@
     <string name="desktop_presentation">Presentation</string>
     <string name="desktop_pan_pixels">Drag with three fingers to pan a desktop larger than the window.</string>
     <string name="desktop_device_native">Device native</string>
+    <string name="desktop_interface_scale">Interface scale</string>
+    <string name="desktop_auto_scale">Automatic · %1$d%%</string>
 </resources>

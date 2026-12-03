@@ -286,6 +286,7 @@ void Host::configure(Surface& surface) {
             w && w->height ? w->height : height, &states);
     } else return;
     surface.configure = serial();
+    surface.outstanding_configures.push_back(surface.configure);
     xdg_surface_send_configure(surface.shell, surface.configure);
 }
 

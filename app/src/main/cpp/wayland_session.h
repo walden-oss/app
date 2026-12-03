@@ -97,6 +97,7 @@ struct Surface {
     int bufferScale = 1, bufferTransform = WL_OUTPUT_TRANSFORM_NORMAL;
     ShmDamage pendingDamage, pendingSurfaceDamage, readyDamage;
     uint32_t configure = 0;
+    std::deque<uint32_t> outstanding_configures;
     bool acknowledged = false;
     wl_list pending_callbacks{}, active_callbacks{};
     Surface(Host* owner, wl_resource* r) : host(owner), resource(r) {

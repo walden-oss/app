@@ -54,6 +54,7 @@ void Host::commit(Surface& surface) {
                 remove_window(surface);
                 surface.acknowledged = false;
                 surface.configure = 0;
+                surface.outstanding_configures.clear();
             } else surface.pending.release();
         } else if (surface.pending.resource && surface.toplevel && surface.acknowledged) {
             if (!shown) {
@@ -177,10 +178,7 @@ void Host::change_output(Input& output) {
         cursor_y = std::clamp(cursor_y * output.code / height, 0.0, output.code - 1.0);
         width = output.action;
         height = output.code;
-        if (shown) {
-            shown->ready.release();
-            shown->acknowledged = false;
-        }
+        if (shown) shown->ready.release();
         __android_log_print(ANDROID_LOG_DEBUG, "WorkspaceWayland", "Output resized to %d x %d", width, height);
     }
     target_width = view_width;

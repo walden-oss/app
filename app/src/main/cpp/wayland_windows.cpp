@@ -197,7 +197,16 @@ const struct xdg_surface_interface shell_methods = {
         if (auto* s = surface_of(r); s && s->window) { s->window->geometry_x = x; s->window->geometry_y = y; }
     },
     [](wl_client*, wl_resource* r, uint32_t serial) {
-        if (auto* s = surface_of(r); s && s->configure == serial) s->acknowledged = true;
+        auto* s = surface_of(r);
+        if (!s) return;
+        auto& pending = s->outstanding_configures;
+        auto it = std::find(pending.begin(), pending.end(), serial);
+        if (it == pending.end()) {
+            wl_resource_post_error(r, XDG_SURFACE_ERROR_INVALID_SERIAL, "Unknown configure serial %u", serial);
+            return;
+        }
+        pending.erase(pending.begin(), std::next(it));
+        s->acknowledged = true;
     }
 };
 

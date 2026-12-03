@@ -1057,7 +1057,22 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         session = scope.launch(Dispatchers.IO) {
             var exitCode: Int? = null
             try {
-                exitCode = sessionRunner.run(plan, terminal, { state.value.running }, ::diagnostic)
+                kotlinx.coroutines.coroutineScope {
+                    val monitor = desktop?.takeIf { it.action != null && it.settings.desktop.outputScale == 0 }?.let {
+                        launch {
+                            com.w57736e.walden.display.observeGuestOutput(it.storage, it.socket,
+                                File(context.applicationInfo.nativeLibraryDir, "libwalden_output_scale.so"),
+                                { if (it.activeRuntime == RuntimeMode.Chroot) chroot.requireSuperuser() else null }) { scale ->
+                                scaleDetection.withLock {
+                                    if (state.value.distributions.any { row -> row.id == distribution.id && row.detectedScale != scale })
+                                        rememberOutputScale(distribution, scale)
+                                }
+                            }
+                        }
+                    }
+                    try { exitCode = sessionRunner.run(plan, terminal, { state.value.running }, ::diagnostic) }
+                    finally { monitor?.cancel() }
+                }
             } finally {
                 terminal?.finish()
                 archive(SessionLogEntry(startedAt, distribution.name, transcript.snapshot(), distribution.id))

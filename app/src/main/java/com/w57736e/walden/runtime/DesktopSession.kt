@@ -172,7 +172,11 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
             if (hardware) stageDriver(mode) else null, driver?.id)
     }
 
+    @Volatile var activeRuntime: RuntimeMode? = null
+        private set
+
     fun configureRuntime(mode: RuntimeMode): DesktopMedia = synchronized(mediaLock) {
+        activeRuntime = mode
         mediaState.value.copy(speaker = speakerOverride ?: settings.devices.speaker.enabledFor(mode)).also(::publishMedia)
     }
 

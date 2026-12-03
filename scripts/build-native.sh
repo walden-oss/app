@@ -158,6 +158,7 @@ build_protocol linux-dmabuf "$dmabuf"
 build_protocol viewporter "$protocols/stable/viewporter/viewporter.xml"
 build_protocol fractional-scale "$protocols/staging/fractional-scale/fractional-scale-v1.xml"
 cpp="$repo/app/src/main/cpp"
+"$compiler" -std=c17 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -pie "$cpp/output_scale.c" -lm -o "$out/libwalden_output_scale.so"
 "$cxx" -std=c++20 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ \
     -I"$wayland/src" -I"$stage" -I"$vterm/include" \
     "$cpp/display.cpp" "$cpp/vulkan_display.cpp" "$cpp/vulkan_ahb.cpp" "$cpp/vulkan_dmabuf.cpp" "$cpp/terminal_screen.cpp" "$cpp/terminal_graphics.cpp" "$cpp/terminal_renderer.cpp" \

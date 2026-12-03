@@ -992,7 +992,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 .also { if (it == null) message(tr(R.string.driver_guest_incompatible)) }
         }
 
-    suspend fun prepareApp(containerId: String, actionId: String, desktopId: String, scope: CoroutineScope,
+    suspend fun prepareApp(containerId: String, actionId: String, desktopId: String, scope: CoroutineScope, log: SessionTranscript,
                            foreground: () -> Boolean): AppGuest {
         val distribution = state.value.distributions.firstOrNull { it.id == containerId }
         val action = distribution?.configuration?.launch?.actions?.firstOrNull {
@@ -1001,7 +1001,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         require(distribution != null && action != null) { tr(R.string.launcher_app_missing) }
         val app = desktopApps(distribution, desktopId).singleOrNull() ?: error(tr(R.string.launcher_app_missing))
         val settings = store.preferences.settings(distribution).copy(display = DisplayPath.DirectSurface)
-        val log = SessionTranscript(scope, SessionLogStore.logLimit)
         val runner = runner(scope, log).also { it.rootConfirmed = rootConfirmed }
         val resolved = distribution.copy(detectedScale = distribution.detectedScale ?: detectScale(distribution))
         val desktop = DesktopSession(context, settings, resolved, driver = desktopDriver(settings, distribution),

@@ -117,6 +117,9 @@ internal fun DisplaySettings(settings: Settings, detectedScale: Int, save: (Sett
         }
     }
     SettingsPanel(tr(R.string.text_display_behavior)) {
+        ToggleRow(tr(R.string.desktop_show_launch_log), "", settings.desktop.showLaunchLog) {
+            save(settings.copy(desktop = settings.desktop.copy(showLaunchLog = it)))
+        }
         ToggleRow(tr(R.string.text_headless), "", settings.display == DisplayPath.Headless) {
             save(settings.copy(display = if (it) DisplayPath.Headless else DisplayPath.DirectSurface))
         }

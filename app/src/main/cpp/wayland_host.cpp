@@ -118,6 +118,10 @@ void Host::render(Surface& surface, WaylandShmOutput& output, int64_t timeline) 
                 surface.ready.set(nullptr);
             } else surface.ready.release();
         }
+        if (submitted != previous_submissions && window_presented && surface.toplevel && !surface.window->presented) {
+            surface.window->presented = true;
+            callback_env->CallVoidMethod(callback_view, window_presented, surface.window->id);
+        }
         surface.readyDamage = {};
         if (measure) {
             const auto finished = Clock::now();
@@ -296,6 +300,7 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
             auto type = env->GetObjectClass(self);
             host.window_changed = env->GetMethodID(type, "windowChanged", "(IIIIIIZ[B[B)V");
             host.focused_editor = env->GetMethodID(type, "focusedEditor", "(I)V");
+            host.window_presented = env->GetMethodID(type, "windowPresented", "(I)V");
         }
     }
     if (ready) env->CallVoidMethod(self, ready);

@@ -15,6 +15,7 @@ import com.w57736e.walden.runtime.DesktopSession
 import com.w57736e.walden.runtime.GuestLaunch
 import com.w57736e.walden.runtime.GuestSessionRunner
 import com.w57736e.walden.runtime.SessionTranscript
+import com.w57736e.walden.store.SessionLogStore
 import com.w57736e.walden.tr
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +34,8 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
     private val initialContent: android.util.Size, private val newWindow: (Int) -> Boolean, private val finished: (String?) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val log = SessionTranscript(scope, SessionLogStore.logLimit)
+    val presented = androidx.compose.runtime.mutableStateSetOf<Int>()
     private val ready = CompletableDeferred<Unit>()
     @Volatile private var stopping = false
     @Volatile var foreground = false
@@ -48,7 +51,8 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
     private val focused = mutableSetOf<Int>()
     private val pending = linkedSetOf<Int>()
     val host: DesktopSurface = DesktopSurface({}, onWindow = { window -> main.post { changed(window) } },
-        onEditor = { id -> main.post { editorWindow = id } }) {
+        onEditor = { id -> main.post { editorWindow = id } },
+        onPresented = { id -> main.post { if (id in windows) presented.add(id) } }) {
         ready.complete(Unit)
         if (stopping) stopHost()
     }
@@ -60,6 +64,7 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
             if (lastTop) main.postDelayed({
                 if (!ended && windows.values.none { it.parent == 0 }) stop()
             }, 500)
+            presented.remove(window.id)
             pending.remove(window.id)
             focus(window.id, false)
             return
@@ -94,11 +99,12 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
 
     fun start() {
         val started = System.currentTimeMillis()
+        log.appendLine(tr(R.string.desktop_opening_entry, request.desktop))
         scope.launch {
             var failure: String? = null
             try {
                 val app = withContext(Dispatchers.IO) {
-                    workspace.prepareApp(request.container, request.action, request.desktop, scope) { foreground }
+                    workspace.prepareApp(request.container, request.action, request.desktop, scope, log) { foreground }
                 }
                 guest = app
                 if (!stopping) withContext(Dispatchers.IO) { run(app) }

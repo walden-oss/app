@@ -25,7 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.w57736e.walden.WorkspaceApplication
 import com.w57736e.walden.input.FocusedWorkspaceKeyboard
 import com.w57736e.walden.input.HardwareInputRouter
-import com.w57736e.walden.ui.WorkspaceLoadingIndicator
+import com.w57736e.walden.ui.DesktopStartupStatus
 import com.w57736e.walden.ui.WorkspaceTheme
 
 class WaylandWindowActivity : ComponentActivity() {
@@ -86,7 +86,8 @@ class WaylandWindowActivity : ComponentActivity() {
                     if (active != null && top != null && guest != null) AndroidView(
                         factory = { WindowLayers(it, active, guest.desktop, keyboard, id) },
                         update = { it.show(layers, active.editorWindow) }, modifier = Modifier.fillMaxSize())
-                    else if (!closed) WorkspaceLoadingIndicator()
+                    if (!closed) DesktopStartupStatus(active?.log?.text, active == null || id !in active.presented,
+                        guest?.desktop?.settings?.desktop?.showLaunchLog == true)
                 }
             }
         }

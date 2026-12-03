@@ -339,4 +339,6 @@
     <string name="desktop_device_native">设备原生</string>
     <string name="desktop_interface_scale">界面缩放</string>
     <string name="desktop_auto_scale">自动 · %1$d%%</string>
+    <string name="desktop_show_launch_log">启动时显示会话日志</string>
+    <string name="desktop_opening_entry">正在打开 %1$s</string>
 </resources>

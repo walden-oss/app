@@ -75,7 +75,7 @@ struct BufferRef {
 struct Window {
     int id, x = 0, y = 0, width = 0, height = 0;
     int geometry_x = 0, geometry_y = 0;
-    bool published = false, visible = true;
+    bool published = false, visible = true, presented = false;
     std::string title, app_id;
     WaylandShmOutput target;
     std::shared_ptr<WaylandLayer> layer;
@@ -149,7 +149,7 @@ public:
     Surface* shown = nullptr;
     std::map<int, Surface*> windows;
     int next_window = 0;
-    jmethodID window_changed = nullptr, focused_editor = nullptr;
+    jmethodID window_changed = nullptr, focused_editor = nullptr, window_presented = nullptr;
     std::set<uint32_t> keys;
     std::set<int> touches;
     double cursor_x = 0, cursor_y = 0;

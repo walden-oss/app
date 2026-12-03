@@ -55,6 +55,7 @@ internal data class DesktopPreferences(
     val handleIdleOpacity: Int = 35,
     val renderScale: Int = 100,
     val outputScale: Int = 0,
+    val showLaunchLog: Boolean = false,
     val backAction: DesktopBackAction = DesktopBackAction.Backspace,
     val doubleBackMillis: Int = 350,
     val keyboardWithHardware: Boolean = true,
@@ -70,7 +71,7 @@ internal data class DesktopPreferences(
         .put("rememberOverlays", rememberOverlays).put("toolbarEnabled", toolbarEnabled)
         .put("toolbarInitiallyVisible", toolbarInitiallyVisible)
         .put("toolbarEdge", toolbarEdge.name).put("handleIdleOpacity", handleIdleOpacity)
-        .put("outputScale", outputScale).put("renderScale", renderScale).put("backAction", backAction.name).put("doubleBackMillis", doubleBackMillis)
+        .put("showLaunchLog", showLaunchLog).put("outputScale", outputScale).put("renderScale", renderScale).put("backAction", backAction.name).put("doubleBackMillis", doubleBackMillis)
         .put("keyboardWithHardware", keyboardWithHardware)
         .put("pictureInPicture", pictureInPicture))
 
@@ -99,6 +100,7 @@ internal data class DesktopPreferences(
             toolbarInitiallyVisible = json.optBoolean("toolbarInitiallyVisible"),
             toolbarEdge = ToolbarEdge.entries.firstOrNull { it.name == json.optString("toolbarEdge") } ?: ToolbarEdge.Top,
             handleIdleOpacity = json.optInt("handleIdleOpacity", 35).coerceIn(20, 75),
+            showLaunchLog = json.optBoolean("showLaunchLog"),
             outputScale = json.optInt("outputScale").takeIf { it in 50..400 } ?: 0,
             renderScale = json.optInt("renderScale", 100).coerceIn(30, 300),
             backAction = DesktopBackAction.entries.firstOrNull { it.name == json.optString("backAction") }

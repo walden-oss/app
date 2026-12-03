@@ -340,4 +340,6 @@
     <string name="desktop_device_native">Device native</string>
     <string name="desktop_interface_scale">Interface scale</string>
     <string name="desktop_auto_scale">Automatic · %1$d%%</string>
+    <string name="desktop_show_launch_log">Show session log at launch</string>
+    <string name="desktop_opening_entry">Opening %1$s</string>
 </resources>

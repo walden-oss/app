@@ -59,6 +59,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+private enum class ConfigurationTab(val title: Int) {
+    Launch(R.string.container_config_launch), Install(R.string.container_config_install)
+}
+
 @Composable
 internal fun ContainerConfigurationEditor(distribution: Distribution, state: WorkspaceState, controller: WorkspaceController) {
     val configuration = distribution.configuration

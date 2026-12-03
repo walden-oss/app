@@ -5,7 +5,7 @@ import org.junit.Test
 import java.util.Locale
 
 class DesktopEntryTest {
-    private fun parse(exec: String, fields: String = "") = DesktopEntry.parse("example.desktop",
+    private fun parse(exec: String, fields: String = "", desktops: Set<String> = emptySet()) = DesktopEntry.parse("example.desktop",
         "/usr/share/applications/example.desktop", """
             [Desktop Entry]
             Type=Application
@@ -13,7 +13,7 @@ class DesktopEntryTest {
             Name[zh_CN]=示例
             Icon=example
             Exec=$exec
-        """.trimIndent() + "\n" + fields, Locale.SIMPLIFIED_CHINESE, emptySet(), "/home/guest") {
+        """.trimIndent() + "\n" + fields, Locale.SIMPLIFIED_CHINESE, desktops, "/home/guest") {
             if (it == "example") "/usr/bin/example" else null
         }
 
@@ -29,6 +29,15 @@ class DesktopEntryTest {
         for (field in listOf("Hidden=true", "NoDisplay=true", "TryExec=missing", "OnlyShowIn=GNOME;"))
             assertNull(parse("example", field))
         assertNull(parse("missing"))
+    }
+
+    @Test fun honorsTheConfiguredXdgDesktopForPositiveAndNegativeVisibility() {
+        val desktops = setOf("Example", "GNOME")
+        assertNotNull(parse("example", "OnlyShowIn=GNOME;KDE;", desktops))
+        assertNull(parse("example", "NotShowIn=KDE;Example;", desktops))
+        assertNotNull(parse("example", "NotShowIn=KDE;", desktops))
+        assertNull(parse("example", "Type=Link"))
+        assertNull(parse("example", "Type=Directory"))
     }
 
     @Test fun distinguishesNativeTerminalsFromVisibleDesktopServices() {

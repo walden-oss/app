@@ -13,10 +13,12 @@ import com.w57736e.walden.display.DesktopInputPort
 import com.w57736e.walden.display.WaylandInputView
 import com.w57736e.walden.display.WaylandWindow
 import com.w57736e.walden.input.HardwareInputRouter
-import com.w57736e.walden.model.Settings
+import com.w57736e.walden.runtime.DesktopSession
 
-internal class WindowLayers(context: Context, private val session: AppWindowSession, private val settings: Settings,
+internal class WindowLayers(context: Context, private val session: AppWindowSession, desktop: DesktopSession,
     keyboard: HardwareInputRouter, private val rootId: Int) : FrameLayout(context) {
+    private val settings = desktop.settings
+    private val scale = desktop.windowScale
     private val root = output(rootId, keyboard)
     private var editing = false
     private val popups = mutableMapOf<Int, PopupWindow>()
@@ -29,6 +31,7 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
         return object : WaylandInputView(context, settings, settings.touch, keyboard, input, id,
             toggleControls = { input.toggleIme?.invoke(true) }) {
             override val host = session.host
+            override val inputSize get() = scale.logical(width) to scale.logical(height)
             override val keyboardWindowId get() = layers.lastOrNull { it.popup }?.id ?: rootId
             override fun onWindowVisibilityChanged(visibility: Int) {
                 super.onWindowVisibilityChanged(visibility)
@@ -42,7 +45,7 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
                 holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) {}
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
-                        if (w > 0 && h > 0) host.updateOutput(holder.surface, w, h, w, h, id)
+                        if (w > 0 && h > 0) host.updateOutput(holder.surface, scale.raster(width), scale.raster(height), width, height, id)
                     }
                     override fun surfaceDestroyed(holder: SurfaceHolder) = host.updateOutput(null, 0, 0, 0, 0, id)
                 })
@@ -68,12 +71,15 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
         for (layer in layers) {
             val anchor = if (layer.parent == rootId) root else popups[layer.parent]?.contentView ?: continue
             if (!anchor.isAttachedToWindow || layer.width <= 0 || layer.height <= 0) continue
-            val y = layer.y - anchor.height
+            val x = scale.pixels(layer.x)
+            val y = scale.pixels(layer.y) - anchor.height
+            val width = scale.pixels(layer.width).coerceAtLeast(1)
+            val height = scale.pixels(layer.height).coerceAtLeast(1)
             val popup = popups[layer.id]
-            if (popup != null) popup.update(anchor, layer.x, y, layer.width, layer.height)
+            if (popup != null) popup.update(anchor, x, y, width, height)
             else {
                 val view = output(layer.id, HardwareInputRouter())
-                popups[layer.id] = PopupWindow(view, layer.width, layer.height, false).apply {
+                popups[layer.id] = PopupWindow(view, width, height, false).apply {
                     setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                     isOutsideTouchable = layer.popup
                     setTouchModal(false)
@@ -83,7 +89,7 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
                             if (it) session.closeWindow(layer.id)
                         }
                     }
-                    showAsDropDown(anchor, layer.x, y, Gravity.LEFT)
+                    showAsDropDown(anchor, x, y, Gravity.LEFT)
                 }
                 view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                     if (layers.any { it.parent == layer.id }) post(::sync)

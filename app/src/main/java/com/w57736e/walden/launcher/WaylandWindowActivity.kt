@@ -39,7 +39,12 @@ class WaylandWindowActivity : ComponentActivity() {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             val service = (binder as WaylandWindowService.Connection).service
-            session = service.open(request, requestedWindow)
+            val metrics = windowManager.currentWindowMetrics
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars() or
+                android.view.WindowInsets.Type.displayCutout())
+            val content = android.util.Size((metrics.bounds.width() - insets.left - insets.right).coerceAtLeast(1),
+                (metrics.bounds.height() - insets.top - insets.bottom).coerceAtLeast(1))
+            session = service.open(request, requestedWindow, content)
             if (session == null) finishAndRemoveTask()
         }
         override fun onServiceDisconnected(name: ComponentName) { finishAndRemoveTask() }
@@ -79,7 +84,7 @@ class WaylandWindowActivity : ComponentActivity() {
                 }
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
                     if (active != null && top != null && guest != null) AndroidView(
-                        factory = { WindowLayers(it, active, guest.desktop.settings, keyboard, id) },
+                        factory = { WindowLayers(it, active, guest.desktop, keyboard, id) },
                         update = { it.show(layers, active.editorWindow) }, modifier = Modifier.fillMaxSize())
                     else if (!closed) WorkspaceLoadingIndicator()
                 }

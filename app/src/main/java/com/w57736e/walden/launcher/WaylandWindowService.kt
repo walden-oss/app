@@ -58,7 +58,7 @@ class WaylandWindowService : Service() {
         return START_NOT_STICKY
     }
 
-    internal fun open(request: WindowRequest, window: Int): AppWindowSession? {
+    internal fun open(request: WindowRequest, window: Int, content: android.util.Size): AppWindowSession? {
         sessions[request.session]?.let { return it }
         if (window != 0) {
             if (sessions.isEmpty()) stopSelf()
@@ -71,7 +71,7 @@ class WaylandWindowService : Service() {
             if (sessions.isEmpty()) stopSelf()
             return null
         }
-        val session = AppWindowSession(request, workspace, newWindow = { id ->
+        val session = AppWindowSession(request, workspace, content, newWindow = { id ->
             val task = request.intent(this, id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val visible = sessions[request.session]?.foreground == true
             if (visible) startActivity(task) else notifications.notify(1, notification(task))

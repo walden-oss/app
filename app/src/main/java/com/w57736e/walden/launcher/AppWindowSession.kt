@@ -30,7 +30,7 @@ internal data class AppGuest(val app: LauncherApp, val desktop: DesktopSession, 
     val plan: GuestLaunch, val log: SessionTranscript)
 
 internal class AppWindowSession(val request: WindowRequest, private val workspace: WorkspaceController,
-    private val newWindow: (Int) -> Boolean, private val finished: (String?) -> Unit) {
+    private val initialContent: android.util.Size, private val newWindow: (Int) -> Boolean, private val finished: (String?) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ready = CompletableDeferred<Unit>()
@@ -127,9 +127,10 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
         val server = async(Dispatchers.IO) {
             try {
                 val result = host.run(null, desktop.socket.path, desktop.ahbSocket?.path.orEmpty(),
-                    800, 600, 0, 0, settings.refreshHz, settings.frameCapHz, settings.buffers,
+                    desktop.windowScale.raster(initialContent.width), desktop.windowScale.raster(initialContent.height),
+                    0, 0, settings.refreshHz, settings.frameCapHz, settings.buffers,
                     settings.acquireFence, false, desktop.keymap, desktop.frameLogInterval,
-                    desktop.guestUid, settings.graphicsTuning.nativeFlags, windowed = true)
+                    desktop.guestUid, settings.graphicsTuning.nativeFlags, windowed = true, outputScale = desktop.outputScale)
                 ready.completeExceptionally(IllegalStateException(result))
             } finally {
                 ready.completeExceptionally(IllegalStateException(tr(R.string.text_wayland_session_failed)))

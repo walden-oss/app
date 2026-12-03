@@ -103,11 +103,15 @@ bool WaylandShmOutput::present(wl_shm_buffer* source, ShmDamage damage) {
     const int width = wl_shm_buffer_get_width(source), height = wl_shm_buffer_get_height(source);
     const int stride = wl_shm_buffer_get_stride(source);
     const uint32_t format = wl_shm_buffer_get_format(source);
+    if (fitBuffer && (previousWidth != width || previousHeight != height) &&
+        ANativeWindow_setBuffersGeometry(window.get(), width, height,
+            transparent ? WINDOW_FORMAT_RGBA_8888 : WINDOW_FORMAT_RGBX_8888) != 0) return false;
+    const int boundsWidth = fitBuffer ? width : targetWidth, boundsHeight = fitBuffer ? height : targetHeight;
     auto area = damage.bounds;
-    area.left = std::clamp(area.left, 0, targetWidth);
-    area.right = std::clamp(area.right, 0, targetWidth);
-    area.top = std::clamp(area.top, 0, targetHeight);
-    area.bottom = std::clamp(area.bottom, 0, targetHeight);
+    area.left = std::clamp(area.left, 0, boundsWidth);
+    area.right = std::clamp(area.right, 0, boundsWidth);
+    area.top = std::clamp(area.top, 0, boundsHeight);
+    area.bottom = std::clamp(area.bottom, 0, boundsHeight);
     const bool full = damage.full || empty(area) || previousWidth != width ||
         previousHeight != height || previousFormat != format;
     ANativeWindow_Buffer output{};

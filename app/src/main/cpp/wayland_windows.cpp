@@ -252,6 +252,7 @@ void Host::create_window(Surface& s) {
     windows.emplace(next_window, &s);
     s.window->target.vectorized = target.vectorized;
     s.window->target.transparent = s.parent.resource != nullptr;
+    s.window->target.fitBuffer = true;
 }
 
 void Host::publish_window(Surface& s) {
@@ -292,7 +293,8 @@ void Host::window_output(Surface& s, Input& output) {
     auto& w = *s.window;
     const bool attached = output.window != nullptr;
     const bool resize = attached && (w.target.targetWidth != output.action || w.target.targetHeight != output.code);
-    if (!resize && w.target.window.get() == output.window.get()) return;
+    if (!resize && w.target.window.get() == output.window.get() &&
+        (!w.layer || (w.layer->width == output.x && w.layer->height == output.y))) return;
     if (ahb) {
         if (!w.layer) {
             w.layer = std::make_shared<WaylandLayer>();
@@ -303,9 +305,20 @@ void Host::window_output(Surface& s, Input& output) {
     w.target.set(std::move(output.window), output.action, output.code, hz);
     if (attached) {
         if (s.toplevel) {
-            w.width = output.action;
-            w.height = output.code;
-            configure(s);
+            if (!windows.empty() && windows.begin()->second == &s && (width != output.action || height != output.code)) {
+                width = output.action;
+                height = output.code;
+                for (auto* r : outputs) {
+                    send_mode(r);
+                    if (wl_resource_get_version(r) >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(r);
+                }
+            }
+            const int next_width = logical(output.action), next_height = logical(output.code);
+            if (w.width != next_width || w.height != next_height) {
+                w.width = next_width;
+                w.height = next_height;
+                configure(s);
+            }
         }
         schedule();
     }

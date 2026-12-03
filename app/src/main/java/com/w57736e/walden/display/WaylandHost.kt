@@ -32,7 +32,7 @@ internal class DesktopSurface(private val onFirstFrame: () -> Unit,
 
     private external fun vsync(sequence: Long, frameTime: Long, vsyncId: Long, deadline: Long)
     external fun run(surface: Surface?, socket: String, ahb: String, width: Int, height: Int, viewWidth: Int, viewHeight: Int, hz: Int,
-        cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int, guestUid: Int, graphicsOptions: Int, windowed: Boolean = false): String
+        cap: Int, buffers: Int, acquire: Boolean, fullscreen: Boolean, keymap: String, statsSeconds: Int, guestUid: Int, graphicsOptions: Int, windowed: Boolean = false, outputScale: Int = 100): String
     external fun updateOutput(surface: Surface?, width: Int, height: Int, viewWidth: Int, viewHeight: Int, windowId: Int = 0)
     external fun event(type: Int, action: Int, code: Int, x: Double, y: Double, windowId: Int = 0)
     external fun editText(utf8: ByteArray, preedit: Boolean, windowId: Int = 0): Boolean

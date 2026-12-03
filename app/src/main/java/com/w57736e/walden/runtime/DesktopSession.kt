@@ -35,6 +35,7 @@ internal class DesktopSession(context: Context, val settings: Settings, distribu
 ) : AutoCloseable {
     val containerId = distribution.id
     val outputScale = settings.desktop.outputScale.takeIf { it > 0 } ?: distribution.detectedScale ?: 100
+    val windowScale = com.w57736e.walden.display.WindowScale(settings.desktop.renderScale, outputScale)
     val frameLogInterval = if (preset == null) 0 else settings.statisticsSeconds
     val storage: File = Files.createTempDirectory(context.cacheDir.toPath(), "ww-").toFile()
     private val requestedRuntime = distribution.runtime(settings.runtime).let {

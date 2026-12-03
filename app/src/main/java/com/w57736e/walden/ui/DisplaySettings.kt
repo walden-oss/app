@@ -127,7 +127,8 @@ internal fun DisplaySettings(settings: Settings, detectedScale: Int, save: (Sett
         }
         if (settings.followsWindow || settings.dimensions == null) CatalogSelect(tr(R.string.workspace_render_scale), settings.desktop.renderScale,
             listOf(30, 50, 75, 100, 125, 150, 200, 250, 300), { "$it%" }) {
-            save(settings.copy(desktop = settings.desktop.copy(renderScale = it)))
+            save(settings.copy(desktop = settings.desktop.copy(renderScale = it,
+                followWindow = if (settings.display == DisplayPath.Headless) settings.desktop.followWindow else settings.followsWindow)))
         }
         ToggleRow(tr(R.string.text_fullscreen), "", settings.fullscreen) {
             save(settings.copy(fullscreen = it))

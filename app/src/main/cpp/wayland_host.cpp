@@ -227,7 +227,7 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jobject surface, jstring socket_path,
     jstring ahb_path, jint width, jint height, jint view_width, jint view_height, jint hz, jint cap, jint buffers,
     jboolean acquire, jboolean fullscreen,
-    jstring keymap, jint stats_seconds, jint guest_uid, jint graphics_options, jboolean windowed)
+    jstring keymap, jint stats_seconds, jint guest_uid, jint graphics_options, jboolean windowed, jint output_scale)
 {
     auto* source = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
     auto window = source ? std::shared_ptr<ANativeWindow>(source, ANativeWindow_release) : nullptr;
@@ -250,6 +250,7 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
         return env->NewStringUTF("无法创建 Wayland 套接字");
     }
     Host host(width, height, hz, cap, fullscreen, std::move(text), stats_seconds);
+    host.scale_percent = std::clamp<int>(output_scale, 50, 400);
     host.headless = !surface && !windowed;
     host.target.vectorized = graphics_options & FastShm;
     host.target_width = view_width;

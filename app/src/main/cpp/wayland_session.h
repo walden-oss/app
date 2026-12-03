@@ -124,6 +124,8 @@ public:
     wl_event_loop* loop = display ? wl_display_get_event_loop(display) : nullptr;
     WaylandShmOutput target;
     int width, height;
+    int scale_percent = 100;
+    int logical(int pixels) const { return std::max(1, (pixels * 100 + scale_percent / 2) / scale_percent); }
     int target_width = 0, target_height = 0;
     bool headless = false;
     const int hz;

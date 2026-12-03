@@ -282,8 +282,8 @@ void Host::configure(Surface& surface) {
             surface.window ? XDG_TOPLEVEL_STATE_MAXIMIZED : XDG_TOPLEVEL_STATE_FULLSCREEN};
         wl_array states{(fullscreen || surface.window ? 2 : 1) * sizeof(uint32_t), sizeof(values), values};
         const auto* w = surface.window.get();
-        xdg_toplevel_send_configure(surface.toplevel, w && w->width ? w->width : width,
-            w && w->height ? w->height : height, &states);
+        xdg_toplevel_send_configure(surface.toplevel, w && w->width ? w->width : logical(width),
+            w && w->height ? w->height : logical(height), &states);
     } else return;
     surface.configure = serial();
     surface.outstanding_configures.push_back(surface.configure);
@@ -326,7 +326,7 @@ bool registerProtocols(Host& host) {
         });
         wl_output_send_geometry(r, 0, 0, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "Android", "Workspace", WL_OUTPUT_TRANSFORM_NORMAL);
         host->send_mode(r);
-        if (v >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(r, 1);
+        if (v >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(r, (host->scale_percent + 99) / 100);
         if (v >= WL_OUTPUT_NAME_SINCE_VERSION) {
             wl_output_send_name(r, "ANDROID-1");
             wl_output_send_description(r, "Workspace nested output");

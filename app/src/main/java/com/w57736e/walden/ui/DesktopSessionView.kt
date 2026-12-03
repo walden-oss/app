@@ -159,7 +159,7 @@ internal fun DesktopSessionView(
             onFinished()
         }
         if (visibleOutput && !inPictureInPicture)
-            DesktopStartupStatus(controller.liveLog, !firstFrame, options.showLaunchLog, frameTimeout)
+            DesktopStartupStatus(controller.startupLog, !firstFrame, options.showLaunchLog, frameTimeout)
         if (!inPictureInPicture) {
             val overlayInsets = desktopOverlayInsets(options.avoidCutout)
             val safeStart = desktopOverlayStartInsets(overlayInsets)

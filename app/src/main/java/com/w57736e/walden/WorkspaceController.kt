@@ -156,6 +156,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     private val scaleRules by lazy { context.assets.open("display/output-scale.xml").bufferedReader().use { OutputScaleRules(it.readText()) } }
     private val transcript = SessionTranscript(scope, SessionLogStore.logLimit)
     val liveLog get() = transcript.text
+    val startupLog get() = transcript
     fun logSnapshot() = transcript.snapshot()
     private val chroot = ChrootEngine(context)
     private val store = WorkspaceStore(context.filesDir, File(context.applicationInfo.nativeLibraryDir), chroot::eraseManagedRootfs)

@@ -86,7 +86,7 @@ class WaylandWindowActivity : ComponentActivity() {
                     if (active != null && top != null && guest != null) AndroidView(
                         factory = { WindowLayers(it, active, guest.desktop, keyboard, id) },
                         update = { it.show(layers, active.editorWindow) }, modifier = Modifier.fillMaxSize())
-                    if (!closed) DesktopStartupStatus(active?.log?.text, active == null || id !in active.presented,
+                    if (!closed) DesktopStartupStatus(active?.log, active == null || id !in active.presented,
                         guest?.desktop?.settings?.desktop?.showLaunchLog == true)
                 }
             }

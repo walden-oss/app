@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 internal class SessionTranscript(scope: CoroutineScope, capacity: Int) {
@@ -17,12 +17,15 @@ internal class SessionTranscript(scope: CoroutineScope, capacity: Int) {
     private var size = 0
     private val updates = Channel<Unit>(Channel.CONFLATED)
     private val published = MutableStateFlow("")
+    private val tail = MutableStateFlow("")
     val text = published.asStateFlow()
+    val latestLine = tail.asStateFlow()
 
     init {
         scope.launch(Dispatchers.Default) {
-            published.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { subscribed ->
-                if (subscribed) {
+            combine(published.subscriptionCount, tail.subscriptionCount) { all, line -> (all > 0) to (line > 0) }
+                .distinctUntilChanged().collectLatest { (all, line) ->
+                if (all || line) {
                     publish()
                     for (ignored in updates) {
                         delay(125)
@@ -38,7 +41,7 @@ internal class SessionTranscript(scope: CoroutineScope, capacity: Int) {
         next = 0
         size = 0
         if (text.isNotEmpty()) write(text, newline = false)
-        if (published.subscriptionCount.value > 0) publish()
+        publish()
     }
 
     @Synchronized
@@ -60,19 +63,30 @@ internal class SessionTranscript(scope: CoroutineScope, capacity: Int) {
     }
 
     @Synchronized
-    fun snapshot(): String {
-        val first = (next - size + buffer.size) % buffer.size
-        val prefix = minOf(size, buffer.size - first)
-        return if (prefix == size) buffer.concatToString(first, first + size)
-        else buildString(size) {
+    fun snapshot(): String = slice(0, size)
+
+    private fun index(offset: Int) = (next - size + buffer.size + offset) % buffer.size
+
+    private fun slice(start: Int, length: Int): String {
+        val first = index(start)
+        val prefix = minOf(length, buffer.size - first)
+        return if (prefix == length) buffer.concatToString(first, first + length)
+        else buildString(length) {
             append(buffer, first, prefix)
-            append(buffer, 0, size - prefix)
+            append(buffer, 0, length - prefix)
         }
     }
 
     @Synchronized
     private fun publish() {
-        published.value = snapshot()
+        if (published.subscriptionCount.value > 0) published.value = snapshot()
+        if (tail.subscriptionCount.value > 0) {
+            var end = size
+            while (end > 0 && buffer[index(end - 1)].isWhitespace()) end--
+            var start = end
+            while (start > 0 && buffer[index(start - 1)] != '\n' && buffer[index(start - 1)] != '\r') start--
+            tail.value = slice(start, minOf(end - start, 2048))
+        }
     }
 
     private fun write(text: String, newline: Boolean) {

@@ -18,6 +18,7 @@ require 'process executable' test -L /proc/self/exe
 if [ "${container:-}" = workspace-chroot ] && [ -d /proc/self/fd ]; then
     require 'process executable resolves to the running shell' sh -c 'test "/proc/$$/exe" -ef "$(readlink "/proc/$$/exe")"'
     require 'process working directory resolves inside the guest' sh -c 'cd /usr && test /usr -ef "/proc/$$/cwd"'
+    require 'inherited pipe redirection' sh -c 'value=$(printf guest >/dev/fd/1 | cat) && test "$value" = guest'
 fi
 require 'directory descriptors' test -d /dev/fd
 require 'full character device' test -c /dev/full

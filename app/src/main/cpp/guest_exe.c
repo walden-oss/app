@@ -4,9 +4,13 @@
 #include <linux/auxvec.h>
 #include <linux/fcntl.h>
 #include <linux/limits.h>
+#include <linux/magic.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <string.h>
+#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include "shm_bridge.h"
@@ -47,30 +51,45 @@ ssize_t readlink(const char *path, char *buffer, size_t capacity)
     return readlinkat(AT_FDCWD, path, buffer, capacity);
 }
 
-// The scoped proc view renders fd targets as ordinary links. Ask the existing
-// desktop memory supervisor to re-open a shared memfd with read-only access.
 extern int openat(int dir, const char *path, int flags, ...);
+
+static int own_descriptor(const char *path)
+{
+    static const char proc[] = "/proc/self/fd/", dev[] = "/dev/fd/";
+    if (!strncmp(path, proc, sizeof(proc) - 1)) path += sizeof(proc) - 1;
+    else if (!strncmp(path, dev, sizeof(dev) - 1)) path += sizeof(dev) - 1;
+    else return -1;
+    if (*path < '0' || *path > '9') return -1;
+    int fd = 0;
+    do {
+        const int digit = *path++ - '0';
+        if (fd > (INT_MAX - digit) / 10) return -1;
+        fd = fd * 10 + digit;
+    } while (*path >= '0' && *path <= '9');
+    return *path ? -1 : fd;
+}
 
 static int workspace_open(const char *path, int flags, va_list args)
 {
     unsigned int mode = 0;
     if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) mode = va_arg(args, unsigned int);
     int original = openat(AT_FDCWD, path, flags, mode);
-    if (original >= 0 || *__errno_location() != ENOENT || (flags & ~O_CLOEXEC) != O_RDONLY) return original;
-    static const char prefix[] = "/proc/self/fd/";
-    for (size_t i = 0; i < sizeof(prefix) - 1; ++i)
-        if (path[i] != prefix[i]) return original;
-    const char *number = path + sizeof(prefix) - 1;
-    if (*number < '0' || *number > '9') return original;
-    unsigned int fd = 0;
-    do {
-        if (fd > (2147483647U - (unsigned int)(*number - '0')) / 10) return original;
-        fd = 10 * fd + (unsigned int)(*number++ - '0');
-    } while (*number >= '0' && *number <= '9');
-    if (*number) return original;
-    const long reopened = syscall(SYS_openat, WORKSPACE_MEMFD_REOPEN_DIRFD, (uintptr_t)fd, flags, 0);
-    if (reopened >= 0) return (int)reopened;
-    *__errno_location() = ENOENT;
+    if (original >= 0) return original;
+    const int error = *__errno_location();
+    if (error != ENOENT && error != EROFS) return original;
+    const int fd = own_descriptor(path);
+    if (fd < 0) return original;
+    struct statfs fs;
+    if (!(flags & ~(O_ACCMODE | O_CLOEXEC | O_CREAT | O_TRUNC | O_LARGEFILE)) &&
+        !syscall(SYS_fstatfs, fd, &fs) && fs.f_type == PIPEFS_MAGIC) {
+        const int status = syscall(SYS_fcntl, fd, F_GETFL, 0);
+        if (status >= 0 && (status & (O_ACCMODE | O_NONBLOCK | O_APPEND | O_DIRECT)) == (flags & O_ACCMODE))
+            return syscall(SYS_fcntl, fd, flags & O_CLOEXEC ? F_DUPFD_CLOEXEC : F_DUPFD, 0);
+    } else if (error == ENOENT && (flags & ~O_CLOEXEC) == O_RDONLY) {
+        const long reopened = syscall(SYS_openat, WORKSPACE_MEMFD_REOPEN_DIRFD, (uintptr_t)fd, flags, 0);
+        if (reopened >= 0) return (int)reopened;
+    }
+    *__errno_location() = error;
     return original;
 }
 

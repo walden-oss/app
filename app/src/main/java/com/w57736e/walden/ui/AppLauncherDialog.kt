@@ -162,7 +162,7 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                         LayoutChoices(layout, choose, Modifier.fillMaxWidth())
                     } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         search(Modifier.weight(1f))
-                        LayoutChoices(layout, choose, Modifier.width(204.dp))
+                        LayoutChoices(layout, choose, Modifier.width(224.dp))
                     }
                     if (results.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         if (apps == null && failure == null) WorkspaceLoadingIndicator()

@@ -7,7 +7,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -34,7 +34,7 @@ internal fun HomeLaunchActions(config: GuestLaunch, hasUser: Boolean, enabled: (
     val adminLabel = tr(R.string.workspace_admin_terminal)
     @Composable fun terminals(app: GuestAction?) {
         var menu by remember { mutableStateOf(false) }
-        Row(Modifier.clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(2.dp),
+        Row(Modifier.clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(launcherButtonSpacing),
             verticalAlignment = Alignment.CenterVertically) {
             if (shell) Box {
                 ActionSegment(if (userShell) tr(R.string.text_open_terminal) else adminLabel, app == null,
@@ -48,7 +48,7 @@ internal fun HomeLaunchActions(config: GuestLaunch, hasUser: Boolean, enabled: (
             }
             if (app != null) ActionSegment(app.label, true, !shell, true, app.id == config.primaryId,
                 enabled(app), launch?.let { { it(app, false) } }) {
-                Icon(Icons.Rounded.Apps, null, Modifier.size(20.dp))
+                Icon(painterResource(R.drawable.ic_app_grid), null, Modifier.size(20.dp))
             }
         }
     }
@@ -56,7 +56,7 @@ internal fun HomeLaunchActions(config: GuestLaunch, hasUser: Boolean, enabled: (
         if (action == launcher) terminals(action)
         else if (action.kind == GuestActionKind.Launcher) ActionSegment(action.label, true, true, true,
             action.id == config.primaryId, enabled(action), launch?.let { { it(action, false) } }) {
-            Icon(Icons.Rounded.Apps, null, Modifier.size(20.dp))
+            Icon(painterResource(R.drawable.ic_app_grid), null, Modifier.size(20.dp))
         } else ActionSegment(action.label, true, true, true, action.id == config.primaryId,
             enabled(action), launch?.let { { it(action, false) } })
     }

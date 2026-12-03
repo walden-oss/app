@@ -23,7 +23,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+internal val launcherButtonSpacing = 6.dp
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -35,6 +38,7 @@ internal fun <T> ChoiceGroup(
     widthWeight: (T) -> Float = { 1f },
     accessibleLabel: ((T) -> String)? = null,
     selectWhenActive: Boolean = false,
+    spacing: Dp = ButtonGroupDefaults.ConnectedSpaceBetween,
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
     content: @Composable (T) -> Unit,
 ) {
@@ -45,7 +49,7 @@ internal fun <T> ChoiceGroup(
     Box(modifier.then(anchors.group()).clip(RoundedCornerShape(groupCorner)).selectableGroup()) {
         SlidingSelection(anchors, options.indexOf(selected), options.size, colors.primaryContainer, groupCorner,
             itemColor = colors.secondaryContainer, itemCorner = 7.dp, replaceItemBackground = true)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
             options.forEachIndexed { index, option ->
                 val active = option == selected
                 val weight = animateFloatAsState(widthWeight(option), motion.fastSpatialSpec(), label = "Button width")

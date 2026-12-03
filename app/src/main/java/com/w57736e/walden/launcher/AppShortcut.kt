@@ -13,7 +13,7 @@ internal fun pinApp(context: Context, container: String, action: String, app: La
     val id = UUID.nameUUIDFromBytes("$container\u0000$action\u0000${app.entry.id}".toByteArray()).toString()
     val request = WindowRequest(id, container, action, app.entry.id)
     val shortcut = ShortcutInfo.Builder(context, id).setShortLabel(app.entry.name)
-        .setIcon(app.icon?.let(Icon::createWithBitmap) ?: Icon.createWithResource(context, R.mipmap.workspace_icon))
+        .setIcon(app.icon?.let(Icon::createWithBitmap) ?: Icon.createWithResource(context, R.drawable.ic_guest_app))
         .setIntent(request.intent(context).setAction(pinnedAction)).build()
     context.getSystemService(ShortcutManager::class.java).requestPinShortcut(shortcut, null)
 }

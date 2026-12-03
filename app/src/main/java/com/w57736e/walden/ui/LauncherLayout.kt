@@ -8,7 +8,6 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,11 +34,14 @@ internal val gridTileHeight = 84.dp
 internal fun LayoutChoices(layout: LauncherLayout, choose: (LauncherLayout) -> Unit, modifier: Modifier) {
     val motion = MaterialTheme.motionScheme
     ChoiceGroup(LauncherLayout.entries, layout, choose, modifier, widthWeight = { if (it == layout) 2.4f else 1f },
-        accessibleLabel = { tr(it.title) }, contentPadding = PaddingValues(horizontal = 2.dp)) { mode ->
+        accessibleLabel = { tr(it.title) }, spacing = launcherButtonSpacing, contentPadding = PaddingValues(horizontal = 2.dp)) { mode ->
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (mode == LauncherLayout.Grid) Icon(Icons.Rounded.Apps, null, Modifier.size(20.dp))
-            else Icon(painterResource(if (mode == LauncherLayout.List) R.drawable.ic_app_list else R.drawable.ic_app_columns),
-                null, Modifier.size(20.dp))
+            val glyph = when (mode) {
+                LauncherLayout.List -> R.drawable.ic_app_list
+                LauncherLayout.Columns -> R.drawable.ic_app_columns
+                LauncherLayout.Grid -> R.drawable.ic_app_grid
+            }
+            Icon(painterResource(glyph), null, Modifier.size(20.dp))
             AnimatedVisibility(mode == layout, enter = expandHorizontally(motion.fastSpatialSpec(), Alignment.Start) +
                 fadeIn(motion.fastEffectsSpec()), exit = shrinkHorizontally(motion.fastSpatialSpec(), Alignment.Start) +
                 fadeOut(motion.fastEffectsSpec())) {
@@ -52,8 +54,8 @@ internal fun LayoutChoices(layout: LauncherLayout, choose: (LauncherLayout) -> U
 
 @Composable
 private fun AppIcon(app: LauncherApp, size: Dp) {
-    if (app.icon != null) Image(app.icon.asImageBitmap(), null, Modifier.size(size))
-    else Icon(Icons.Rounded.Apps, null, Modifier.size(size).padding(4.dp), tint = MaterialTheme.colorScheme.primary)
+    if (app.icon != null) Image(remember(app.icon) { app.icon.asImageBitmap() }, null, Modifier.size(size))
+    else Icon(painterResource(R.drawable.ic_guest_app), null, Modifier.size(size).padding(4.dp), tint = MaterialTheme.colorScheme.primary)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

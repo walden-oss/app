@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import com.w57736e.walden.R
 import com.w57736e.walden.model.StatisticsMetric
 import com.w57736e.walden.ui.EdgeDock
 import com.w57736e.walden.ui.FrameStatisticsOverlay
@@ -105,7 +106,8 @@ class WaylandWindowActivity : ComponentActivity() {
                         val label = top?.title?.takeIf(String::isNotBlank) ?: guest.app.entry.name
                         title = label
                         @Suppress("DEPRECATION")
-                        setTaskDescription(ActivityManager.TaskDescription(label, guest.app.icon))
+                        setTaskDescription(guest.app.icon?.let { ActivityManager.TaskDescription(label, it) }
+                            ?: ActivityManager.TaskDescription.Builder().setLabel(label).setIcon(R.drawable.ic_guest_app).build())
                     }
                 }
                 val layers = if (active != null && top != null) active.children(id) else emptyList()

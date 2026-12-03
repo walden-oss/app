@@ -1,6 +1,5 @@
 package com.w57736e.walden.launcher
 
-import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
@@ -20,6 +19,8 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.toArgb
 import android.os.SystemClock
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,7 +30,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import com.w57736e.walden.R
 import com.w57736e.walden.model.StatisticsMetric
 import com.w57736e.walden.ui.EdgeDock
 import com.w57736e.walden.ui.FrameStatisticsOverlay
@@ -101,15 +101,9 @@ class WaylandWindowActivity : ComponentActivity() {
                 val closed = active?.ended == true || (active != null && id > 0 && top == null)
                 LaunchedEffect(closed) { if (closed) finishAndRemoveTask() }
                 LaunchedEffect(active, id) { if (id > 0) active?.focus(id, hasWindowFocus()) }
-                LaunchedEffect(guest, top?.title, top?.appId) {
-                    if (guest != null) {
-                        val label = top?.title?.takeIf(String::isNotBlank) ?: guest.app.entry.name
-                        title = label
-                        @Suppress("DEPRECATION")
-                        setTaskDescription(guest.app.icon?.let { ActivityManager.TaskDescription(label, it) }
-                            ?: ActivityManager.TaskDescription.Builder().setLabel(label).setIcon(R.drawable.ic_guest_app).build())
-                    }
-                }
+                val edge = active?.presented?.get(id)?.takeUnless { it == android.graphics.Color.TRANSPARENT }
+                    ?: MaterialTheme.colorScheme.surface.toArgb()
+                GuestWindowChrome(this, edge, top?.title?.takeIf(String::isNotBlank) ?: guest?.app?.entry?.name, guest?.app?.icon)
                 val layers = if (active != null && top != null) active.children(id) else emptyList()
                 var lastBack by remember(id) { mutableLongStateOf(0L) }
                 DesktopBackHandler(this) {

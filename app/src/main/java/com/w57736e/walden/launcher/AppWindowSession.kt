@@ -36,7 +36,7 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val log = SessionTranscript(scope, SessionLogStore.logLimit)
-    val presented = androidx.compose.runtime.mutableStateSetOf<Int>()
+    val presented = mutableStateMapOf<Int, Int>()
     private val ready = CompletableDeferred<Unit>()
     @Volatile private var stopping = false
     @Volatile var foreground = false
@@ -68,7 +68,7 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
         main.post { statsListeners.forEach { it.update(sample) } }
     }, onWindow = { window -> main.post { changed(window) } },
         onEditor = { id -> main.post { editorWindow = id } },
-        onPresented = { id -> main.post { if (id in windows) presented.add(id) } }) {
+        onPresented = { id, color -> main.post { if (id in windows) presented[id] = color } }) {
         ready.complete(Unit)
         if (stopping) stopHost()
     }

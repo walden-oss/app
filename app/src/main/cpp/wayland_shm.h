@@ -22,7 +22,7 @@ public:
 
     void set(std::shared_ptr<ANativeWindow> source, int width, int height, int hz);
     void invalidate() { previousWidth = 0; }
-    bool present(wl_shm_buffer* source, ShmDamage damage, const BufferCrop& crop);
+    bool present(wl_shm_buffer* source, ShmDamage damage, const BufferCrop& crop, uint32_t* edgeColor);
 
 private:
     int previousWidth = 0;

@@ -3,6 +3,7 @@
 #include <wayland-server-protocol.h>
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <utility>
 #if defined(__ARM_NEON)
@@ -98,7 +99,7 @@ void WaylandShmOutput::set(std::shared_ptr<ANativeWindow> source, int width, int
     ANativeWindow_setBuffersGeometry(window.get(), width, height, transparent ? WINDOW_FORMAT_RGBA_8888 : WINDOW_FORMAT_RGBX_8888);
 }
 
-bool WaylandShmOutput::present(wl_shm_buffer* source, ShmDamage damage, const BufferCrop& crop) {
+bool WaylandShmOutput::present(wl_shm_buffer* source, ShmDamage damage, const BufferCrop& crop, uint32_t* edgeColor) {
     if (!window) return false;
     const int width = crop.rect.right - crop.rect.left, height = crop.rect.bottom - crop.rect.top;
     if (width <= 0 || height <= 0) return false;
@@ -136,6 +137,16 @@ bool WaylandShmOutput::present(wl_shm_buffer* source, ShmDamage damage, const Bu
     wl_shm_buffer_begin_access(source);
     const auto* from = static_cast<const uint8_t*>(wl_shm_buffer_get_data(source)) +
         static_cast<size_t>(crop.rect.top) * stride + static_cast<size_t>(crop.rect.left) * 4;
+    if (edgeColor) {
+        const bool rotated = crop.transform & ANATIVEWINDOW_TRANSFORM_ROTATE_90;
+        int x = rotated ? 0 : width / 2, y = rotated ? height / 2 : 0;
+        if (crop.transform & ANATIVEWINDOW_TRANSFORM_MIRROR_HORIZONTAL) x = width - 1 - x;
+        if (crop.transform & ANATIVEWINDOW_TRANSFORM_MIRROR_VERTICAL) y = height - 1 - y;
+        uint32_t pixel;
+        std::memcpy(&pixel, from + static_cast<size_t>(y) * stride + static_cast<size_t>(x) * sizeof(pixel), sizeof(pixel));
+        if (format == WL_SHM_FORMAT_XRGB8888) pixel |= 0xff000000u;
+        if ((pixel >> 24) == UINT8_MAX) *edgeColor = pixel;
+    }
     if (transparent && format == WL_SHM_FORMAT_ARGB8888) paint<copy_rgba, 0>(output, area, from, copied, height, stride);
     else if (vectorized) paint<copy_rgbx_vector>(output, area, from, copied, height, stride);
     else paint<copy_rgbx>(output, area, from, copied, height, stride);

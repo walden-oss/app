@@ -8,11 +8,11 @@ internal data class WaylandWindow(val id: Int, val parent: Int, val x: Int, val 
 
 internal class DesktopSurface(private val onFirstFrame: () -> Unit,
     private val onStats: (FrameStatistics) -> Unit = {}, private val onWindow: (WaylandWindow) -> Unit = {},
-    private val onEditor: (Int) -> Unit = {}, private val onPresented: (Int) -> Unit = {}, private val onReady: () -> Unit) {
+    private val onEditor: (Int) -> Unit = {}, private val onPresented: (Int, Int) -> Unit = { _, _ -> }, private val onReady: () -> Unit) {
     init { System.loadLibrary("walden") }
     @Keep fun ready() = onReady()
     @Keep fun firstFrame() = onFirstFrame()
-    @Keep fun windowPresented(window: Int) = onPresented(window)
+    @Keep fun windowPresented(window: Int, edgeColor: Int) = onPresented(window, edgeColor)
     @Keep fun focusedEditor(window: Int) = onEditor(window)
     @Keep fun frameStats(fps: Float, low: Float, shm: Int, ahb: Int, superseded: Int, cost: Float, width: Int, height: Int) =
         onStats(FrameStatistics(fps, low, shm, ahb, superseded, cost, width, height, null))

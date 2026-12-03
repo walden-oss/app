@@ -111,8 +111,10 @@ void Host::render(Surface& surface, WaylandShmOutput& output, int64_t timeline) 
         const auto started = measure ? Clock::now() : Clock::time_point{};
         const auto previous_submissions = submitted;
         bool hardware_buffer = false;
+        const bool firstWindowFrame = window_presented && surface.toplevel && !surface.window->presented;
+        uint32_t edgeColor = 0;
         if (auto* buffer = wl_shm_buffer_get(resource)) {
-            if (output.present(buffer, surface.readyDamage, surface.crop) || headless) {
+            if (output.present(buffer, surface.readyDamage, surface.crop, firstWindowFrame ? &edgeColor : nullptr) || headless) {
                 ++submitted;
                 if (stats_seconds > 0) ++interval_shm;
             }
@@ -130,9 +132,9 @@ void Host::render(Surface& surface, WaylandShmOutput& output, int64_t timeline) 
                 surface.ready.set(nullptr);
             } else surface.ready.release();
         }
-        if (submitted != previous_submissions && window_presented && surface.toplevel && !surface.window->presented) {
+        if (submitted != previous_submissions && firstWindowFrame) {
             surface.window->presented = true;
-            callback_env->CallVoidMethod(callback_view, window_presented, surface.window->id);
+            callback_env->CallVoidMethod(callback_view, window_presented, surface.window->id, static_cast<jint>(edgeColor));
         }
         surface.readyDamage = {};
         if (measure) {
@@ -315,7 +317,7 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
             auto type = env->GetObjectClass(self);
             host.window_changed = env->GetMethodID(type, "windowChanged", "(IIIIIIZ[B[B)V");
             host.focused_editor = env->GetMethodID(type, "focusedEditor", "(I)V");
-            host.window_presented = env->GetMethodID(type, "windowPresented", "(I)V");
+            host.window_presented = env->GetMethodID(type, "windowPresented", "(II)V");
         }
     }
     if (ready) env->CallVoidMethod(self, ready);

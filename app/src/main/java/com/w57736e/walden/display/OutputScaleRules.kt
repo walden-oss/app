@@ -78,5 +78,5 @@ internal class OutputScaleRules(source: String) {
         return values.singleOrNull()
     }
 
-    private companion object { val variable = Regex("""\$\{([A-Z_]+)}""") }
+    private companion object { val variable = Regex("""\$\{([A-Z_]+)\}""") }
 }

@@ -1,12 +1,15 @@
 package com.w57736e.walden.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -38,12 +41,15 @@ internal fun BoxScope.DesktopStartupStatus(log: SessionTranscript?, loading: Boo
     if (!loading) return
     val label = MaterialTheme.typography.labelSmall
     val style = label.copy(lineHeight = label.fontSize, platformStyle = PlatformTextStyle(includeFontPadding = false))
-    if (overlay && log != null) StartupTranscript(log, style, Modifier.align(AbsoluteAlignment.TopLeft)
-        .fillMaxWidth().fillMaxHeight(.5f).padding(4.dp).padding(bottom = 24.dp))
-    Column(Modifier.align(Alignment.Center).padding(horizontal = 8.dp).widthIn(max = 480.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        WorkspaceLoadingIndicator(Modifier.size(32.dp))
-        if (!overlay) {
+    val indicatorSize = 32.dp
+    WorkspaceLoadingIndicator(Modifier.align(Alignment.Center).size(indicatorSize))
+    if (overlay) {
+        if (log != null) StartupTranscript(log, style, Modifier.align(AbsoluteAlignment.TopLeft)
+            .fillMaxWidth().fillMaxHeight(.5f).windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(4.dp).padding(bottom = indicatorSize / 2))
+    } else {
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxHeight(.5f)
+            .padding(start = 8.dp, end = 8.dp, top = indicatorSize / 2).widthIn(max = 480.dp)) {
             val line = log?.latestLine?.collectAsState()?.value.orEmpty()
             val plain = remember(line) { terminalEscapes.replace(line, "") }
             Text(plain.ifBlank { tr(if (timedOut) R.string.workspace_frame_missing else R.string.workspace_frame_wait) },

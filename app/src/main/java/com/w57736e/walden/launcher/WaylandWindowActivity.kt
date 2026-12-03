@@ -10,6 +10,7 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +53,7 @@ class WaylandWindowActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         request = WindowRequest.from(intent) ?: run { finishAndRemoveTask(); return }
         if (intent.action == pinnedAction) request = request.copy(session = savedInstanceState?.getString("session")
             ?: java.util.UUID.randomUUID().toString())
@@ -84,10 +86,11 @@ class WaylandWindowActivity : ComponentActivity() {
                     val target = layers.lastOrNull { it.popup }?.id ?: id
                     if (active == null) finishAndRemoveTask() else active.closeWindow(target)
                 }
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (active != null && top != null && guest != null) AndroidView(
                         factory = { WindowLayers(it, active, guest.desktop, keyboard, id) },
-                        update = { it.show(layers, active.editorWindow) }, modifier = Modifier.fillMaxSize())
+                        update = { it.show(layers, active.editorWindow) },
+                        modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing))
                     if (!closed) DesktopStartupStatus(active?.log, active == null || id !in active.presented,
                         settings.desktop.showLaunchLog)
                 }

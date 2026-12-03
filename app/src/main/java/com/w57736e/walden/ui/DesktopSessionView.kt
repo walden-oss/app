@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -173,7 +172,7 @@ internal fun DesktopSessionView(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!frameTimeout) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    if (!frameTimeout) WorkspaceLoadingIndicator(Modifier.size(24.dp))
                     Text(tr(if (frameTimeout) R.string.workspace_frame_missing else R.string.workspace_frame_wait))
                 }
             }

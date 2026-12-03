@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -178,7 +177,7 @@ private fun ProjectLinks(modifier: Modifier, updates: AppUpdates, open: (String)
                 colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 supportingContent = link.subtitle?.let { subtitle -> { Text(subtitle) } },
                 leadingContent = {
-                    if (checking) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    if (checking) WorkspaceLoadingIndicator(Modifier.size(24.dp))
                     else Icon(link.icon, null)
                 },
                 trailingContent = if (link.url != null) { { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) } } else null,

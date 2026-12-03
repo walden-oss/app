@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,7 +57,7 @@ internal fun Containers(state: WorkspaceState, controller: WorkspaceController,
                 }
                 TextButton(onClick = { attaching = true }, enabled = !state.running && !state.importing) { Text(tr(R.string.text_link_existing_root_filesystem)) }
             }
-            if (state.importing && state.rootfs.install == null) CircularProgressIndicator()
+            if (state.importing && state.rootfs.install == null) WorkspaceLoadingIndicator()
         }
     }
     if (downloading) RootfsDownloadDialog(state, controller) { downloading = false }

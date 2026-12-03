@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -221,7 +220,7 @@ private fun <T> ColumnScope.CatalogList(catalog: CatalogResult<T>, entries: List
     title: (T) -> String, metadata: (T) -> List<String> = { emptyList() }, marker: (T) -> Boolean = { false }, choose: (T) -> Unit) {
     if (entries.isEmpty()) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (catalog.loading) CircularProgressIndicator(Modifier.size(30.dp))
+            if (catalog.loading) WorkspaceLoadingIndicator(Modifier.size(30.dp))
             else Text(catalog.error ?: tr(R.string.appearance_no_matches),
                 color = if (catalog.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }

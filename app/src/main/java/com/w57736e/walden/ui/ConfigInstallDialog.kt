@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,7 +61,7 @@ internal fun ConfigBundleDialog(state: WorkspaceState, controller: WorkspaceCont
             Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val error = result?.exceptionOrNull()
-                    if (error == null) CircularProgressIndicator()
+                    if (error == null) WorkspaceLoadingIndicator()
                     else Text(error.localizedMessage ?: tr(R.string.container_config_invalid))
                     TextButton(onClick = close) { Text(tr(R.string.workspace_close)) }
                 }

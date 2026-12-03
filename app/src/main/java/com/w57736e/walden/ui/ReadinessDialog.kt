@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +56,7 @@ internal fun readinessStatus(report: ReadinessReport?) = when {
 @Composable
 internal fun ReadinessGlyph(report: ReadinessReport?, modifier: Modifier = Modifier) {
     when {
-        report == null || report.checking -> CircularProgressIndicator(modifier, strokeWidth = 2.dp)
+        report == null || report.checking -> WorkspaceLoadingIndicator(modifier)
         report.ready -> Icon(Icons.Default.Check, null, modifier)
         else -> Icon(Icons.Default.Warning, null, modifier)
     }

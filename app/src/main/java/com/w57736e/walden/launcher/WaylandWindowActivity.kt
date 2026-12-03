@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.w57736e.walden.WorkspaceApplication
 import com.w57736e.walden.input.FocusedWorkspaceKeyboard
 import com.w57736e.walden.input.HardwareInputRouter
+import com.w57736e.walden.ui.WorkspaceLoadingIndicator
 import com.w57736e.walden.ui.WorkspaceTheme
 
 class WaylandWindowActivity : ComponentActivity() {
@@ -81,7 +81,7 @@ class WaylandWindowActivity : ComponentActivity() {
                     if (active != null && top != null && guest != null) AndroidView(
                         factory = { WindowLayers(it, active, guest.desktop.settings, keyboard, id) },
                         update = { it.show(layers, active.editorWindow) }, modifier = Modifier.fillMaxSize())
-                    else if (!closed) CircularProgressIndicator()
+                    else if (!closed) WorkspaceLoadingIndicator()
                 }
             }
         }

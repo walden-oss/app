@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -191,7 +190,7 @@ internal fun PresetCatalogDialog(state: WorkspaceState, controller: WorkspaceCon
                     PresetDetails(prepared?.let(item::withConfig) ?: item)
                     if (item.catalog != null && prepared == null) {
                         val error = resolved?.exceptionOrNull()
-                        if (error == null) CircularProgressIndicator(Modifier.padding(12.dp))
+                        if (error == null) WorkspaceLoadingIndicator(Modifier.padding(12.dp))
                         else Text(error.localizedMessage ?: tr(R.string.config_catalog_error), Modifier.padding(8.dp))
                     }
                     if (item.builtin != null) SettingsPanel(tr(R.string.preset_install_options)) {
@@ -284,7 +283,7 @@ private fun PresetBrowser(entries: List<PresetEntry>, selection: PresetEntry?, r
                 ),
             )
         }
-        if (loading) CircularProgressIndicator(Modifier.padding(12.dp))
+        if (loading) WorkspaceLoadingIndicator(Modifier.padding(12.dp))
         else if (entries.isEmpty()) Text(emptyMessage ?: tr(if (repository) R.string.preset_no_matches else R.string.preset_no_builtins),
             Modifier.padding(8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(Modifier.selectableGroup(), state = scroll, verticalArrangement = Arrangement.spacedBy(2.dp)) {

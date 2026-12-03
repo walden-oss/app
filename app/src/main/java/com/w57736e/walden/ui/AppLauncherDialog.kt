@@ -112,7 +112,7 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                         }
                     }
                     if (results.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        if (apps == null && failure == null) CircularProgressIndicator()
+                        if (apps == null && failure == null) WorkspaceLoadingIndicator()
                         else Text(failure ?: tr(if (query.isBlank()) R.string.launcher_empty else R.string.launcher_no_match),
                             style = MaterialTheme.typography.bodyMedium)
                     } else LazyVerticalGrid(GridCells.Fixed(columns), state = scroll,

@@ -3,6 +3,9 @@ package com.w57736e.walden.launcher
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import com.w57736e.walden.R
+import com.w57736e.walden.model.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -15,22 +18,67 @@ import com.w57736e.walden.display.WaylandWindow
 import com.w57736e.walden.input.HardwareInputRouter
 import com.w57736e.walden.runtime.DesktopSession
 
+internal open class WindowInputFrame(context: Context) : FrameLayout(context) {
+    val output get() = getChildAt(0) as WaylandInputView
+    private var cursor: Drawable? = null
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (output.emulatesPointer(event)) return output.dispatchTouchEvent(event)
+        hideCursor()
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        hideCursor()
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    fun pointAt(x: Float, y: Float): Int {
+        for (i in childCount - 1 downTo 1) {
+            val child = getChildAt(i) as? WindowInputFrame ?: continue
+            if (x >= child.left && x < child.right && y >= child.top && y < child.bottom)
+                return child.pointAt(x - child.left, y - child.top)
+        }
+        return output.pointAt(x, y)
+    }
+
+    fun showCursor(x: Float, y: Float) {
+        val icon = cursor ?: context.getDrawable(R.drawable.ic_guest_pointer)!!.mutate().also {
+            cursor = it
+            overlay.add(it)
+        }
+        val left = x.toInt()
+        val top = y.toInt()
+        icon.setBounds(left, top, left + icon.intrinsicWidth, top + icon.intrinsicHeight)
+    }
+
+    fun hideCursor() {
+        cursor?.let { overlay.remove(it); cursor = null }
+    }
+}
+
 internal class WindowLayers(context: Context, private val session: AppWindowSession, desktop: DesktopSession,
-    keyboard: HardwareInputRouter, private val rootId: Int) : FrameLayout(context) {
-    private val settings = desktop.settings
+    keyboard: HardwareInputRouter, private val rootId: Int, private val rootInput: DesktopInputPort,
+    initialSettings: Settings) : WindowInputFrame(context) {
+    private var settings = initialSettings
     private val scale = desktop.windowScale
-    private val root = output(rootId, keyboard)
+    private val root = surface(rootId, keyboard, this, rootInput)
     private var editing = false
-    private class Layer(val content: FrameLayout, val popup: PopupWindow?)
+    private class Layer(val content: WindowInputFrame, val popup: PopupWindow?)
     private val children = mutableMapOf<Int, Layer>()
     private var layers: List<WaylandWindow> = emptyList()
 
     init { addView(root); root.requestFocus() }
 
-    private fun output(id: Int, keyboard: HardwareInputRouter, embedded: Boolean = false): WaylandInputView {
-        val input = DesktopInputPort()
+    private fun surface(id: Int, keyboard: HardwareInputRouter, frame: WindowInputFrame, input: DesktopInputPort,
+                        embedded: Boolean = false): WaylandInputView {
         return object : WaylandInputView(context, settings, settings.touch, keyboard, input, id,
             toggleControls = { input.toggleIme?.invoke(true) }) {
+            override fun moveGesture(x: Float, y: Float): Int {
+                frame.showCursor(x, y)
+                return frame.pointAt(x, y)
+            }
+            override fun hideGestureCursor() = frame.hideCursor()
             override val host = session.host
             override val inputSize get() = scale.logical(width) to scale.logical(height)
             override val keyboardWindowId get() = layers.lastOrNull { it.popup }?.id ?: rootId
@@ -55,7 +103,12 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
         }
     }
 
-    fun show(children: List<WaylandWindow>, editor: Int) {
+    fun show(children: List<WaylandWindow>, editor: Int, preferences: Settings) {
+        if (settings !== preferences) {
+            settings = preferences
+            root.applyInput(settings)
+            this.children.values.forEach { it.content.output.applyInput(settings) }
+        }
         val acceptsText = editor == rootId || children.any { it.id == editor }
         if (editing != acceptsText) {
             editing = acceptsText
@@ -78,8 +131,8 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
             val w = scale.pixels(layer.width).coerceAtLeast(1)
             val h = scale.pixels(layer.height).coerceAtLeast(1)
             val node = children[layer.id] ?: run {
-                val content = FrameLayout(context)
-                content.addView(output(layer.id, HardwareInputRouter(), embedded = !layer.popup))
+                val content = WindowInputFrame(context)
+                content.addView(surface(layer.id, HardwareInputRouter(), content, DesktopInputPort(), embedded = !layer.popup))
                 content.addOnLayoutChangeListener { _, _, _, _, _, l, t, r, b ->
                     if ((content.width != r - l || content.height != b - t) && layers.any { it.parent == layer.id })
                         post(::sync)
@@ -120,6 +173,7 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
     }
 
     override fun onDetachedFromWindow() {
+        hideCursor()
         children.keys.toList().asReversed().forEach(::removeLayer)
         super.onDetachedFromWindow()
     }

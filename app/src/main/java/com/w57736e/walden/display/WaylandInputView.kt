@@ -29,7 +29,7 @@ internal abstract class WaylandInputView(context: Context, settings: Settings, t
     protected abstract val host: DesktopSurface
     protected open val keyboardWindowId get() = windowId
     protected open val inputSize get() = width to height
-    private val options = settings.desktop
+    private var options = settings.desktop
 
     protected fun cancelInput() {
         gestures.cancel()
@@ -43,7 +43,7 @@ internal abstract class WaylandInputView(context: Context, settings: Settings, t
     private var panning = false
     private var panX = 0f
     private var panY = 0f
-    private val scrollDirection = if (options.invertScroll) -1 else 1
+    private val scrollDirection get() = if (options.invertScroll) -1 else 1
     private var shortcutsEnabled = true
     private var pointerX = Float.NaN
     private var pointerY = Float.NaN
@@ -54,20 +54,44 @@ internal abstract class WaylandInputView(context: Context, settings: Settings, t
     }
     private var keyListener: AutoCloseable? = null
     private var touch = touchMode
+    private var gestureWindow = windowId
+    internal fun pointAt(x: Float, y: Float): Int {
+        sendMotion(x, y, DesktopSurface.POINTER, 0, 0)
+        return windowId
+    }
+    protected open fun moveGesture(x: Float, y: Float): Int = pointAt(x, y)
+    protected open fun hideGestureCursor() {}
+    private fun gestureEvent(type: Int, action: Int, code: Int, x: Double = 0.0, y: Double = 0.0) =
+        host.event(type, action, code, x, y, gestureWindow)
     private val gestures = PointerGestures(this, touch == TouchMode.Trackpad,
         options.pointerSpeed / 100f, options.tapToMove,
-        move = { x, y -> sendMotion(x, y, DesktopSurface.POINTER, 0, 0) },
-        button = { code, down -> event(DesktopSurface.BUTTON, if (down) 0 else 1, code, 0.0, 0.0) },
-        scroll = { x, y -> event(DesktopSurface.AXIS, 0, 1,
+        move = { x, y -> gestureWindow = moveGesture(x, y) },
+        button = { code, down -> gestureEvent(DesktopSurface.BUTTON, if (down) 0 else 1, code) },
+        scroll = { x, y -> gestureEvent(DesktopSurface.AXIS, 0, 1,
             x.toDouble() * scrollDirection, y.toDouble() * scrollDirection) },
-        endScroll = { event(DesktopSurface.AXIS_STOP, 0, 0, 0.0, 0.0) },
+        endScroll = { gestureEvent(DesktopSurface.AXIS_STOP, 0, 0) },
         toggleToolbar = toggleControls,
     )
+
+    fun applyInput(settings: Settings) {
+        options = settings.desktop
+        keys.settings = settings
+        gestures.speed = options.pointerSpeed / 100f
+        gestures.tapToMove = options.tapToMove
+        setTouchMode(settings.touch)
+    }
+
+    private fun stylusMouse(event: MotionEvent) = options.stylusAsMouse &&
+        (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS || event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER)
+
+    fun emulatesPointer(event: MotionEvent) = (touch == TouchMode.Pointer || touch == TouchMode.Trackpad) &&
+        !event.isFromSource(InputDevice.SOURCE_MOUSE) && !stylusMouse(event)
 
     fun setTouchMode(mode: TouchMode) {
         if (touch == mode) return
         gestures.changeMode(mode == TouchMode.Trackpad)
-        event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
+        gestureEvent(DesktopSurface.CANCEL, 0, 0)
+        hideGestureCursor()
         panning = false
         touch = mode
     }
@@ -104,6 +128,7 @@ internal abstract class WaylandInputView(context: Context, settings: Settings, t
         super.onWindowFocusChanged(hasWindowFocus)
         if (!hasWindowFocus) {
             if (hasPointerCapture()) releasePointerCapture()
+            hideGestureCursor()
             keys.clear()
             gestures.cancel()
             event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
@@ -140,8 +165,7 @@ internal abstract class WaylandInputView(context: Context, settings: Settings, t
                 panning = false
             return true
         }
-        val stylus = options.stylusAsMouse && (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
-            event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER)
+        val stylus = stylusMouse(event)
         val mouse = event.isFromSource(InputDevice.SOURCE_MOUSE) || stylus
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             shortcutsEnabled = true
@@ -151,6 +175,7 @@ internal abstract class WaylandInputView(context: Context, settings: Settings, t
             return false
         if (!mouse && (touch == TouchMode.Pointer || touch == TouchMode.Trackpad))
             return gestures.handle(event)
+        hideGestureCursor()
         if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
             event(DesktopSurface.CANCEL, 0, 0, 0.0, 0.0)
             return true
@@ -287,6 +312,7 @@ internal abstract class WaylandInputView(context: Context, settings: Settings, t
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        hideGestureCursor()
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
                 gestures.sync(event.x, event.y)

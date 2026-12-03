@@ -1,9 +1,6 @@
 package com.w57736e.walden.ui
 
-import android.app.PictureInPictureParams
-import android.content.pm.PackageManager
 import android.os.SystemClock
-import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,7 +24,6 @@ import com.w57736e.walden.display.DesktopInputPort
 import com.w57736e.walden.display.DesktopOutput
 import com.w57736e.walden.display.desktopGeometry
 import com.w57736e.walden.model.Appearance
-import com.w57736e.walden.model.DesktopBackAction
 import com.w57736e.walden.model.DesktopOverlayMemory
 import com.w57736e.walden.model.DisplayPath
 import com.w57736e.walden.model.StatisticsMetric
@@ -93,25 +89,7 @@ internal fun DesktopSessionView(
     }
     val activity = LocalContext.current as? ComponentActivity
     val dimensions = desktopGeometry(current.settings, orientation).resolve(current.settings)
-    var inPictureInPicture by remember(activity) { mutableStateOf(activity?.isInPictureInPictureMode == true) }
-    DisposableEffect(activity, current, dimensions) {
-        val listener = androidx.core.util.Consumer<androidx.core.app.PictureInPictureModeChangedInfo> {
-            inPictureInPicture = it.isInPictureInPictureMode
-        }
-        activity?.addOnPictureInPictureModeChangedListener(listener)
-        val supported = activity?.packageManager?.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) == true
-        if (supported && options.pictureInPicture) {
-            val ratio = Rational(dimensions.first, dimensions.second)
-            activity?.setPictureInPictureParams(PictureInPictureParams.Builder()
-                .setAspectRatio(if (ratio.toFloat() in .42f..2.38f) ratio else Rational(16, 9))
-                .setAutoEnterEnabled(true).build())
-        }
-        onDispose {
-            activity?.removeOnPictureInPictureModeChangedListener(listener)
-            if (supported && options.pictureInPicture)
-                activity?.setPictureInPictureParams(PictureInPictureParams.Builder().setAutoEnterEnabled(false).build())
-        }
-    }
+    val inPictureInPicture = desktopPictureInPicture(activity, options.pictureInPicture, dimensions.first, dimensions.second)
     if (visibleOutput && !inPictureInPicture) ImmersiveSystemBars()
     LaunchedEffect(started, running) {
         if (started && !running) onFinished()
@@ -133,13 +111,7 @@ internal fun DesktopSessionView(
             close()
         } else {
             lastBack = now
-            input.releaseCapture?.invoke()
-            when (options.backAction) {
-                DesktopBackAction.Backspace -> input.tap(14)
-                DesktopBackAction.Escape -> input.tap(1)
-                DesktopBackAction.Keyboard -> input.toggleIme?.invoke(false)
-                DesktopBackAction.Ignore -> Unit
-            }
+            input.handleBack(options.backAction)
         }
     }
     val collectStats = stats.enabled && visibleOutput && !inPictureInPicture

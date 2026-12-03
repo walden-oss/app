@@ -10,8 +10,8 @@ import kotlin.math.hypot
 internal class PointerGestures(
     private val view: View,
     private var relative: Boolean,
-    private val speed: Float,
-    private val tapToMove: Boolean,
+    var speed: Float,
+    var tapToMove: Boolean,
     private val move: (Float, Float) -> Unit,
     private val button: (Int, Boolean) -> Unit,
     private val scroll: (Float, Float) -> Unit,
@@ -57,6 +57,7 @@ internal class PointerGestures(
                 anchor(event.x, event.y)
                 if (!relative && (tapToMove || x.isNaN())) place(event.x, event.y)
                 else if (x.isNaN() || y.isNaN()) place(view.width / 2f, view.height / 2f)
+                else place(x, y)
                 val doubleTap = event.eventTime - lastTap in 1..ViewConfiguration.getDoubleTapTimeout().toLong() &&
                     hypot(event.x - lastTapX, event.y - lastTapY) <= slop * 3
                 if (doubleTap) hold() else view.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())

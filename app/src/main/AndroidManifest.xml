@@ -28,7 +28,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".launcher.WaylandWindowActivity" android:exported="false"
-            android:resizeableActivity="true" android:documentLaunchMode="always"
+            android:resizeableActivity="true" android:supportsPictureInPicture="true" android:documentLaunchMode="always"
             android:taskAffinity=".wayland" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
             <layout android:defaultWidth="720dp" android:defaultHeight="520dp" android:gravity="center" />

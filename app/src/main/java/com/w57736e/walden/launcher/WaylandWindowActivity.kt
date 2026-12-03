@@ -8,15 +8,27 @@ import android.os.Bundle
 import android.os.IBinder
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import android.os.SystemClock
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.platform.LocalWindowInfo
+import com.w57736e.walden.display.DesktopInputPort
+import com.w57736e.walden.display.OutputWindow
+import com.w57736e.walden.ui.DesktopBackHandler
+import com.w57736e.walden.ui.desktopPictureInPicture
+import com.w57736e.walden.ui.handleBack
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,6 +43,7 @@ import com.w57736e.walden.ui.WorkspaceTheme
 
 class WaylandWindowActivity : ComponentActivity() {
     private val keyboard = HardwareInputRouter()
+    private val input = DesktopInputPort()
     private lateinit var request: WindowRequest
     private var requestedWindow = 0
     private var bound = false
@@ -62,10 +75,14 @@ class WaylandWindowActivity : ComponentActivity() {
         startForegroundService(service)
         bound = bindService(service, connection, BIND_AUTO_CREATE)
         val controller = (application as WorkspaceApplication).workspace
-        val workspace = controller.state.value
-        val settings = workspace.distributions.firstOrNull { it.id == request.container }?.let(controller::settingsFor) ?: workspace.settings
         setContent {
+            val workspace by controller.state.collectAsState()
+            val distribution = workspace.distributions.firstOrNull { it.id == request.container }
+            val settings = remember(distribution, workspace.settingsRevision) { distribution?.let(controller::settingsFor) ?: workspace.defaults }
             WorkspaceTheme(workspace.appearance, workspace.fonts) {
+                OutputWindow(settings)
+                val bounds = LocalWindowInfo.current.containerSize
+                val pip = desktopPictureInPicture(this, settings.desktop.pictureInPicture, bounds.width, bounds.height)
                 val active = session
                 val guest = active?.guest
                 val id = windowId
@@ -82,16 +99,25 @@ class WaylandWindowActivity : ComponentActivity() {
                     }
                 }
                 val layers = if (active != null && top != null) active.children(id) else emptyList()
-                BackHandler {
-                    val target = layers.lastOrNull { it.popup }?.id ?: id
-                    if (active == null) finishAndRemoveTask() else active.closeWindow(target)
+                var lastBack by remember(id) { mutableLongStateOf(0L) }
+                DesktopBackHandler(this) {
+                    val popup = layers.lastOrNull { it.popup }
+                    val now = SystemClock.uptimeMillis()
+                    when {
+                        active == null -> finishAndRemoveTask()
+                        popup != null -> active.closeWindow(popup.id)
+                        top == null || now - lastBack <= settings.desktop.doubleBackMillis -> active.closeWindow(id)
+                        else -> { lastBack = now; input.handleBack(settings.desktop.backAction) }
+                    }
                 }
+                val bars = WindowInsets.systemBars.union(WindowInsets.ime)
+                val insets = if (settings.desktop.avoidCutout) bars.union(WindowInsets.displayCutout) else bars
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (active != null && top != null && guest != null) AndroidView(
-                        factory = { WindowLayers(it, active, guest.desktop, keyboard, id) },
-                        update = { it.show(layers, active.editorWindow) },
-                        modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing))
-                    if (!closed) DesktopStartupStatus(active?.log, active == null || id !in active.presented,
+                        factory = { WindowLayers(it, active, guest.desktop, keyboard, id, input, settings) },
+                        update = { it.show(layers, active.editorWindow, settings) },
+                        modifier = Modifier.fillMaxSize().windowInsetsPadding(insets))
+                    if (!closed && !pip) DesktopStartupStatus(active?.log, active == null || id !in active.presented,
                         settings.desktop.showLaunchLog)
                 }
             }

@@ -1,5 +1,7 @@
 package com.w57736e.walden.ui
 
+import com.w57736e.walden.display.DesktopInputPort
+import com.w57736e.walden.model.DesktopBackAction
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.activity.ComponentActivity
@@ -24,5 +26,15 @@ private fun OverlayBackHandler(activity: ComponentActivity?, onBack: () -> Unit)
         val callback = OnBackInvokedCallback { currentBack() }
         dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
         onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
+    }
+}
+
+internal fun DesktopInputPort.handleBack(action: DesktopBackAction) {
+    releaseCapture?.invoke()
+    when (action) {
+        DesktopBackAction.Backspace -> tap(14)
+        DesktopBackAction.Escape -> tap(1)
+        DesktopBackAction.Keyboard -> toggleIme?.invoke(false)
+        DesktopBackAction.Ignore -> Unit
     }
 }

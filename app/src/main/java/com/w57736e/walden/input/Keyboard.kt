@@ -127,7 +127,7 @@ internal val LocalHardwareInputRouter = staticCompositionLocalOf<HardwareInputRo
     error("Hardware input router is unavailable")
 }
 
-internal class DesktopKeys(private val settings: Settings, private val emit: (Int, Int) -> Unit) {
+internal class DesktopKeys(var settings: Settings, private val emit: (Int, Int) -> Unit) {
     private val routing = mutableMapOf<Triple<Int, Int, Int>, Int>()
 
     fun handle(stroke: HardwareStroke): Boolean {

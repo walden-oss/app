@@ -115,7 +115,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
             val (width, height) = guestSize
             thread(name = "workspace-headless") {
                 val result = host.run(null, session.socket.path, "", width, height, 0, 0, settings.refreshHz,
-                    settings.frameCapHz, settings.buffers, false, true, session.keymap, session.frameLogInterval, session.guestUid, 0)
+                    settings.frameCapHz, settings.buffers, false, true, session.keymap, session.frameLogInterval, session.guestUid, 0, outputScale = session.hostScale)
                 view.post { if (!stopped.get()) onEnd(result) }
             }
             onDispose {
@@ -148,7 +148,9 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
         object : WaylandInputView(context, settings, touchMode, keyboard, input,
             toggleControls = if (options.controlsEnabled) { { toggleControls() } } else null,
             canPan = { canPan }, movePixels = { x, y -> movePixels(x, y) }) {
-            override val inputSize get() = sentResolution
+            override val inputSize get() = sentResolution.let { (w, h) ->
+                (w * 100.0 / session.hostScale).toInt() to (h * 100.0 / session.hostScale).toInt()
+            }
             private val ui = Handler(Looper.getMainLooper())
             private var running = false
             private var collectingStats = false
@@ -249,7 +251,7 @@ internal fun DesktopOutput(session: DesktopSession, input: DesktopInputPort, onT
                         val result = try {
                             host.run(surface, session.socket.path, session.ahbSocket?.path.orEmpty(),
                                 renderWidth, renderHeight, viewWidth, viewHeight, settings.refreshHz, settings.frameCapHz,
-                                settings.buffers, settings.acquireFence, true, session.keymap, session.frameLogInterval, session.guestUid, settings.graphicsTuning.nativeFlags)
+                                settings.buffers, settings.acquireFence, true, session.keymap, session.frameLogInterval, session.guestUid, settings.graphicsTuning.nativeFlags, outputScale = session.hostScale)
                         } catch (error: Exception) {
                             error.localizedMessage ?: tr(R.string.text_wayland_session_failed)
                         }

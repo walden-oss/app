@@ -32,6 +32,8 @@ Surface::~Surface() {
     host->forget(*this);
     finish_callbacks(pending_callbacks, false);
     finish_callbacks(active_callbacks, false);
+    if (viewport) wl_resource_set_user_data(viewport, nullptr);
+    if (fraction) wl_resource_set_user_data(fraction, nullptr);
     if (shell) wl_resource_set_user_data(shell, nullptr);
     if (toplevel) wl_resource_set_user_data(toplevel, nullptr);
     if (decoration) wl_resource_set_user_data(decoration, nullptr);
@@ -67,13 +69,14 @@ const struct wl_surface_interface surface_methods = {
     },
     .set_buffer_transform = [](wl_client*, wl_resource* r, int32_t transform) {
         auto* surface = surface_of(r);
-        if (surface->bufferTransform != transform) surface->pendingDamage.full = true;
-        surface->bufferTransform = transform;
+        if (transform < 0 || transform > WL_OUTPUT_TRANSFORM_FLIPPED_270)
+            wl_resource_post_error(r, WL_SURFACE_ERROR_INVALID_TRANSFORM, "Invalid buffer transform");
+        else surface->pendingView.transform = transform;
     },
     .set_buffer_scale = [](wl_client*, wl_resource* r, int32_t scale) {
         auto* surface = surface_of(r);
-        if (surface->bufferScale != scale) surface->pendingDamage.full = true;
-        surface->bufferScale = std::max(1, scale);
+        if (scale <= 0) wl_resource_post_error(r, WL_SURFACE_ERROR_INVALID_SCALE, "Invalid buffer scale");
+        else surface->pendingView.scale = scale;
     },
     .damage_buffer = [](wl_client*, wl_resource* r, int32_t x, int32_t y, int32_t w, int32_t h) {
         surface_of(r)->pendingDamage.add(x, y, w, h);
@@ -90,6 +93,8 @@ const struct wl_compositor_interface compositor_methods = {
         auto* host = static_cast<Host*>(wl_resource_get_user_data(parent));
         wl_resource_set_implementation(resource, &surface_methods, new Surface(host, resource),
             [](wl_resource* r) { delete surface_of(r); });
+        if (wl_resource_get_version(resource) >= WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION)
+            wl_surface_send_preferred_buffer_scale(resource, (host->scale_percent + 99) / 100);
     },
     [](wl_client* client, wl_resource*, uint32_t id) {
         auto* resource = wl_resource_create(client, &wl_region_interface, 1, id);
@@ -303,7 +308,7 @@ void bind(wl_client* client, void* data, uint32_t version, uint32_t id,
 }
 
 bool registerProtocols(Host& host) {
-    return wl_global_create(host.display, &wl_compositor_interface, 4, &host, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
+    return registerViewports(host) && wl_global_create(host.display, &wl_compositor_interface, 6, &host, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
         bind(client, data, v, id, wl_compositor_interface, compositor_methods);
     }) && wl_global_create(host.display, &wl_subcompositor_interface, 1, &host, [](wl_client* client, void* data, uint32_t v, uint32_t id) {
         bind(client, data, v, id, wl_subcompositor_interface, subcompositor_methods);

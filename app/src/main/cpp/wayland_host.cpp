@@ -17,9 +17,32 @@ void Host::commit(Surface& surface) {
     if ((surface.toplevel || surface.popup) && !surface.configure) configure(surface);
     wl_list_insert_list(surface.active_callbacks.prev, &surface.pending_callbacks);
     wl_list_init(&surface.pending_callbacks);
-    if (surface.bufferScale == 1 && surface.bufferTransform == WL_OUTPUT_TRANSFORM_NORMAL)
+    const bool viewChanged = surface.pendingView != surface.currentView;
+    if (surface.attached) {
+        auto* resource = surface.pending.resource;
+        auto* shm = resource ? wl_shm_buffer_get(resource) : nullptr;
+        const auto size = shm ? std::pair{wl_shm_buffer_get_width(shm), wl_shm_buffer_get_height(shm)} :
+            resource ? WaylandAhb::bufferSize(resource) : std::pair{0, 0};
+        surface.bufferWidth = size.first;
+        surface.bufferHeight = size.second;
+    }
+    if ((surface.attached || viewChanged) && surface.bufferWidth > 0 && surface.bufferHeight > 0) {
+        if (!surface.resolve_view(surface.bufferWidth, surface.bufferHeight)) return;
+        if (surface.subsurface && window_changed) {
+            create_window(surface);
+            auto& w = *surface.window;
+            if (surface.contentWidth != w.width || surface.contentHeight != w.height) {
+                w.width = surface.contentWidth;
+                w.height = surface.contentHeight;
+                if (w.published) publish_window(surface);
+            }
+        }
+    }
+    if (viewChanged) surface.pendingDamage.full = true;
+    surface.currentView = surface.pendingView;
+    if (surface.currentView == ViewportState{})
         surface.pendingDamage.merge(surface.pendingSurfaceDamage);
-    else surface.pendingDamage.full = true;
+    else if (surface.pendingSurfaceDamage.bounds.right > surface.pendingSurfaceDamage.bounds.left) surface.pendingDamage.full = true;
     if (surface.attached && surface.pendingDamage.bounds.right <= surface.pendingDamage.bounds.left)
         surface.pendingDamage.full = true;
     surface.readyDamage.merge(surface.pendingDamage);
@@ -36,18 +59,6 @@ void Host::commit(Surface& surface) {
             if (surface.pending.resource && (surface.acknowledged || surface.subsurface)) {
                 create_window(surface);
                 auto& win = *surface.window;
-                if (surface.subsurface) {
-                    auto* buffer = wl_shm_buffer_get(surface.pending.resource);
-                    auto [w, h] = buffer ? std::pair{wl_shm_buffer_get_width(buffer), wl_shm_buffer_get_height(buffer)}
-                        : WaylandAhb::bufferSize(surface.pending.resource);
-                    w /= surface.bufferScale;
-                    h /= surface.bufferScale;
-                    if (w > 0 && h > 0 && (win.width != w || win.height != h)) {
-                        win.width = w;
-                        win.height = h;
-                        publish_window(surface);
-                    }
-                }
                 if (!win.published) publish_window(surface);
                 surface.ready.set(surface.pending.resource);
             } else if (!surface.pending.resource) {
@@ -100,14 +111,14 @@ void Host::render(Surface& surface, WaylandShmOutput& output, int64_t timeline) 
         const auto previous_submissions = submitted;
         bool hardware_buffer = false;
         if (auto* buffer = wl_shm_buffer_get(resource)) {
-            if (output.present(buffer, surface.readyDamage) || headless) {
+            if (output.present(buffer, surface.readyDamage, surface.crop) || headless) {
                 ++submitted;
                 if (stats_seconds > 0) ++interval_shm;
             }
             surface.ready.release();
         } else {
             output.invalidate();
-            const auto result = ahb ? ahb->present(resource, timeline, surface.window ? surface.window->layer : nullptr) : AhbPresentation::Rejected;
+            const auto result = ahb ? ahb->present(resource, timeline, surface.crop, surface.window ? surface.window->layer : nullptr) : AhbPresentation::Rejected;
             if (result != AhbPresentation::Rejected) {
                 ++submitted;
                 if (stats_seconds > 0) {
@@ -255,6 +266,7 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
     }
     Host host(width, height, hz, cap, fullscreen, std::move(text), stats_seconds);
     host.scale_percent = std::clamp<int>(output_scale, 50, 400);
+    host.target.fitBuffer = host.scale_percent != 100;
     host.headless = !surface && !windowed;
     host.target.vectorized = graphics_options & FastShm;
     host.target_width = view_width;

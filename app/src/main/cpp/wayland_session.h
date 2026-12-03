@@ -94,7 +94,11 @@ struct Surface {
     BufferRef parent;
     BufferRef pending, ready;
     bool attached = false;
-    int bufferScale = 1, bufferTransform = WL_OUTPUT_TRANSFORM_NORMAL;
+    wl_resource *viewport = nullptr, *fraction = nullptr;
+    ViewportState pendingView{}, currentView{};
+    BufferCrop crop{};
+    int bufferWidth = 0, bufferHeight = 0, contentWidth = 0, contentHeight = 0;
+    bool resolve_view(int width, int height);
     ShmDamage pendingDamage, pendingSurfaceDamage, readyDamage;
     uint32_t configure = 0;
     std::deque<uint32_t> outstanding_configures;
@@ -266,5 +270,6 @@ void bind_shell(wl_client* client, void* data, uint32_t version, uint32_t id);
 bool registerProtocols(Host& host);
 bool registerDataDevice(Host& host);
 bool registerDecorations(Host& host);
+bool registerViewports(Host& host);
 void finish_callbacks(wl_list& callbacks, bool send);
 }

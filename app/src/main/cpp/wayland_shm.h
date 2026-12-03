@@ -2,6 +2,7 @@
 #pragma once
 #include <android/native_window.h>
 #include <memory>
+#include "wayland_viewport.h"
 
 struct wl_shm_buffer;
 
@@ -21,10 +22,11 @@ public:
 
     void set(std::shared_ptr<ANativeWindow> source, int width, int height, int hz);
     void invalidate() { previousWidth = 0; }
-    bool present(wl_shm_buffer* source, ShmDamage damage);
+    bool present(wl_shm_buffer* source, ShmDamage damage, const BufferCrop& crop);
 
 private:
     int previousWidth = 0;
     int previousHeight = 0;
     uint32_t previousFormat = 0;
+    BufferCrop previousCrop{};
 };

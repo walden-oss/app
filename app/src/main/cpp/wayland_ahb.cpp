@@ -174,7 +174,7 @@ void WaylandLayer::set(ANativeWindow* target, int w, int h, bool resize) {
         ASurfaceControl_release(control);
     }
     window = target;
-    bufferWidth = bufferHeight = 0;
+    lastCrop = {};
     control = target ? ASurfaceControl_createFromWindow(target, "Workspace Wayland AHB") : nullptr;
 }
 
@@ -205,7 +205,7 @@ struct WaylandAhb::Impl {
     struct DeferredCopy {
         std::unique_ptr<Commit> commit;
         AHardwareBuffer* buffer;
-        uint32_t width, height;
+        BufferCrop crop;
         std::weak_ptr<WaylandLayer> target;
         uint64_t targetRevision, sequence;
     };
@@ -231,19 +231,17 @@ struct WaylandAhb::Impl {
     }
 
     void post(WaylandLayer& target, std::unique_ptr<Commit> commit, AHardwareBuffer* buffer, int fence,
-              uint32_t w, uint32_t h, int64_t timeline, uint64_t sequence) {
+              const BufferCrop& crop, int64_t timeline, uint64_t sequence) {
         auto* change = ASurfaceTransaction_create();
         auto* layer = target.control;
-        if (target.bufferWidth != w || target.bufferHeight != h) {
-            const ARect source{0, 0, static_cast<int>(w), static_cast<int>(h)};
+        if (target.lastCrop != crop) {
             const ARect destination{0, 0, target.width, target.height};
-            ASurfaceTransaction_setGeometry(change, layer, source, destination, 0);
+            ASurfaceTransaction_setGeometry(change, layer, crop.rect, destination, crop.transform);
             ASurfaceTransaction_setBufferDataSpace(change, layer, ADATASPACE_SRGB);
             ASurfaceTransaction_setBufferTransparency(change, layer, target.opaque ?
                 ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE : ASURFACE_TRANSACTION_TRANSPARENCY_TRANSLUCENT);
             ASurfaceTransaction_setVisibility(change, layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
-            target.bufferWidth = w;
-            target.bufferHeight = h;
+            target.lastCrop = crop;
         }
         if (timeline) ASurfaceTransaction_setFrameTimeline(change, timeline);
         submit(change, layer, buffer, fence,
@@ -264,7 +262,7 @@ struct WaylandAhb::Impl {
             auto dest = copy.target.lock();
             if (status == VulkanDmaBuf::CopyStatus::Ready && dest && dest->control &&
                 copy.targetRevision == dest->revision && copy.sequence > dest->lastPosted) {
-                post(*dest, std::move(copy.commit), copy.buffer, -1, copy.width, copy.height, 0, copy.sequence);
+                post(*dest, std::move(copy.commit), copy.buffer, -1, copy.crop, 0, copy.sequence);
             } else {
                 vulkan->release(slot);
                 copy.commit.reset();
@@ -515,7 +513,7 @@ std::pair<int, int> WaylandAhb::bufferSize(wl_resource* resource) {
     return {buffer->width, buffer->height};
 }
 
-AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline, const std::shared_ptr<WaylandLayer>& layer) {
+AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline, const BufferCrop& crop, const std::shared_ptr<WaylandLayer>& layer) {
     auto& self = *impl;
     const auto& dest = layer ? layer : self.target;
     if (!dest->control || !wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_methods))
@@ -539,7 +537,7 @@ AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline, con
         commit->vulkan_slot = frame->slot;
         commit->vulkan = self.vulkan.get();
         if (frame->pending) {
-            self.deferred.push_back({std::move(commit), buffer, guest->width, guest->height,
+            self.deferred.push_back({std::move(commit), buffer, crop,
                 dest, dest->revision, ++self.nextSequence});
             wl_event_source_timer_update(self.release_timer, 2);
             return AhbPresentation::VulkanCopy;
@@ -547,7 +545,7 @@ AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline, con
         commit->watch_copy(self.loop, fence);
         result = AhbPresentation::VulkanCopy;
     }
-    self.post(*dest, std::move(commit), buffer, fence, guest->width, guest->height, timeline, ++self.nextSequence);
+    self.post(*dest, std::move(commit), buffer, fence, crop, timeline, ++self.nextSequence);
     return result;
 }
 

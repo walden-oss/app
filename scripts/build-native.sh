@@ -143,26 +143,26 @@ install -m 644 "$vterm/LICENSE" "$3/libvterm-LICENSE"
 protocols=${WORKSPACE_WAYLAND_PROTOCOLS:-/usr/share/wayland-protocols}
 xdg="$protocols/stable/xdg-shell/xdg-shell.xml"
 dmabuf=$(find "$protocols" -name linux-dmabuf-v1.xml -o -name linux-dmabuf-unstable-v1.xml | head -n 1)
-"$scanner" server-header "$xdg" "$stage/xdg-shell-server.h"
-"$scanner" private-code "$xdg" "$stage/xdg-shell.c"
-decoration="$protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
-"$scanner" server-header "$decoration" "$stage/xdg-decoration-server.h"
-"$scanner" private-code "$decoration" "$stage/xdg-decoration.c"
-text_input="$protocols/unstable/text-input/text-input-unstable-v3.xml"
-"$scanner" server-header "$text_input" "$stage/text-input-v3-server.h"
-"$scanner" private-code "$text_input" "$stage/text-input-v3.c"
-"$scanner" server-header "$dmabuf" "$stage/linux-dmabuf-server.h"
-"$scanner" private-code "$dmabuf" "$stage/linux-dmabuf.c"
-"$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/xdg-shell.c" -o "$stage/xdg-shell.o"
-"$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/xdg-decoration.c" -o "$stage/xdg-decoration.o"
-"$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/text-input-v3.c" -o "$stage/text-input-v3.o"
-"$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/linux-dmabuf.c" -o "$stage/linux-dmabuf.o"
+protocol_objects=()
+build_protocol() {
+    local name=$1 source=$2
+    "$scanner" server-header "$source" "$stage/$name-server.h"
+    "$scanner" private-code "$source" "$stage/$name.c"
+    "$compiler" -I"$wayland/src" -I"$stage" -fPIC -c "$stage/$name.c" -o "$stage/$name.o"
+    protocol_objects+=("$stage/$name.o")
+}
+build_protocol xdg-shell "$xdg"
+build_protocol xdg-decoration "$protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+build_protocol text-input-v3 "$protocols/unstable/text-input/text-input-unstable-v3.xml"
+build_protocol linux-dmabuf "$dmabuf"
+build_protocol viewporter "$protocols/stable/viewporter/viewporter.xml"
+build_protocol fractional-scale "$protocols/staging/fractional-scale/fractional-scale-v1.xml"
 cpp="$repo/app/src/main/cpp"
 "$cxx" -std=c++20 -Wall -Wextra -Werror "${compile_flags[@]}" "${link_flags[@]}" -shared -fPIC -static-libstdc++ \
     -I"$wayland/src" -I"$stage" -I"$vterm/include" \
     "$cpp/display.cpp" "$cpp/vulkan_display.cpp" "$cpp/vulkan_ahb.cpp" "$cpp/vulkan_dmabuf.cpp" "$cpp/terminal_screen.cpp" "$cpp/terminal_graphics.cpp" "$cpp/terminal_renderer.cpp" \
-    "$cpp/wayland_host.cpp" "$cpp/wayland_protocols.cpp" "$cpp/wayland_windows.cpp" "$cpp/wayland_selection.cpp" "$cpp/wayland_input.cpp" "$cpp/wayland_shm.cpp" "$cpp/wayland_ahb.cpp" "$cpp/wayland_memory.cpp" \
-    "$stage/xdg-shell.o" "$stage/xdg-decoration.o" "$stage/text-input-v3.o" "$stage/linux-dmabuf.o" "$stage"/libvterm-*.o \
+    "$cpp/wayland_host.cpp" "$cpp/wayland_protocols.cpp" "$cpp/wayland_windows.cpp" "$cpp/wayland_viewport.cpp" "$cpp/wayland_selection.cpp" "$cpp/wayland_input.cpp" "$cpp/wayland_shm.cpp" "$cpp/wayland_ahb.cpp" "$cpp/wayland_memory.cpp" \
+    "${protocol_objects[@]}" "$stage"/libvterm-*.o \
     -L"$out" -lwayland-server -landroid -lnativewindow -ljnigraphics -lz -lEGL -lGLESv3 -lvulkan -ldl -llog \
     -Wl,-rpath,'$ORIGIN' -Wl,-soname,libwalden.so -o "$out/libwalden.so"
 mkdir -p "$3"

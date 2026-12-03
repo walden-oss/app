@@ -98,22 +98,30 @@ void WaylandShmOutput::set(std::shared_ptr<ANativeWindow> source, int width, int
     ANativeWindow_setBuffersGeometry(window.get(), width, height, transparent ? WINDOW_FORMAT_RGBA_8888 : WINDOW_FORMAT_RGBX_8888);
 }
 
-bool WaylandShmOutput::present(wl_shm_buffer* source, ShmDamage damage) {
+bool WaylandShmOutput::present(wl_shm_buffer* source, ShmDamage damage, const BufferCrop& crop) {
     if (!window) return false;
-    const int width = wl_shm_buffer_get_width(source), height = wl_shm_buffer_get_height(source);
+    const int width = crop.rect.right - crop.rect.left, height = crop.rect.bottom - crop.rect.top;
+    if (width <= 0 || height <= 0) return false;
+    const bool mapped = fitBuffer || crop.transform || crop.rect.left || crop.rect.top ||
+        width != wl_shm_buffer_get_width(source) || height != wl_shm_buffer_get_height(source);
     const int stride = wl_shm_buffer_get_stride(source);
     const uint32_t format = wl_shm_buffer_get_format(source);
-    if (fitBuffer && (previousWidth != width || previousHeight != height) &&
-        ANativeWindow_setBuffersGeometry(window.get(), width, height,
+    if (previousCrop.transform != crop.transform || !previousWidth)
+        ANativeWindow_setBuffersTransform(window.get(), crop.transform);
+    if ((mapped || previousCrop != crop) && (previousWidth != width || previousHeight != height || previousCrop != crop) &&
+        ANativeWindow_setBuffersGeometry(window.get(), mapped ? width : targetWidth, mapped ? height : targetHeight,
             transparent ? WINDOW_FORMAT_RGBA_8888 : WINDOW_FORMAT_RGBX_8888) != 0) return false;
-    const int boundsWidth = fitBuffer ? width : targetWidth, boundsHeight = fitBuffer ? height : targetHeight;
+    const int boundsWidth = mapped ? width : targetWidth, boundsHeight = mapped ? height : targetHeight;
     auto area = damage.bounds;
+    auto offset = [](int coordinate, int origin) { return std::max(coordinate, 0) - origin; };
+    area = {offset(area.left, crop.rect.left), offset(area.top, crop.rect.top),
+        offset(area.right, crop.rect.left), offset(area.bottom, crop.rect.top)};
     area.left = std::clamp(area.left, 0, boundsWidth);
     area.right = std::clamp(area.right, 0, boundsWidth);
     area.top = std::clamp(area.top, 0, boundsHeight);
     area.bottom = std::clamp(area.bottom, 0, boundsHeight);
     const bool full = damage.full || empty(area) || previousWidth != width ||
-        previousHeight != height || previousFormat != format;
+        previousHeight != height || previousFormat != format || previousCrop != crop;
     ANativeWindow_Buffer output{};
     if (ANativeWindow_lock(window.get(), &output, full ? nullptr : &area)) {
         invalidate();
@@ -126,7 +134,8 @@ bool WaylandShmOutput::present(wl_shm_buffer* source, ShmDamage damage) {
     area.bottom = std::clamp(area.bottom, area.top, output.height);
     const int copied = std::clamp(width, area.left, area.right) - area.left;
     wl_shm_buffer_begin_access(source);
-    const auto* from = static_cast<const uint8_t*>(wl_shm_buffer_get_data(source));
+    const auto* from = static_cast<const uint8_t*>(wl_shm_buffer_get_data(source)) +
+        static_cast<size_t>(crop.rect.top) * stride + static_cast<size_t>(crop.rect.left) * 4;
     if (transparent && format == WL_SHM_FORMAT_ARGB8888) paint<copy_rgba, 0>(output, area, from, copied, height, stride);
     else if (vectorized) paint<copy_rgbx_vector>(output, area, from, copied, height, stride);
     else paint<copy_rgbx>(output, area, from, copied, height, stride);
@@ -138,5 +147,6 @@ bool WaylandShmOutput::present(wl_shm_buffer* source, ShmDamage damage) {
     previousWidth = width;
     previousHeight = height;
     previousFormat = format;
+    previousCrop = crop;
     return true;
 }

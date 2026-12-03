@@ -5,6 +5,7 @@
 #include <android/native_window.h>
 #include <android/surface_control.h>
 #include <wayland-server.h>
+#include "wayland_viewport.h"
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -22,7 +23,7 @@ public:
     uint64_t revision = 0, lastPosted = 0;
     int width = 0, height = 0;
     bool opaque = true;
-    uint32_t bufferWidth = 0, bufferHeight = 0;
+    BufferCrop lastCrop{};
 private:
     ANativeWindow* window = nullptr;
 };
@@ -33,7 +34,7 @@ public:
     ~WaylandAhb();
     bool start(const std::string& path, bool vulkan, bool implicit_linear);
     void setTarget(ANativeWindow* window, int width, int height, bool resize);
-    AhbPresentation present(wl_resource* buffer, int64_t timeline, const std::shared_ptr<WaylandLayer>& layer = {});
+    AhbPresentation present(wl_resource* buffer, int64_t timeline, const BufferCrop& crop, const std::shared_ptr<WaylandLayer>& layer = {});
     static std::pair<int, int> bufferSize(wl_resource* buffer);
     void retire();
 

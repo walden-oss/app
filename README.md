@@ -30,7 +30,8 @@ Walden runs Linux terminals and Wayland apps on Android.
 - **Wayland display**
   - Searchable Linux app picker with grid, list and pinned Android shortcuts
   - Desktop sessions and direct app windows in Android freeform or split screen
-  - Window-matched resolution, render scaling and custom sizes
+  - Window-matched resolution, render scaling and per-container interface density. [Scale detection](docs/display-scale.md)
+  - Live startup logs and first-frame status
   - Fit, Fill and 1:1 presentation
   - Refresh target, frame cap and buffer controls
   - Immersive fullscreen, picture-in-picture and cutout avoidance

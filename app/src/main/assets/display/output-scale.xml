@@ -2,7 +2,7 @@
 <rules>
     <source sessions="KDE plasma plasmashell startplasma-wayland kwin_wayland" format="json">
         <path>${XDG_CONFIG_HOME}/kwinoutputconfig.json</path>
-        <select>/json/item[name='outputs']/data/item[connectorName and @index=/json/item[name='setups']/data/item/outputs/item[enabled='true']/outputIndex]/scale/text()</select>
+        <select>/json/item[name='outputs']/data/item[(connectorName or edidIdentifier or edidHash or mstPath) and @index=/json/item[name='setups']/data/item/outputs/item[enabled='true']/outputIndex]/scale/text()</select>
     </source>
     <source sessions="KDE plasma plasmashell startplasma-wayland kwin_wayland" format="json">
         <path>${XDG_DATA_HOME}/kscreen/*</path>
@@ -14,7 +14,12 @@
     </source>
     <source sessions="XFCE xfce4-session startxfce4" format="xml">
         <path>${XDG_CONFIG_HOME}/xfce4/xfconf/xfce-perchannel-xml/displays.xml</path>
-        <select>/channel/property[@name=/channel/property[@name='ActiveProfile']/@value or (@name='Default' and not(/channel/property[@name='ActiveProfile']))]/property[property[@name='Active' and @value='true']]/property[@name='Scale']/@value</select>
+        <select>/channel/property[@name=/channel/property[@name='ActiveProfile']/@value or (@name='Default' and not(/channel/property[@name='ActiveProfile']))]/property[property[@name='Active' and @value='true']][not(property[@name='Primary' or @name='ModeFlags'])]/property[@name='Scale']/@value</select>
+    </source>
+    <source sessions="XFCE xfce4-session startxfce4 xfwm4" format="xml" reciprocal="true">
+        <path>${XDG_CONFIG_HOME}/xfce4/xfconf/xfce-perchannel-xml/displays.xml</path>
+        <select>/channel/property[@name=/channel/property[@name='ActiveProfile']/@value or (@name='Default' and not(/channel/property[@name='ActiveProfile']))]/property[property[@name='Active' and @value='true']]/property[@name='Scale']/property[@name='X' or @name='Y']/@value</select>
+        <select>/channel/property[@name=/channel/property[@name='ActiveProfile']/@value or (@name='Default' and not(/channel/property[@name='ActiveProfile']))]/property[property[@name='Active' and @value='true']][property[@name='Primary' or @name='ModeFlags']]/property[@name='Scale']/@value</select>
     </source>
     <source sessions="niri niri-session" format="kdl">
         <path>${NIRI_CONFIG}</path>

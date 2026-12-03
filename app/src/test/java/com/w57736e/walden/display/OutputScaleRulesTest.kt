@@ -12,7 +12,7 @@ class OutputScaleRulesTest {
         rules.detect("/home/test", mapOf("XDG_CURRENT_DESKTOP" to desktop), emptyList(), files::get) { emptySet() }
 
     @Test fun importedNestedOutputIgnoresDisabledNodesAndFollowsIncludes() {
-        val files = mapOf(dir + "niri/config.kdl" to """include "outputs.kdl"""".trimIndent(),
+        val files = mapOf(dir + "niri/config.kdl" to "include \"outputs.kdl\"",
             dir + "niri/outputs.kdl" to """
                 /-output "winit" { scale 3 }
                 output "eDP-1" { scale 1.25 }
@@ -32,7 +32,11 @@ class OutputScaleRulesTest {
             <property name="Active" value="true"/><property name="Scale" value="1"/></property></property>
             <property name="dock"><property name="DP"><property name="Active" value="true"/><property name="Scale" value="1.75"/>
             </property></property></channel>"""
-        assertEquals(175, detect(mapOf(dir + "xfce4/xfconf/xfce-perchannel-xml/displays.xml" to saved), "XFCE"))
+        val path = dir + "xfce4/xfconf/xfce-perchannel-xml/displays.xml"
+        assertEquals(175, detect(mapOf(path to saved), "XFCE"))
+        val randr = saved.replace("<property name=\"Scale\" value=\"1.75\"/>",
+            "<property name=\"Primary\" value=\"true\"/><property name=\"Scale\" value=\"0.5\"/>")
+        assertEquals(200, detect(mapOf(path to randr), "XFCE"))
     }
 
     @Test fun ambiguousOrUnrelatedStoredOutputsDoNotPickADesktop() {
@@ -43,6 +47,8 @@ class OutputScaleRulesTest {
         val both = mapOf(dir + "monitors.xml" to monitors(1.5), dir + "weston.ini" to "[output]\nname=WL1\nscale=2")
         assertNull(detect(both))
         assertNull(detect(both, "future-desktop"))
+        assertNull(rules.detect("/home/test", emptyMap(), listOf("/usr/bin/new-compositor"),
+            mapOf(dir + "monitors.xml" to monitors(1.5))::get) { emptySet() })
         assertEquals(200, detect(both, "weston"))
         assertEquals(150, detect(both, "GNOME"))
     }

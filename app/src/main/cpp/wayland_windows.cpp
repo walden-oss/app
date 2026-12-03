@@ -291,7 +291,7 @@ void Host::focus(Surface* s) {
 void Host::window_output(Surface& s, Input& output) {
     auto& w = *s.window;
     const bool attached = output.window != nullptr;
-    const bool resize = attached && (w.width != output.action || w.height != output.code);
+    const bool resize = attached && (w.target.targetWidth != output.action || w.target.targetHeight != output.code);
     if (!resize && w.target.window.get() == output.window.get()) return;
     if (ahb) {
         if (!w.layer) {

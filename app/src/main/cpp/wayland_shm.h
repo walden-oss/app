@@ -17,6 +17,7 @@ class WaylandShmOutput {
 public:
     std::shared_ptr<ANativeWindow> window;
     bool vectorized = false, transparent = false;
+    int targetWidth = 0, targetHeight = 0;
 
     void set(std::shared_ptr<ANativeWindow> source, int width, int height, int hz);
     void invalidate() { previousWidth = 0; }
@@ -25,7 +26,5 @@ public:
 private:
     int previousWidth = 0;
     int previousHeight = 0;
-    int targetWidth = 0;
-    int targetHeight = 0;
     uint32_t previousFormat = 0;
 };

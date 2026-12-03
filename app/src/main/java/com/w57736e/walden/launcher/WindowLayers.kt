@@ -21,12 +21,13 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
     private val scale = desktop.windowScale
     private val root = output(rootId, keyboard)
     private var editing = false
-    private val popups = mutableMapOf<Int, PopupWindow>()
+    private class Layer(val content: FrameLayout, val popup: PopupWindow?)
+    private val children = mutableMapOf<Int, Layer>()
     private var layers: List<WaylandWindow> = emptyList()
 
     init { addView(root); root.requestFocus() }
 
-    private fun output(id: Int, keyboard: HardwareInputRouter): WaylandInputView {
+    private fun output(id: Int, keyboard: HardwareInputRouter, embedded: Boolean = false): WaylandInputView {
         val input = DesktopInputPort()
         return object : WaylandInputView(context, settings, settings.touch, keyboard, input, id,
             toggleControls = { input.toggleIme?.invoke(true) }) {
@@ -40,7 +41,8 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
             }
             init {
                 setSurfaceLifecycle(SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT)
-                isFocusableInTouchMode = true
+                isFocusableInTouchMode = !embedded
+                if (embedded) setZOrderMediaOverlay(true)
                 if (id != rootId) holder.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
                 holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) {}
@@ -65,37 +67,51 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
     }
 
     private fun sync() {
-        for (id in popups.keys.toList().asReversed()) {
-            if (layers.none { it.id == id }) popups.remove(id)?.dismiss()
+        for (id in children.keys.toList().asReversed()) {
+            if (layers.none { it.id == id }) removeLayer(id)
         }
         for (layer in layers) {
-            val anchor = if (layer.parent == rootId) root else popups[layer.parent]?.contentView ?: continue
-            if (!anchor.isAttachedToWindow || layer.width <= 0 || layer.height <= 0) continue
+            val parent = if (layer.parent == rootId) this else children[layer.parent]?.content ?: continue
+            if (!parent.isAttachedToWindow || layer.width <= 0 || layer.height <= 0) continue
             val x = scale.pixels(layer.x)
-            val y = scale.pixels(layer.y) - anchor.height
-            val width = scale.pixels(layer.width).coerceAtLeast(1)
-            val height = scale.pixels(layer.height).coerceAtLeast(1)
-            val popup = popups[layer.id]
-            if (popup != null) popup.update(anchor, x, y, width, height)
-            else {
-                val view = output(layer.id, HardwareInputRouter())
-                popups[layer.id] = PopupWindow(view, width, height, false).apply {
+            val y = scale.pixels(layer.y)
+            val w = scale.pixels(layer.width).coerceAtLeast(1)
+            val h = scale.pixels(layer.height).coerceAtLeast(1)
+            val node = children[layer.id] ?: run {
+                val content = FrameLayout(context)
+                content.addView(output(layer.id, HardwareInputRouter(), embedded = !layer.popup))
+                content.addOnLayoutChangeListener { _, _, _, _, _, l, t, r, b ->
+                    if ((content.width != r - l || content.height != b - t) && layers.any { it.parent == layer.id })
+                        post(::sync)
+                }
+                val popup = if (layer.popup) PopupWindow(content, w, h, false).apply {
                     setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                    isOutsideTouchable = layer.popup
+                    isOutsideTouchable = true
                     setTouchModal(false)
                     inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
                     setTouchInterceptor { _, event ->
-                        (event.actionMasked == MotionEvent.ACTION_OUTSIDE && layer.popup).also {
-                            if (it) session.closeWindow(layer.id)
-                        }
+                        (event.actionMasked == MotionEvent.ACTION_OUTSIDE).also { if (it) session.closeWindow(layer.id) }
                     }
-                    showAsDropDown(anchor, x, y, Gravity.LEFT)
-                }
-                view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                    if (layers.any { it.parent == layer.id }) post(::sync)
+                } else null
+                Layer(content, popup).also { children[layer.id] = it }
+            }
+            val popup = node.popup
+            if (popup != null) {
+                if (popup.isShowing) popup.update(parent, x, y - parent.height, w, h)
+                else popup.showAsDropDown(parent, x, y - parent.height, Gravity.LEFT)
+            } else {
+                val previous = node.content.layoutParams as? LayoutParams
+                if (previous?.width != w || previous.height != h || previous.leftMargin != x || previous.topMargin != y) {
+                    val params = LayoutParams(w, h, Gravity.TOP or Gravity.LEFT).apply { leftMargin = x; topMargin = y }
+                    if (node.content.parent == null) parent.addView(node.content, params) else node.content.layoutParams = params
                 }
             }
         }
+    }
+
+    private fun removeLayer(id: Int) {
+        val node = children.remove(id) ?: return
+        if (node.popup != null) node.popup.dismiss() else (node.content.parent as? FrameLayout)?.removeView(node.content)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -104,8 +120,7 @@ internal class WindowLayers(context: Context, private val session: AppWindowSess
     }
 
     override fun onDetachedFromWindow() {
-        popups.values.toList().asReversed().forEach(PopupWindow::dismiss)
-        popups.clear()
+        children.keys.toList().asReversed().forEach(::removeLayer)
         super.onDetachedFromWindow()
     }
 }

@@ -5,7 +5,9 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -15,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +32,7 @@ internal enum class LauncherLayout(val title: Int) {
 }
 
 internal val gridTileHeight = 84.dp
+internal val launcherRowHeight = 56.dp
 
 @Composable
 internal fun LayoutChoices(layout: LauncherLayout, choose: (LauncherLayout) -> Unit, modifier: Modifier) {
@@ -64,28 +68,32 @@ internal fun LauncherItem(app: LauncherApp, layout: LauncherLayout, index: Int, 
                          colors: ListItemColors, launch: () -> Unit, pin: (() -> Unit)?, mango: (() -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
     val hold: (() -> Unit)? = if (pin == null && mango == null) null else ({ menu = true })
+    val outline = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
     Box {
-        if (layout == LauncherLayout.Grid) {
-            val shape = MaterialTheme.shapes.medium
-            Surface(Modifier.fillMaxWidth().height(gridTileHeight).clip(shape)
-                .combinedClickable(onClick = launch, onLongClick = hold), shape = shape,
-                color = if (selected) colors.selectedContainerColor else colors.containerColor,
-                contentColor = if (selected) colors.selectedContentColor else colors.contentColor) {
-                Column(Modifier.fillMaxSize().padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
+        if (layout == LauncherLayout.List) {
+            val shapes = ListItemDefaults.segmentedShapes(index, count)
+            SegmentedListItem(selected = selected, onClick = launch, onLongClick = hold, colors = colors, shapes = shapes,
+                modifier = Modifier.fillMaxWidth().then(if (outline == null) Modifier else Modifier.border(outline, shapes.selectedShape)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                leadingContent = { AppIcon(app, 32.dp) },
+                content = { Text(app.entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+        } else {
+            val compact = layout == LauncherLayout.Grid
+            val shape = if (compact) MaterialTheme.shapes.medium else MaterialTheme.shapes.large
+            Surface(Modifier.fillMaxWidth().height(if (compact) gridTileHeight else launcherRowHeight).clip(shape)
+                .combinedClickable(role = Role.Button, onClick = launch, onLongClick = hold), shape = shape,
+                border = outline, color = colors.containerColor, contentColor = colors.contentColor) {
+                if (compact) Column(Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
                     AppIcon(app, 40.dp)
                     Text(app.entry.name, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                } else Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AppIcon(app, 32.dp)
+                    Text(app.entry.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-        } else {
-            val columns = if (layout == LauncherLayout.Columns) 2 else 1
-            val rowsInColumn = (count - index % columns + columns - 1) / columns
-            SegmentedListItem(selected = selected, onClick = launch, onLongClick = hold, colors = colors,
-                shapes = ListItemDefaults.segmentedShapes(index / columns, rowsInColumn),
-                modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                leadingContent = { AppIcon(app, 32.dp) },
-                content = { Text(app.entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis) })
         }
         if (menu) DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {
             if (mango != null) DropdownMenuItem(text = { Text(tr(R.string.launcher_mangohud)) },

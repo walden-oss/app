@@ -87,8 +87,8 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
     val canPin = remember(context) { context.getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported }
     val scheme = MaterialTheme.colorScheme
     val itemColors = ListItemDefaults.segmentedColors(containerColor = scheme.surfaceContainerHigh,
-        contentColor = scheme.onSurface, selectedContainerColor = scheme.secondaryContainer,
-        selectedContentColor = scheme.onSecondaryContainer)
+        contentColor = scheme.onSurface, selectedContainerColor = scheme.surfaceContainerHigh,
+        selectedContentColor = scheme.onSurface)
     val focus = remember { FocusRequester() }
     val scroll = rememberLazyGridState()
     LaunchedEffect(index, query, layout) {
@@ -107,8 +107,8 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                 LauncherLayout.Grid -> gridColumns.takeIf { it in 3..7 } ?: ((dialogWidth - 32.dp) / 96.dp).toInt().coerceIn(3, 7)
             }
             val rows = ((apps?.size ?: columns * 2).coerceAtLeast(1) + columns - 1) / columns
-            val gap = if (layout == LauncherLayout.Grid) 6.dp else ListItemDefaults.SegmentedGap
-            val itemHeight = if (layout == LauncherLayout.Grid) gridTileHeight else 56.dp
+            val gap = if (layout == LauncherLayout.List) ListItemDefaults.SegmentedGap else 6.dp
+            val itemHeight = if (layout == LauncherLayout.Grid) gridTileHeight else launcherRowHeight
             val target = minOf((if (stacked) 156.dp else 100.dp) + itemHeight * rows + gap * (rows - 1), (maxHeight - 32.dp).coerceAtLeast(1.dp) * .9f, 600.dp)
             val height by animateDpAsState(target, tween(200, easing = FastOutSlowInEasing), label = "Launcher height")
             val latestColumns by rememberUpdatedState(columns)

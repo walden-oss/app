@@ -1,9 +1,14 @@
 package com.w57736e.walden.ui
 
 import android.content.Context
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.roundToInt
 import android.content.pm.ShortcutManager
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -18,18 +23,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -45,12 +45,15 @@ import com.w57736e.walden.tr
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, controller: WorkspaceController,
                               dismiss: () -> Unit) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("app-launcher", Context.MODE_PRIVATE) }
-    var grid by remember { mutableStateOf(preferences.getBoolean("grid", false)) }
+    var layout by remember { mutableStateOf(LauncherLayout.entries.find { it.name == preferences.getString("layout", null) }
+        ?: if (preferences.getBoolean("grid", false)) LauncherLayout.Grid else LauncherLayout.List) }
+    var gridColumns by remember { mutableIntStateOf(preferences.getInt("grid-columns", 0)) }
     var query by rememberSaveable { mutableStateOf("") }
     var index by rememberSaveable { mutableIntStateOf(0) }
     var catalog by remember(distribution.id) { mutableStateOf<LauncherCatalog?>(null) }
@@ -81,92 +84,92 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
     val canPin = remember(context) { context.getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported }
     val focus = remember { FocusRequester() }
     val scroll = rememberLazyGridState()
-    LaunchedEffect(index, query, grid) {
+    LaunchedEffect(index, query, layout) {
         if (index in results.indices && (index == 0 || scroll.layoutInfo.visibleItemsInfo.none { it.index == index }))
             scroll.scrollToItem(index)
     }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.padding(16.dp).widthIn(max = 620.dp).fillMaxWidth()) {
-            val columns = if (grid) ((maxWidth - 32.dp).value / 104).toInt().coerceAtLeast(1) else 1
-            val rows = ((apps?.size ?: 3).coerceAtLeast(1) + columns - 1) / columns
-            val rowHeight = if (grid) 100.dp else 58.dp
-            val height = minOf(100.dp + rowHeight * rows, maxHeight * .88f, 600.dp)
+            val stacked = maxWidth < 440.dp
+            val columns = when (layout) {
+                LauncherLayout.List -> 1
+                LauncherLayout.Columns -> 2
+                LauncherLayout.Grid -> gridColumns.takeIf { it in 3..7 } ?: ((maxWidth - 32.dp) / 96.dp).toInt().coerceIn(3, 7)
+            }
+            val rows = (results.size.coerceAtLeast(1) + columns - 1) / columns
+            val gap = if (layout == LauncherLayout.Grid) 6.dp else ListItemDefaults.SegmentedGap
+            val itemHeight = if (layout == LauncherLayout.Grid) gridTileHeight else 56.dp
+            val target = minOf((if (stacked) 156.dp else 100.dp) + itemHeight * rows + gap * (rows - 1), maxHeight * .9f, 600.dp)
+            val height by animateDpAsState(target, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "Launcher height")
+            val latestColumns by rememberUpdatedState(columns)
+            val zoom = if (layout != LauncherLayout.Grid) Modifier else Modifier.pointerInput(preferences) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val start = latestColumns
+                    var count = start
+                    var zoomFactor = 1f
+                    var pinching = false
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } >= 2) {
+                            pinching = true
+                            zoomFactor = (zoomFactor * event.calculateZoom()).coerceIn(start / 7f, start / 3f)
+                            val next = (start / zoomFactor).roundToInt().coerceIn(3, 7)
+                            if (next != count) { count = next; gridColumns = next }
+                        }
+                        if (pinching) event.changes.forEach { it.consume() }
+                    } while (event.changes.any { it.pressed })
+                    if (pinching && count != start) preferences.edit().putInt("grid-columns", count).apply()
+                }
+            }
             Surface(Modifier.fillMaxWidth().height(height).semantics { paneTitle = action.label },
                 shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SettingsField(query, { query = it; index = 0 }, Modifier.weight(1f).focusRequester(focus)
+                    val search: @Composable (Modifier) -> Unit = { modifier ->
+                        SettingsField(query, { query = it; index = 0 }, modifier.focusRequester(focus)
                             .onPreviewKeyEvent { event ->
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                when (event.key) {
-                                    Key.DirectionDown -> index = (index + 1).coerceAtMost(results.lastIndex.coerceAtLeast(0))
-                                    Key.DirectionUp -> index = (index - 1).coerceAtLeast(0)
-                                    Key.Enter, Key.NumPadEnter -> results.getOrNull(index)?.let { launch(it) }
-                                    Key.Escape -> dismiss()
+                                val step = when (event.key) {
+                                    Key.DirectionDown -> columns
+                                    Key.DirectionUp -> -columns
+                                    Key.DirectionLeft -> if (columns > 1 && query.isEmpty()) -1 else return@onPreviewKeyEvent false
+                                    Key.DirectionRight -> if (columns > 1 && query.isEmpty()) 1 else return@onPreviewKeyEvent false
+                                    Key.Enter, Key.NumPadEnter -> { results.getOrNull(index)?.let { launch(it) }; return@onPreviewKeyEvent true }
+                                    Key.Escape -> { dismiss(); return@onPreviewKeyEvent true }
                                     else -> return@onPreviewKeyEvent false
                                 }
+                                index = (index + step).coerceIn(0, results.lastIndex.coerceAtLeast(0))
                                 true
-                            }, label = { Text(tr(R.string.launcher_search), maxLines = 1) },
-                            leadingIcon = { Icon(Icons.Default.Search, null) },
+                            }, label = { Text(tr(R.string.launcher_search), maxLines = 1) }, leadingIcon = { Icon(Icons.Default.Search, null) },
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false),
                             keyboardActions = KeyboardActions(onGo = { results.getOrNull(index)?.let { launch(it) } }))
-                        ChoiceGroup(listOf(false, true), grid, {
-                            grid = it
-                            preferences.edit().putBoolean("grid", it).apply()
-                        }, Modifier.width(100.dp), accessibleLabel = {
-                            tr(if (it) R.string.launcher_grid else R.string.launcher_list)
-                        }, contentPadding = PaddingValues(0.dp)) {
-                            Icon(painterResource(if (it) R.drawable.ic_app_grid else R.drawable.ic_app_list), null)
-                        }
+                    }
+                    val choose: (LauncherLayout) -> Unit = {
+                        layout = it
+                        preferences.edit().putString("layout", it.name).apply()
+                    }
+                    if (stacked) {
+                        search(Modifier.fillMaxWidth())
+                        LayoutChoices(layout, choose, Modifier.fillMaxWidth())
+                    } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        search(Modifier.weight(1f))
+                        LayoutChoices(layout, choose, Modifier.width(204.dp))
                     }
                     if (results.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         if (apps == null && failure == null) WorkspaceLoadingIndicator()
                         else Text(failure ?: tr(if (query.isBlank()) R.string.launcher_empty else R.string.launcher_no_match),
                             style = MaterialTheme.typography.bodyMedium)
-                    } else LazyVerticalGrid(GridCells.Fixed(columns), state = scroll,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    } else LazyVerticalGrid(GridCells.Fixed(columns), modifier = zoom, state = scroll,
+                        horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
                         itemsIndexed(results, key = { _, app -> app.entry.id }) { i, app ->
-                            AppItem(app, grid, i == index, { launch(app) },
-                                if (canPin && !app.entry.terminal) ({
-                                    pinApp(context, distribution.id, action.id, app)
-                                }) else null, if (catalog?.mangoHud != null) ({ launch(app, true) }) else null)
+                            LauncherItem(app, layout, i, results.size, i == index, { launch(app) },
+                                if (canPin && !app.entry.terminal) ({ pinApp(context, distribution.id, action.id, app) }) else null,
+                                if (catalog?.mangoHud != null) ({ launch(app, true) }) else null)
                         }
                     }
                 }
             }
         }
         LaunchedEffect(Unit) { focus.requestFocus() }
-    }
-}
-
-@Composable
-private fun AppItem(app: LauncherApp, grid: Boolean, selected: Boolean, launch: () -> Unit, pin: (() -> Unit)?, mango: (() -> Unit)?) {
-    var menu by remember { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
-    val shape = MaterialTheme.shapes.medium
-    Box {
-        Surface(modifier = Modifier.fillMaxWidth().clip(shape).combinedClickable(onClick = launch,
-            onLongClick = if (pin != null || mango != null) ({ menu = true }) else null),
-            shape = shape, color = if (selected) colors.secondaryContainer else colors.surfaceContainerHigh) {
-            val icon: @Composable () -> Unit = {
-                val size = Modifier.size(if (grid) 44.dp else 34.dp)
-                if (app.icon != null) Image(app.icon.asImageBitmap(), null, size)
-                else Icon(painterResource(R.drawable.ic_app_grid), null, size.padding(5.dp), tint = colors.primary)
-            }
-            if (grid) Column(Modifier.fillMaxWidth().heightIn(min = 96.dp).padding(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-                icon()
-                Text(app.entry.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, textAlign = TextAlign.Center,
-                    overflow = TextOverflow.Ellipsis)
-            } else Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                icon()
-                Text(app.entry.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (mango != null) DropdownMenuItem(text = { Text(tr(R.string.launcher_mangohud)) }, onClick = { menu = false; mango() })
-            if (pin != null) DropdownMenuItem(text = { Text(tr(R.string.launcher_pin)) }, onClick = { menu = false; pin() })
-        }
     }
 }

@@ -1,0 +1,94 @@
+package com.w57736e.walden.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.w57736e.walden.R
+import com.w57736e.walden.launcher.LauncherApp
+import com.w57736e.walden.tr
+
+internal enum class LauncherLayout(val title: Int) {
+    List(R.string.launcher_list), Columns(R.string.launcher_columns), Grid(R.string.launcher_grid)
+}
+
+internal val gridTileHeight = 84.dp
+
+@Composable
+internal fun LayoutChoices(layout: LauncherLayout, choose: (LauncherLayout) -> Unit, modifier: Modifier) {
+    val motion = MaterialTheme.motionScheme
+    ChoiceGroup(LauncherLayout.entries, layout, choose, modifier, widthWeight = { if (it == layout) 2.4f else 1f },
+        accessibleLabel = { tr(it.title) }, contentPadding = PaddingValues(horizontal = 2.dp)) { mode ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (mode == LauncherLayout.Grid) Icon(Icons.Rounded.Apps, null, Modifier.size(20.dp))
+            else Icon(painterResource(if (mode == LauncherLayout.List) R.drawable.ic_app_list else R.drawable.ic_app_columns),
+                null, Modifier.size(20.dp))
+            AnimatedVisibility(mode == layout, enter = expandHorizontally(motion.fastSpatialSpec(), Alignment.Start) +
+                fadeIn(motion.fastEffectsSpec()), exit = shrinkHorizontally(motion.fastSpatialSpec(), Alignment.Start) +
+                fadeOut(motion.fastEffectsSpec())) {
+                Text(tr(mode.title), Modifier.padding(start = 5.dp).clearAndSetSemantics {}, maxLines = 1, softWrap = false,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppIcon(app: LauncherApp, size: Dp) {
+    if (app.icon != null) Image(app.icon.asImageBitmap(), null, Modifier.size(size))
+    else Icon(Icons.Rounded.Apps, null, Modifier.size(size).padding(4.dp), tint = MaterialTheme.colorScheme.primary)
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun LauncherItem(app: LauncherApp, layout: LauncherLayout, index: Int, count: Int, selected: Boolean,
+                         launch: () -> Unit, pin: (() -> Unit)?, mango: (() -> Unit)?) {
+    var menu by remember { mutableStateOf(false) }
+    val hold: (() -> Unit)? = if (pin == null && mango == null) null else ({ menu = true })
+    Box {
+        if (layout == LauncherLayout.Grid) {
+            val colors = MaterialTheme.colorScheme
+            val shape = MaterialTheme.shapes.medium
+            Surface(Modifier.fillMaxWidth().height(gridTileHeight).clip(shape)
+                .combinedClickable(onClick = launch, onLongClick = hold), shape = shape,
+                color = if (selected) colors.secondaryContainer else colors.surfaceContainerHigh) {
+                Column(Modifier.fillMaxSize().padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
+                    AppIcon(app, 40.dp)
+                    Text(app.entry.name, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
+                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        } else {
+            val columns = if (layout == LauncherLayout.Columns) 2 else 1
+            val rowsInColumn = (count - index % columns + columns - 1) / columns
+            SegmentedListItem(selected = selected, onClick = launch, onLongClick = hold,
+                shapes = ListItemDefaults.segmentedShapes(index / columns, rowsInColumn),
+                modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                leadingContent = { AppIcon(app, 32.dp) },
+                content = { Text(app.entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+        }
+        if (menu) DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {
+            if (mango != null) DropdownMenuItem(text = { Text(tr(R.string.launcher_mangohud)) },
+                onClick = { menu = false; mango() })
+            if (pin != null) DropdownMenuItem(text = { Text(tr(R.string.launcher_pin)) }, onClick = { menu = false; pin() })
+        }
+    }
+}

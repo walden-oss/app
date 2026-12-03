@@ -462,6 +462,7 @@
     <string name="launcher_no_window">The application exited before opening a window</string>
     <string name="launcher_notification">Linux applications are running</string>
     <string name="launcher_search">Search apps</string>
+    <string name="launcher_columns">Two columns</string>
     <string name="launcher_grid">Grid</string>
     <string name="launcher_list">List</string>
     <string name="launcher_empty">No graphical apps found</string>

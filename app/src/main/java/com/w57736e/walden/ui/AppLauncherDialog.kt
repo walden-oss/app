@@ -108,7 +108,8 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
             val target = minOf((if (stacked) 156.dp else 100.dp) + itemHeight * rows + gap * (rows - 1), (maxHeight - 32.dp).coerceAtLeast(1.dp) * .9f, 600.dp)
             val height by animateDpAsState(target, tween(200, easing = FastOutSlowInEasing), label = "Launcher height")
             val latestColumns by rememberUpdatedState(columns)
-            val zoom = if (layout != LauncherLayout.Grid) Modifier else Modifier.pointerInput(preferences) {
+            val zoomable = layout == LauncherLayout.Grid
+            val gestures = Modifier.pointerInput(preferences, zoomable) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val start = latestColumns
@@ -119,9 +120,11 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         if (event.changes.count { it.pressed } >= 2) {
                             pinching = true
-                            zoomFactor = (zoomFactor * event.calculateZoom()).coerceIn(start / 7f, start / 3f)
-                            val next = (start / zoomFactor).roundToInt().coerceIn(3, 7)
-                            if (next != count) { count = next; gridColumns = next }
+                            if (zoomable) {
+                                zoomFactor = (zoomFactor * event.calculateZoom()).coerceIn(start / 7f, start / 3f)
+                                val next = (start / zoomFactor).roundToInt().coerceIn(3, 7)
+                                if (next != count) { count = next; gridColumns = next }
+                            }
                         }
                         if (pinching) event.changes.forEach { it.consume() }
                     } while (event.changes.any { it.pressed })
@@ -165,7 +168,7 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                         if (apps == null && failure == null) WorkspaceLoadingIndicator()
                         else Text(failure ?: tr(if (query.isBlank()) R.string.launcher_empty else R.string.launcher_no_match),
                             style = MaterialTheme.typography.bodyMedium)
-                    } else LazyVerticalGrid(GridCells.Fixed(columns), modifier = zoom, state = scroll,
+                    } else LazyVerticalGrid(GridCells.Fixed(columns), modifier = gestures, state = scroll,
                         horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
                         itemsIndexed(results, key = { _, app -> app.entry.id }) { i, app ->
                             LauncherItem(app, layout, i, results.size, i == index, { launch(app) },

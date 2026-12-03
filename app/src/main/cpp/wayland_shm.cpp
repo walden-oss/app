@@ -138,12 +138,10 @@ bool WaylandShmOutput::present(wl_shm_buffer* source, ShmDamage damage, const Bu
     const auto* from = static_cast<const uint8_t*>(wl_shm_buffer_get_data(source)) +
         static_cast<size_t>(crop.rect.top) * stride + static_cast<size_t>(crop.rect.left) * 4;
     if (edgeColor) {
-        const bool rotated = crop.transform & ANATIVEWINDOW_TRANSFORM_ROTATE_90;
-        int x = rotated ? 0 : width / 2, y = rotated ? height / 2 : 0;
-        if (crop.transform & ANATIVEWINDOW_TRANSFORM_MIRROR_HORIZONTAL) x = width - 1 - x;
-        if (crop.transform & ANATIVEWINDOW_TRANSFORM_MIRROR_VERTICAL) y = height - 1 - y;
+        const auto edge = crop.topEdgePixel();
         uint32_t pixel;
-        std::memcpy(&pixel, from + static_cast<size_t>(y) * stride + static_cast<size_t>(x) * sizeof(pixel), sizeof(pixel));
+        std::memcpy(&pixel, from + static_cast<size_t>(edge.top - crop.rect.top) * stride +
+            static_cast<size_t>(edge.left - crop.rect.left) * sizeof(pixel), sizeof(pixel));
         if (format == WL_SHM_FORMAT_XRGB8888) pixel |= 0xff000000u;
         if ((pixel >> 24) == UINT8_MAX) *edgeColor = pixel;
     }

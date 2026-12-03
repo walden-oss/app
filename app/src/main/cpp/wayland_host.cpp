@@ -121,7 +121,8 @@ void Host::render(Surface& surface, WaylandShmOutput& output, int64_t timeline) 
             surface.ready.release();
         } else {
             output.invalidate();
-            const auto result = ahb ? ahb->present(resource, timeline, surface.crop, surface.window ? surface.window->layer : nullptr) : AhbPresentation::Rejected;
+            const auto result = ahb ? ahb->present(resource, timeline, surface.crop, surface.window ? surface.window->layer : nullptr,
+                firstWindowFrame ? surface.window->id : 0) : AhbPresentation::Rejected;
             if (result != AhbPresentation::Rejected) {
                 ++submitted;
                 if (stats_seconds > 0) {
@@ -290,6 +291,10 @@ Java_com_w57736e_walden_display_DesktopSurface_run(JNIEnv* env, jobject self, jo
     if (!pool_socket.empty() || ((surface || windowed) && (graphics_options & VulkanDmaBufOutput))) {
         host.ahb = std::make_unique<WaylandAhb>(host.display, window.get(), view_width, view_height,
             buffers, acquire, guest_uid);
+        if (windowed) host.ahb->onEdgeColor = [&host](int id, uint32_t color) {
+            if (host.window_presented && host.windows.contains(id))
+                host.callback_env->CallVoidMethod(host.callback_view, host.window_presented, id, static_cast<jint>(color));
+        };
         if (!host.ahb->start(pool_socket, graphics_options & VulkanDmaBufOutput, graphics_options & ImplicitLinearDmaBuf)) {
             if (!pool_socket.empty()) return env->NewStringUTF("无法启动 AHardwareBuffer 会话");
             host.ahb.reset();

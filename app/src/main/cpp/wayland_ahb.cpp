@@ -18,6 +18,8 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <system_error>
+#include <thread>
 
 namespace {
 constexpr uint32_t argb = 0x34325241, xrgb = 0x34325258, abgr = 0x34324241, xbgr = 0x34324258;
@@ -67,6 +69,53 @@ struct ReleaseSignal {
         if (fd >= 0) (void)write(fd, &one, sizeof(one));
     }
 };
+struct EdgeRead : std::enable_shared_from_this<EdgeRead> {
+    std::shared_ptr<Allocation> source;
+    std::shared_ptr<ReleaseSignal> signal;
+    ARect pixel;
+    int window, fence;
+    wl_event_source* watch = nullptr;
+    uint32_t color = 0;
+    std::atomic<bool> done{false};
+
+    EdgeRead(std::shared_ptr<Allocation> buffer, std::shared_ptr<ReleaseSignal> notify, ARect area, int id, int fd)
+        : source(std::move(buffer)), signal(std::move(notify)), pixel(area), window(id), fence(fd) {}
+    ~EdgeRead() {
+        if (watch) wl_event_source_remove(watch);
+        if (fence >= 0) close(fence);
+    }
+
+    void finish() {
+        done.store(true, std::memory_order_release);
+        signal->wake();
+    }
+    void read() {
+        void* memory = nullptr;
+        if (!AHardwareBuffer_lock(source->buffer, AHARDWAREBUFFER_USAGE_CPU_READ_RARELY, -1, &pixel, &memory)) {
+            const size_t offset = static_cast<size_t>(pixel.top) * source->geometry.stride + pixel.left;
+            const auto* rgba = static_cast<const uint8_t*>(memory) + offset * sizeof(uint32_t);
+            const bool rgb = source->geometry.format == AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+            color = 0xff000000u | uint32_t(rgba[rgb ? 0 : 2]) << 16 | uint32_t(rgba[1]) << 8 | rgba[rgb ? 2 : 0];
+            AHardwareBuffer_unlock(source->buffer, nullptr);
+        }
+        finish();
+    }
+    static int signaled(int, uint32_t events, void* data) {
+        auto& sample = *static_cast<EdgeRead*>(data);
+        wl_event_source_remove(sample.watch);
+        sample.watch = nullptr;
+        close(sample.fence);
+        sample.fence = -1;
+        if (events & WL_EVENT_READABLE) {
+            try {
+                std::thread([job = sample.shared_from_this()] { job->read(); }).detach();
+                return 0;
+            } catch (const std::system_error&) {}
+        }
+        sample.finish();
+        return 0;
+    }
+};
 struct Release {
     std::shared_ptr<ReleaseSignal> signal;
     std::atomic<int> fence{-2};
@@ -92,6 +141,7 @@ struct Commit {
     int copy_fence = -1;
     wl_event_source* copy_source = nullptr;
     std::shared_ptr<Release> released = std::make_shared<Release>();
+    std::shared_ptr<EdgeRead> edge;
     Commit(wl_resource* source, const std::shared_ptr<ReleaseSignal>& signal) : resource(source) {
         released->signal = signal;
         listener.notify = [](wl_listener* l, void*) {
@@ -513,7 +563,8 @@ std::pair<int, int> WaylandAhb::bufferSize(wl_resource* resource) {
     return {buffer->width, buffer->height};
 }
 
-AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline, const BufferCrop& crop, const std::shared_ptr<WaylandLayer>& layer) {
+AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline, const BufferCrop& crop,
+                                    const std::shared_ptr<WaylandLayer>& layer, int edgeWindow) {
     auto& self = *impl;
     const auto& dest = layer ? layer : self.target;
     if (!dest->control || !wl_resource_instance_of(resource, &wl_buffer_interface, &buffer_methods))
@@ -528,6 +579,14 @@ AhbPresentation WaylandAhb::present(wl_resource* resource, int64_t timeline, con
         if (self.fence_protocol) {
             fence = Impl::read_fence(guest->fd);
             if (fence < 0) return AhbPresentation::Rejected;
+        }
+        if (edgeWindow && (guest->allocation->geometry.usage & AHARDWAREBUFFER_USAGE_CPU_READ_MASK)) {
+            const int ready = fence >= 0 ? fcntl(fence, F_DUPFD_CLOEXEC, 0) : Impl::read_fence(guest->fd);
+            if (ready >= 0) {
+                auto edge = std::make_shared<EdgeRead>(guest->allocation, self.released, crop.topEdgePixel(), edgeWindow, ready);
+                edge->watch = wl_event_loop_add_fd(self.loop, ready, WL_EVENT_READABLE, EdgeRead::signaled, edge.get());
+                if (edge->watch) commit->edge = std::move(edge);
+            }
         }
     } else {
         auto frame = self.vulkan->copy(guest->imported, guest->fd);
@@ -554,6 +613,10 @@ void WaylandAhb::retire() {
     self.post_completed_copies();
     bool retry = !self.release_events;
     std::erase_if(self.queued, [&](const auto& commit) {
+        if (commit->edge && commit->edge->done.load(std::memory_order_acquire)) {
+            if (onEdgeColor && commit->edge->color) onEdgeColor(commit->edge->window, commit->edge->color);
+            commit->edge.reset();
+        }
         if (!commit->released->done()) {
             int fd = commit->released->fence.load(std::memory_order_acquire);
             if (self.release_events && fd >= 0 && !commit->wait_source) {
@@ -563,6 +626,13 @@ void WaylandAhb::retire() {
                         return 0;
                     }, this);
                 retry |= !commit->wait_source;
+            }
+            return false;
+        }
+        if (commit->edge) {
+            if (commit->wait_source) {
+                wl_event_source_remove(commit->wait_source);
+                commit->wait_source = nullptr;
             }
             return false;
         }

@@ -59,18 +59,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-internal data class LaunchButton(val label: String, val action: GuestAction?, val primary: Boolean, val admin: Boolean = false)
-
-internal fun launchButtons(launch: GuestLaunch, hasNonRootAccount: Boolean) = buildList {
-    for (action in launch.orderedActions) add(LaunchButton(action.label, action, action.id == launch.primaryId))
-    if (hasNonRootAccount && launch.showUserShell) add(LaunchButton(tr(R.string.text_open_terminal), null, false))
-    if (launch.showAdminShell) add(LaunchButton(tr(R.string.workspace_admin_terminal), null, false, admin = true))
-}
-
-private enum class ConfigurationTab(val title: Int) {
-    Launch(R.string.container_config_launch), Install(R.string.container_config_install)
-}
-
 @Composable
 internal fun ContainerConfigurationEditor(distribution: Distribution, state: WorkspaceState, controller: WorkspaceController) {
     val configuration = distribution.configuration
@@ -105,18 +93,11 @@ private fun LaunchConfiguration(launch: GuestLaunch, hasNonRootAccount: Boolean,
         return actions.toMutableList().apply { add(target, removeAt(index)) }
     }
     SettingsPanel(tr(R.string.container_config_preview)) {
-        val buttons = launchButtons(launch.copy(actions = dragOrder ?: launch.actions), hasNonRootAccount)
-        if (buttons.isEmpty()) Text(tr(R.string.container_config_no_buttons), style = MaterialTheme.typography.bodyMedium)
+        val preview = launch.copy(actions = dragOrder ?: launch.actions)
+        if (preview.actions.isEmpty() && !preview.showAdminShell && !(hasNonRootAccount && preview.showUserShell))
+            Text(tr(R.string.container_config_no_buttons), style = MaterialTheme.typography.bodyMedium)
         else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (button in buttons) {
-                val colors = MaterialTheme.colorScheme
-                Surface(shape = MaterialTheme.shapes.extraLarge,
-                    color = if (button.primary) colors.primary else colors.secondaryContainer,
-                    contentColor = if (button.primary) colors.onPrimary else colors.onSecondaryContainer) {
-                    Text(button.label, Modifier.padding(horizontal = 19.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.labelLarge)
-                }
-            }
+            HomeLaunchActions(preview, hasNonRootAccount)
         }
     }
     SettingsPanel(tr(R.string.container_config_launch), action = {

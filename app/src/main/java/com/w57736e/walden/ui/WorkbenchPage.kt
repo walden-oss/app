@@ -86,18 +86,14 @@ internal fun Home(state: WorkspaceState, controller: WorkspaceController, modifi
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     val configuration = state.selected.configuration.launch
-                    for ((label, action, primary, admin) in launchButtons(configuration, state.selected.hasNonRootAccount)) {
-                        val launch = {
-                            when {
-                                action == null -> controller.start(admin = admin)
-                                action.kind == GuestActionKind.Launcher -> launcherId = action.id
-                                action.kind == GuestActionKind.Wayland -> onDesktop(action)
-                                else -> controller.start(action = action)
-                            }
+                    HomeLaunchActions(configuration, state.selected.hasNonRootAccount,
+                        enabled = { !state.importing && (it == null || report?.failed("action:" + it.id) != true) }) { action, admin ->
+                        when (action?.kind) {
+                            null -> controller.start(admin = admin)
+                            GuestActionKind.Launcher -> launcherId = action.id
+                            GuestActionKind.Wayland -> onDesktop(action)
+                            GuestActionKind.Terminal -> controller.start(action = action)
                         }
-                        val enabled = !state.importing && (action == null || report?.failed("action:" + action.id) != true)
-                        if (primary) Button(onClick = launch, enabled = enabled) { Text(label) }
-                        else FilledTonalButton(onClick = launch, enabled = enabled) { Text(label) }
                     }
                     if (configuration.actions.isEmpty()) TextButton(onClick = onConfigure, enabled = !state.importing) {
                         Text(tr(R.string.container_config_title))

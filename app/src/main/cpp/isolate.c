@@ -116,9 +116,7 @@ static void launch_guest(int container, const struct options *options, int gate,
         fd_path(target, &to);
         scoped_proc = mount_proc_view(proc_device, to);
         close(target);
-        if (scoped_proc && write(proc_ready, "1", 1) != 1) fail("activate session proc view");
     }
-    if (proc_ready >= 0) close(proc_ready);
     if (proc_device >= 0) close(proc_device);
     if (!scoped_proc) {
         fputs("\036WALDEN:CHROOT_PROC_FALLBACK\037", stderr);
@@ -126,6 +124,8 @@ static void launch_guest(int container, const struct options *options, int gate,
     }
     if (syscall(SYS_pivot_root, ".", ".") ||
         umount2(".", MNT_DETACH) || chdir("/")) fail("detach Android root");
+    if (scoped_proc && write(proc_ready, "1", 1) != 1) fail("activate session proc view");
+    if (proc_ready >= 0) close(proc_ready);
     if (notification >= 0 && notification != 3 && dup3(notification, 3, O_CLOEXEC) < 0)
         fail("retain shared memory channel");
     if (syscall(SYS_close_range, notification >= 0 ? 4U : 3U, ~0U, 0)) fail("close host descriptors");
@@ -196,7 +196,7 @@ static int supervise(int container, const struct options *options)
     int gate[2] = {-1, -1}, relay[2] = {-1, -1};
     int proc_gate[2] = {-1, -1};
     int proc_device = open("/dev/fuse", O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-    int host_proc = -1;
+    int host_proc = -1, guest_root = -1;
     pid_t child = -1;
     int status = 1 << 8;
     if (proc_device >= 0) {
@@ -254,12 +254,17 @@ static int supervise(int container, const struct options *options)
                 if (waiters[4].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
                 if (waiters[5].revents) {
                     char ready;
-                    if (read(waiters[5].fd, &ready, 1) == 1) waiters[6].fd = proc_device;
+                    if (read(waiters[5].fd, &ready, 1) == 1) {
+                        char root_path[sizeof(name)];
+                        snprintf(root_path, sizeof(root_path), "%d/root", child);
+                        guest_root = openat(host_proc, root_path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+                        waiters[6].fd = proc_device;
+                    }
                     close(waiters[5].fd);
                     proc_gate[0] = waiters[5].fd = -1;
                 }
                 if (waiters[6].revents & POLLIN)
-                    serve_proc_view(proc_device, host_proc, group, name, options->rootfs);
+                    serve_proc_view(proc_device, host_proc, group, name, options->rootfs, guest_root);
                 if (waiters[6].revents & (POLLHUP | POLLERR | POLLNVAL)) waiters[6].fd = -1;
             }
             if (waiters[4].fd >= 0) close(waiters[4].fd);
@@ -277,6 +282,7 @@ done:
     }
     if (proc_device >= 0) close(proc_device);
     if (host_proc >= 0) close(host_proc);
+    if (guest_root >= 0) close(guest_root);
     close(group);
     unlinkat(groups, name, AT_REMOVEDIR);
     close(groups);

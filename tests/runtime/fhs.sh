@@ -15,6 +15,10 @@ done
 require 'guest identity' id
 require 'root filesystem accounting' df -P /
 require 'process executable' test -L /proc/self/exe
+if [ "${container:-}" = workspace-chroot ] && [ -d /proc/self/fd ]; then
+    require 'process executable resolves to the running shell' sh -c 'test "/proc/$$/exe" -ef "$(readlink "/proc/$$/exe")"'
+    require 'process working directory resolves inside the guest' sh -c 'cd /usr && test /usr -ef "/proc/$$/cwd"'
+fi
 require 'directory descriptors' test -d /dev/fd
 require 'full character device' test -c /dev/full
 if printf 'test' 2>/dev/null >/dev/full; then

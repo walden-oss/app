@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fuse.h>
+#include <linux/openat2.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -12,6 +13,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <unistd.h>
 #include "proc_view.h"
@@ -31,7 +33,7 @@ static const char *const process_files[] = {
 #define COUNT(list) (sizeof(list) / sizeof((list)[0]))
 
 struct view {
-    int proc, group;
+    int proc, group, root;
     const char *cgroup, *rootfs;
 };
 
@@ -238,6 +240,20 @@ static void listing(const struct view *view, uint64_t ino, int task, struct dire
     }
 }
 
+static bool guest_link(int root, const char *path, int task, const char *leaf)
+{
+    // Never resolve a request back through the proc mount served by this thread.
+    if (root < 0 || !strcmp(path, "/proc") || !strncmp(path, "/proc/", sizeof("/proc/") - 1)) return false;
+    const struct open_how how = {.flags = O_PATH | O_CLOEXEC, .resolve = RESOLVE_IN_ROOT | RESOLVE_NO_SYMLINKS};
+    int file = syscall(SYS_openat2, root, path, &how, sizeof(how));
+    if (file < 0) return false;
+    struct stat guest, target;
+    bool same = !fstat(file, &guest) && !fstatat(task, leaf, &target, 0) &&
+        guest.st_dev == target.st_dev && guest.st_ino == target.st_ino;
+    close(file);
+    return same;
+}
+
 static ssize_t link_target(const struct view *view, unsigned int kind, unsigned int caller, int task, char *out)
 {
     if (kind == MOUNTS) { memcpy(out, "self/mounts", 11); return 11; }
@@ -260,6 +276,7 @@ static ssize_t link_target(const struct view *view, unsigned int kind, unsigned 
     if (kind != EXE && kind != CWD && kind < FD_LINK) return -1;
     ssize_t count = readlinkat(task, leaf, out, PATH_MAX - 1);
     if (count <= 0) return -1;
+    out[count] = '\0';
     if (out[0] != '/') return kind >= FD_LINK ? count : -1;
     size_t base = strlen(view->rootfs);
     if ((size_t)count == base && !memcmp(out, view->rootfs, base)) { *out = '/'; return 1; }
@@ -270,7 +287,7 @@ static ssize_t link_target(const struct view *view, unsigned int kind, unsigned 
         if (kind >= FD_LINK && (size_t)count >= 6 && !memcmp(out, "/proc/", 6)) return count;
         // Files reached through the private mount namespace may already have guest paths.
         if ((size_t)count >= 5 && !memcmp(out, "/tmp/", 5)) return count;
-        return -1;
+        return guest_link(view->root, out, task, leaf) ? count : -1;
     }
     count -= (ssize_t)base;
     memmove(out, out + base, count);
@@ -386,7 +403,7 @@ static void close_maps(uint64_t handle, uint64_t inode)
     map_files[slot] = (struct maps_snapshot){0};
 }
 
-void serve_proc_view(int fuse, int proc, int group, const char *cgroup, const char *rootfs)
+void serve_proc_view(int fuse, int proc, int group, const char *cgroup, const char *rootfs, int root)
 {
     // The kernel constructs the request headers. Resolve every node against the session cgroup.
     union { struct fuse_in_header header; char bytes[8192]; } request;
@@ -395,7 +412,7 @@ void serve_proc_view(int fuse, int proc, int group, const char *cgroup, const ch
     const struct fuse_in_header *in = &request.header;
     const char *body = request.bytes + sizeof(*in);
     const size_t length = count - sizeof(*in);
-    const struct view view = {proc, group, cgroup, rootfs};
+    const struct view view = {.proc = proc, .group = group, .root = root, .cgroup = cgroup, .rootfs = rootfs};
     if (in->opcode == FUSE_FORGET || in->opcode == FUSE_BATCH_FORGET) return;
     if (in->opcode == FUSE_INIT && length >= 8) {
         const struct fuse_init_in *init = (const void *)body;

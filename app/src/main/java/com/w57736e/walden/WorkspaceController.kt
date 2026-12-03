@@ -86,7 +86,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import com.w57736e.walden.display.guestOutputScale
+import com.w57736e.walden.display.OutputScaleRules
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import com.w57736e.walden.launcher.CatalogFiles
@@ -153,6 +153,7 @@ internal data class DriverCatalog(
 internal class WorkspaceController(private val context: Context) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val scaleDetection = Mutex()
+    private val scaleRules by lazy { context.assets.open("display/output-scale.xml").bufferedReader().use { OutputScaleRules(it.readText()) } }
     private val transcript = SessionTranscript(scope, SessionLogStore.logLimit)
     val liveLog get() = transcript.text
     fun logSnapshot() = transcript.snapshot()
@@ -486,7 +487,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
 
     init {
-        scope.launch { state.map { it.selected?.takeIf { row -> row.detectedScale == null }?.id }.distinctUntilChanged().collect { id ->
+        scope.launch { state.map { it.selected?.takeIf { row -> row.importedImage && row.detectedScale == null }?.id }.distinctUntilChanged().collect { id ->
             state.value.distributions.firstOrNull { it.id == id }?.let { detectScale(it) }
         } }
         scope.launch { state.map { it.settings.devices }.distinctUntilChanged().collect(usb::configure) }
@@ -706,7 +707,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun importRootfs(uri: Uri, name: String, username: String, installRuntimePackages: Boolean) {
         if (!canStartRootfsWork() || state.value.rootfs.install != null) return
-        captureRootfs(uri) { image -> RootfsInstall(name, image, guestUsername = username,
+        captureRootfs(uri) { image -> RootfsInstall(name, image, guestUsername = username, importedImage = true,
             installRuntimePackages = installRuntimePackages) }
     }
 
@@ -743,7 +744,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         if (!canStartRootfsWork() || state.value.rootfs.install != null || distribution.external != null) return
         val current = state.value.distributions.firstOrNull { it.id == distribution.id } ?: return
         fun resetPlan(image: RootfsImage) = RootfsInstall(current.name, image, current.configuration, current.runtimePin,
-            targetId = current.id, retiredStorageId = current.storageId,
+            targetId = current.id, retiredStorageId = current.storageId, importedImage = current.importedImage,
             expectedDistro = image.remote?.distroId ?: current.release?.id, guestUsername = current.guestUsername,
             installRuntimePackages = current.installRuntimePackages)
         val original = current.configuration.recipe?.rootfs?.let(RootfsImage::from) ?: current.image
@@ -942,22 +943,29 @@ internal class WorkspaceController(private val context: Context) : Closeable {
     suspend fun detectScale(distribution: Distribution): Int = scaleDetection.withLock {
         val current = state.value.distributions.firstOrNull { it.id == distribution.id } ?: return@withLock 100
         current.detectedScale?.let { return@withLock it }
+        if (!current.importedImage) return@withLock 100
         val settings = store.preferences.settings(current)
+        val launch = current.configuration.launch.orderedActions.firstOrNull { it.kind == GuestActionKind.Wayland }?.command
         val scale = try {
             runInterruptible(Dispatchers.IO) {
-                catalog(current).use { files -> guestOutputScale(desktopHome(current, settings), settings.guestEnvironment) {
-                    files.read(it)?.decodeToString()
-                } }.also { store.recordScale(current, it) }
+                catalog(current).use { files ->
+                    scaleRules.detect(desktopHome(current, settings), launch?.environment.orEmpty() + settings.guestEnvironment,
+                        launch?.argv.orEmpty(), { files.read(it)?.decodeToString() }, files::list)
+                } ?: 100
             }
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (_: Exception) {
             return@withLock 100
         }
-        state.update { value -> value.copy(
-            selected = value.selected?.let { if (it.id == current.id) it.copy(detectedScale = scale) else it },
-            distributions = value.distributions.map { if (it.id == current.id) it.copy(detectedScale = scale) else it }) }
+        rememberOutputScale(current, scale)
         scale
+    }
+
+    private suspend fun rememberOutputScale(current: Distribution, scale: Int) {
+        withContext(Dispatchers.IO) { store.recordScale(current, scale) }
+        fun Distribution.updated() = if (id == current.id && storageId == current.storageId) copy(detectedScale = scale) else this
+        state.update { value -> value.copy(selected = value.selected?.updated(), distributions = value.distributions.map { it.updated() }) }
     }
 
     suspend fun desktopApps(distribution: Distribution, onlyId: String? = null): List<LauncherApp> = runInterruptible(Dispatchers.IO) {

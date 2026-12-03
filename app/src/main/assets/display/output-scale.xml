@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rules>
+    <source sessions="KDE plasma plasmashell startplasma-wayland kwin_wayland" format="json">
+        <path>${XDG_CONFIG_HOME}/kwinoutputconfig.json</path>
+        <select>/json/item[name='outputs']/data/item[connectorName and @index=/json/item[name='setups']/data/item/outputs/item[enabled='true']/outputIndex]/scale/text()</select>
+    </source>
+    <source sessions="KDE plasma plasmashell startplasma-wayland kwin_wayland" format="json">
+        <path>${XDG_DATA_HOME}/kscreen/*</path>
+        <select>/json/item[enabled='true']/scale/text()</select>
+    </source>
+    <source sessions="GNOME gnome-shell gnome-session mutter" format="xml">
+        <path>${XDG_CONFIG_HOME}/monitors.xml</path>
+        <select>/monitors/configuration/logicalmonitor/scale/text()</select>
+    </source>
+    <source sessions="XFCE xfce4-session startxfce4" format="xml">
+        <path>${XDG_CONFIG_HOME}/xfce4/xfconf/xfce-perchannel-xml/displays.xml</path>
+        <select>/channel/property[@name=/channel/property[@name='ActiveProfile']/@value or (@name='Default' and not(/channel/property[@name='ActiveProfile']))]/property[property[@name='Active' and @value='true']]/property[@name='Scale']/@value</select>
+    </source>
+    <source sessions="niri niri-session" format="kdl">
+        <path>${NIRI_CONFIG}</path>
+        <path>${XDG_CONFIG_HOME}/niri/config.kdl</path>
+        <path>/etc/niri/config.kdl</path>
+        <include>/nodes/node[@name='include']/@arg</include>
+        <select>/nodes/node[@name='output' and (@arg='winit' or @arg='ANDROID-1')]/node[@name='scale']/@arg</select>
+        <select>/nodes/node[@name='output']/node[@name='scale']/@arg</select>
+    </source>
+    <source sessions="weston" format="ini">
+        <path>${XDG_CONFIG_HOME}/weston.ini</path>
+        <path>${XDG_CONFIG_HOME}/weston/weston.ini</path>
+        <path>/etc/xdg/weston/weston.ini</path>
+        <select>/ini/section[@name='output' and key[@name='name' and (@value='ANDROID-1' or starts-with(@value,'WL'))]]/key[@name='scale']/@value</select>
+        <select>/ini/section[@name='output']/key[@name='scale']/@value</select>
+    </source>
+</rules>

@@ -102,7 +102,9 @@ internal class WorkspaceStore(files: File, nativeDirectory: File,
                 guestUsername = info.optString("guestUsername",
                     if (info.optBoolean("managedUser", info.has("preset"))) "workspace-${Process.myUid()}" else defaultGuestUsername),
                 installRuntimePackages = info.optBoolean("installRuntimePackages"),
-                detectedScale = info.optInt("detectedScale").takeIf { it in 50..400 })
+                detectedScale = info.optInt("detectedScale").takeIf { it in 50..400 },
+                importedImage = external != null || info.optBoolean("importedImage", info.optJSONObject("image")?.isNull("remote") != false &&
+                    configured?.optJSONObject("install") == null && !info.has("preset")))
             val configuration = configured?.let { GuestConfiguration.decode(it, name) }
                 ?: info.optJSONObject("preset")?.let(GuestPreset::decode)?.configuration
                 ?: migrateLegacyDesktop(distribution, root, preferences.settings(distribution))
@@ -160,7 +162,8 @@ internal class WorkspaceStore(files: File, nativeDirectory: File,
     fun recordScale(distribution: Distribution, scale: Int) {
         val file = metadata(distribution.id)
         val data = file.readOrNull()?.let(::JSONObject) ?: return
-        file.write(data.put("detectedScale", scale).toString())
+        if (data.optString("storageId", distribution.id) == distribution.storageId)
+            file.write(data.put("detectedScale", scale).toString())
     }
 
     @Synchronized
@@ -286,7 +289,7 @@ internal class WorkspaceStore(files: File, nativeDirectory: File,
             val distribution = Distribution(plan.logicalId, plan.name.trim(), release = release,
                 configuration = plan.configuration, image = plan.image, storageId = plan.generation,
                 architecture = GuestArchitecture.detect(root.toFile()), runtimePin = plan.runtimePin, guestUsername = username,
-                installRuntimePackages = plan.installRuntimePackages)
+                installRuntimePackages = plan.installRuntimePackages, importedImage = plan.importedImage)
             require(!distribution.prootOnly || plan.runtimePin in listOf(null, RuntimeMode.Auto, RuntimeMode.PRoot)) {
                 tr(R.string.container_runtime_incompatible)
             }
@@ -296,7 +299,7 @@ internal class WorkspaceStore(files: File, nativeDirectory: File,
             val metadata = JSONObject().put("name", distribution.name).put("configuration", plan.configuration.encode())
                 .put("image", plan.image.encode()).put("storageId", distribution.storageId)
                 .put("runtime", plan.runtimePin?.name).put("guestUsername", username)
-                .put("installRuntimePackages", plan.installRuntimePackages)
+                .put("installRuntimePackages", plan.installRuntimePackages).put("importedImage", plan.importedImage)
             val registration = AtomicFile(File(distros, "${distribution.id}/metadata.json"))
             publishing = true
             registration.write(metadata.toString())

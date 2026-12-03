@@ -1,10 +1,13 @@
 package com.w57736e.walden.ui
 
 import android.content.Context
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.roundToInt
@@ -88,19 +91,22 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
         if (index in results.indices && (index == 0 || scroll.layoutInfo.visibleItemsInfo.none { it.index == index }))
             scroll.scrollToItem(index)
     }
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        BoxWithConstraints(Modifier.padding(16.dp).widthIn(max = 620.dp).fillMaxWidth()) {
-            val stacked = maxWidth < 440.dp
+    val close by rememberUpdatedState(dismiss)
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
+            Spacer(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { close() } })
+            val dialogWidth = (maxWidth - 32.dp).coerceIn(1.dp, 620.dp)
+            val stacked = dialogWidth < 440.dp
             val columns = when (layout) {
                 LauncherLayout.List -> 1
                 LauncherLayout.Columns -> 2
-                LauncherLayout.Grid -> gridColumns.takeIf { it in 3..7 } ?: ((maxWidth - 32.dp) / 96.dp).toInt().coerceIn(3, 7)
+                LauncherLayout.Grid -> gridColumns.takeIf { it in 3..7 } ?: ((dialogWidth - 32.dp) / 96.dp).toInt().coerceIn(3, 7)
             }
-            val rows = (results.size.coerceAtLeast(1) + columns - 1) / columns
+            val rows = ((apps?.size ?: columns * 2).coerceAtLeast(1) + columns - 1) / columns
             val gap = if (layout == LauncherLayout.Grid) 6.dp else ListItemDefaults.SegmentedGap
             val itemHeight = if (layout == LauncherLayout.Grid) gridTileHeight else 56.dp
-            val target = minOf((if (stacked) 156.dp else 100.dp) + itemHeight * rows + gap * (rows - 1), maxHeight * .9f, 600.dp)
-            val height by animateDpAsState(target, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "Launcher height")
+            val target = minOf((if (stacked) 156.dp else 100.dp) + itemHeight * rows + gap * (rows - 1), (maxHeight - 32.dp).coerceAtLeast(1.dp) * .9f, 600.dp)
+            val height by animateDpAsState(target, tween(200, easing = FastOutSlowInEasing), label = "Launcher height")
             val latestColumns by rememberUpdatedState(columns)
             val zoom = if (layout != LauncherLayout.Grid) Modifier else Modifier.pointerInput(preferences) {
                 awaitEachGesture {
@@ -122,7 +128,7 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                     if (pinching && count != start) preferences.edit().putInt("grid-columns", count).apply()
                 }
             }
-            Surface(Modifier.fillMaxWidth().height(height).semantics { paneTitle = action.label },
+            Surface(Modifier.width(dialogWidth).height(height).semantics { paneTitle = action.label },
                 shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val search: @Composable (Modifier) -> Unit = { modifier ->

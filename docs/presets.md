@@ -77,14 +77,17 @@ the community catalog's v2 validator accepts only terminal and Wayland actions.
 
 The picker reads the guest user's XDG application directories and icon
 themes. User entries override system entries with the same desktop-file ID.
-It lists graphical entries with an available executable and expands
-desktop-entry field codes when building the argument list. Linked Chroot
+It honors desktop-entry visibility, desktop names and executable checks.
+It expands field codes as individual arguments. Entries with `Terminal=true`
+run in the workspace terminal with their declared working directory. Linked Chroot
 containers use their configured guest account to read the tree.
 
 Type an app name, desktop ID or keyword. The arrow keys select a result,
 Enter opens it and Escape closes the picker. The layout buttons switch
-between list and grid. On Android launchers that support pinning, long-press
-an entry to add a home-screen shortcut. A shortcut resolves its container,
+between a segmented list, two columns and a grid. Pinch the grid to choose
+from three to seven columns. Walden remembers the view and grid density.
+Long-press an app to launch it with MangoHud when the guest provides the
+executable. Graphical apps can also be pinned on supported Android launchers. A shortcut resolves its container,
 action and desktop entry again when opened.
 
 A desktop shell such as Noctalia can be installed by the recipe and

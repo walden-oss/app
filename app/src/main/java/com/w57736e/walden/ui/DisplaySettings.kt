@@ -126,7 +126,7 @@ internal fun DisplaySettings(settings: Settings, detectedScale: Int, save: (Sett
                 { if (it == 0) tr(R.string.desktop_auto_scale, detectedScale) else "$it%" }) {
                 save(settings.copy(desktop = settings.desktop.copy(outputScale = it)))
             }
-            if (settings.followsWindow || settings.dimensions == null) CatalogSelect(tr(R.string.workspace_render_scale), settings.desktop.renderScale,
+            CatalogSelect(tr(R.string.workspace_render_scale), settings.desktop.renderScale,
                 listOf(30, 50, 75, 100, 125, 150, 200, 250, 300), { "$it%" }) {
                 save(settings.copy(desktop = settings.desktop.copy(renderScale = it,
                     followWindow = if (settings.display == DisplayPath.Headless) settings.desktop.followWindow else settings.followsWindow)))

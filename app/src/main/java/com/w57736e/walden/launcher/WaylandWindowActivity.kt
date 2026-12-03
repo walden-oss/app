@@ -56,7 +56,7 @@ class WaylandWindowActivity : ComponentActivity() {
     private lateinit var request: WindowRequest
     private var requestedWindow = 0
     private var bound = false
-    private var visible by mutableStateOf(false)
+    private var activityStarted by mutableStateOf(false)
     private var session by mutableStateOf<AppWindowSession?>(null)
     private val windowId get() = requestedWindow.takeIf { it > 0 } ?: session?.firstId ?: 0
 
@@ -128,7 +128,7 @@ class WaylandWindowActivity : ComponentActivity() {
                         update = { it.show(layers, active.editorWindow, settings) },
                         modifier = Modifier.fillMaxSize().windowInsetsPadding(insets))
                     val stats = settings.desktop.statistics
-                    if (visible && !pip && stats.enabled && active != null && top != null && guest != null && id in active.presented) {
+                    if (activityStarted && !pip && stats.enabled && active != null && top != null && guest != null && id in active.presented) {
                         val view = LocalView.current
                         val samples = remember(active) { mutableStateOf<FrameSample?>(null) }
                         val scale = guest.desktop.windowScale
@@ -160,9 +160,9 @@ class WaylandWindowActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() { super.onStart(); visible = true }
+    override fun onStart() { super.onStart(); activityStarted = true }
 
-    override fun onStop() { visible = false; super.onStop() }
+    override fun onStop() { activityStarted = false; super.onStop() }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)

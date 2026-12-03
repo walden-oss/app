@@ -19,6 +19,7 @@ internal fun GuestWindowChrome(activity: Activity, color: Int, label: String?, i
     LaunchedEffect(activity, color) {
         val window = activity.window
         window.setBackgroundDrawable(ColorDrawable(color))
+        window.setResizingCaptionDrawable(ColorDrawable(color))
         window.isNavigationBarContrastEnforced = false
         val darkIcons = ColorUtils.calculateContrast(Color.BLACK, color) > ColorUtils.calculateContrast(Color.WHITE, color)
         var icons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -31,7 +32,7 @@ internal fun GuestWindowChrome(activity: Activity, color: Int, label: String?, i
             window.apply {
                 statusBarColor = color
                 navigationBarColor = color
-                decorCaptionShade = if (darkIcons) Window.DECOR_CAPTION_SHADE_DARK else Window.DECOR_CAPTION_SHADE_LIGHT
+                setDecorCaptionShade(if (darkIcons) Window.DECOR_CAPTION_SHADE_DARK else Window.DECOR_CAPTION_SHADE_LIGHT)
             }
         }
         window.insetsController?.setSystemBarsAppearance(caption or (if (darkIcons) icons else 0), caption or icons)

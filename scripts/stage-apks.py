@@ -22,6 +22,7 @@ REQUIRED_LIBRARIES = {
     "libwalden_proot_loader.so",
     "libwalden_archive_links.so",
     "libwalden_pty.so",
+    "libwalden_output_scale.so",
     "libwalden.so",
     "libwalden_proot_links.so",
     "libwalden_talloc.so",

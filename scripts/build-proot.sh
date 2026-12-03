@@ -35,7 +35,10 @@ toolchain=$(dirname "$compiler")
 mirror=${WORKSPACE_PACKAGE_MIRROR:-https://packages.termux.dev/apt/termux-main}
 
 download() {
-    curl -fsSL --retry 2 "$1" -o "$stage/$2"
+    if ! curl -fsSL --retry 2 "$1" -o "$stage/$2"; then
+        [[ -n ${4:-} ]] || return 1
+        curl -fsSL --retry 2 "$4" -o "$stage/$2"
+    fi
     printf '%s  %s\n' "$3" "$stage/$2" | sha256sum -c -
 }
 
@@ -44,7 +47,8 @@ download https://codeload.github.com/termux/proot/zip/refs/tags/v5.1.107.102 pro
 download "$mirror/pool/main/libt/libtalloc/libtalloc_2.5.0_${package_arch}.deb" libtalloc.deb "$talloc_sha"
 download "$mirror/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_${package_arch}.deb" libandroid-shmem.deb "$shmem_sha"
 download https://www.samba.org/ftp/talloc/talloc-2.5.0.tar.gz talloc-2.5.0.tar.gz \
-    912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007
+    912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007 \
+    https://ftp2.osuosl.org/pub/blfs/conglomeration/talloc/talloc-2.5.0.tar.gz
 download https://codeload.github.com/termux/libandroid-shmem/tar.gz/refs/tags/v0.7 libandroid-shmem-0.7.tar.gz \
     1e5ff8459bc0a8c229dd8a94b27d119987e09ef3414331c2b5ebfff20b98e867
 

@@ -117,21 +117,20 @@ internal fun DisplaySettings(settings: Settings, detectedScale: Int, save: (Sett
         }
     }
     SettingsPanel(tr(R.string.text_display_behavior)) {
-        ToggleRow(tr(R.string.desktop_show_launch_log), "", settings.desktop.showLaunchLog) {
-            save(settings.copy(desktop = settings.desktop.copy(showLaunchLog = it)))
-        }
         ToggleRow(tr(R.string.text_headless), "", settings.display == DisplayPath.Headless) {
             save(settings.copy(display = if (it) DisplayPath.Headless else DisplayPath.DirectSurface))
         }
-        CatalogSelect(tr(R.string.desktop_interface_scale), settings.desktop.outputScale,
-            (listOf(0, 50, 75, 100, 125, 150, 175, 200, 250, 300, 400) + settings.desktop.outputScale + detectedScale).distinct().sorted(),
-            { if (it == 0) tr(R.string.desktop_auto_scale, detectedScale) else "$it%" }) {
-            save(settings.copy(desktop = settings.desktop.copy(outputScale = it)))
-        }
-        if (settings.followsWindow || settings.dimensions == null) CatalogSelect(tr(R.string.workspace_render_scale), settings.desktop.renderScale,
-            listOf(30, 50, 75, 100, 125, 150, 200, 250, 300), { "$it%" }) {
-            save(settings.copy(desktop = settings.desktop.copy(renderScale = it,
-                followWindow = if (settings.display == DisplayPath.Headless) settings.desktop.followWindow else settings.followsWindow)))
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            CatalogSelect(tr(R.string.desktop_interface_scale), settings.desktop.outputScale,
+                (listOf(0, 50, 75, 100, 125, 150, 175, 200, 250, 300, 400) + settings.desktop.outputScale + detectedScale).distinct().sorted(),
+                { if (it == 0) tr(R.string.desktop_auto_scale, detectedScale) else "$it%" }) {
+                save(settings.copy(desktop = settings.desktop.copy(outputScale = it)))
+            }
+            if (settings.followsWindow || settings.dimensions == null) CatalogSelect(tr(R.string.workspace_render_scale), settings.desktop.renderScale,
+                listOf(30, 50, 75, 100, 125, 150, 200, 250, 300), { "$it%" }) {
+                save(settings.copy(desktop = settings.desktop.copy(renderScale = it,
+                    followWindow = if (settings.display == DisplayPath.Headless) settings.desktop.followWindow else settings.followsWindow)))
+            }
         }
         ToggleRow(tr(R.string.text_fullscreen), "", settings.fullscreen) {
             save(settings.copy(fullscreen = it))

@@ -41,7 +41,7 @@ internal fun BoxScope.DesktopStartupStatus(log: SessionTranscript?, loading: Boo
     if (!loading) return
     val label = MaterialTheme.typography.labelSmall
     val style = label.copy(lineHeight = label.fontSize, platformStyle = PlatformTextStyle(includeFontPadding = false))
-    val indicatorSize = 32.dp
+    val indicatorSize = 64.dp
     WorkspaceLoadingIndicator(Modifier.align(Alignment.Center).size(indicatorSize))
     if (overlay) {
         if (log != null) StartupTranscript(log, style, Modifier.align(AbsoluteAlignment.TopLeft)

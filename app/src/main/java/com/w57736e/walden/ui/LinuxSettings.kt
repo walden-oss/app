@@ -78,6 +78,9 @@ internal fun LinuxSettings(settings: Settings, runtime: RuntimeMode, distributio
         }
     }
     SettingsPanel(tr(R.string.linux_desktop_settings)) {
+        ToggleRow(tr(R.string.desktop_show_launch_log), "", settings.desktop.showLaunchLog) {
+            save(settings.copy(desktop = settings.desktop.copy(showLaunchLog = it)))
+        }
         if (distribution != null) SettingAction(tr(R.string.container_config_title),
             tr(R.string.container_config_summary), onClick = editConfiguration)
         DesktopEnvironmentRow(settings) { dialogue = LinuxDialog.Environment }

@@ -59,7 +59,9 @@ class WaylandWindowActivity : ComponentActivity() {
         val service = Intent(this, WaylandWindowService::class.java)
         startForegroundService(service)
         bound = bindService(service, connection, BIND_AUTO_CREATE)
-        val workspace = (application as WorkspaceApplication).workspace.state.value
+        val controller = (application as WorkspaceApplication).workspace
+        val workspace = controller.state.value
+        val settings = workspace.distributions.firstOrNull { it.id == request.container }?.let(controller::settingsFor) ?: workspace.settings
         setContent {
             WorkspaceTheme(workspace.appearance, workspace.fonts) {
                 val active = session
@@ -87,7 +89,7 @@ class WaylandWindowActivity : ComponentActivity() {
                         factory = { WindowLayers(it, active, guest.desktop, keyboard, id) },
                         update = { it.show(layers, active.editorWindow) }, modifier = Modifier.fillMaxSize())
                     if (!closed) DesktopStartupStatus(active?.log, active == null || id !in active.presented,
-                        guest?.desktop?.settings?.desktop?.showLaunchLog == true)
+                        settings.desktop.showLaunchLog)
                 }
             }
         }

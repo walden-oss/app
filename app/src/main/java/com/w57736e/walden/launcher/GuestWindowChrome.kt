@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.view.Window
 import android.view.WindowInsetsController
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +26,13 @@ internal fun GuestWindowChrome(activity: Activity, color: Int, label: String?, i
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             icons = icons or WindowInsetsController.APPEARANCE_LIGHT_CAPTION_BARS
             caption = WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND
+        } else {
+            @Suppress("DEPRECATION")
+            window.apply {
+                statusBarColor = color
+                navigationBarColor = color
+                decorCaptionShade = if (darkIcons) Window.DECOR_CAPTION_SHADE_DARK else Window.DECOR_CAPTION_SHADE_LIGHT
+            }
         }
         window.insetsController?.setSystemBarsAppearance(caption or (if (darkIcons) icons else 0), caption or icons)
     }

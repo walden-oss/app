@@ -629,6 +629,7 @@ void WaylandAhb::retire() {
             }
             return false;
         }
+        if (commit->edge && commit->edge->watch) commit->edge.reset();
         if (commit->edge) {
             if (commit->wait_source) {
                 wl_event_source_remove(commit->wait_source);

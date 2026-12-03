@@ -216,12 +216,12 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         state.update { it.copy(shizuku = value, shizukuAuthorized = authorized) }
     }
     val usb = UsbAccess(context)
-    private fun runner(scope: CoroutineScope, transcript: SessionTranscript) = GuestSessionRunner(scope, context.cacheDir, engines, store::rootfs,
+    private fun runner(transcript: SessionTranscript) = GuestSessionRunner(context.cacheDir, engines, store::rootfs,
         { distribution, username -> store.sessionAccount(distribution, username) },
         ::createSystemBus, access::procSnapshot, { distribution, mode ->
             launcherCheck(distribution, mode)
         }, ::cpuCheck, transcript)
-    private val sessionRunner = runner(scope, transcript)
+    private val sessionRunner = runner(transcript)
     private val appContainers = mutableMapOf<String, Int>()
 
     fun reserveApp(containerId: String) {
@@ -1002,7 +1002,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 .also { if (it == null) message(tr(R.string.driver_guest_incompatible)) }
         }
 
-    suspend fun prepareApp(containerId: String, actionId: String, desktopId: String, withMangoHud: Boolean, scope: CoroutineScope, log: SessionTranscript,
+    suspend fun prepareApp(containerId: String, actionId: String, desktopId: String, withMangoHud: Boolean, log: SessionTranscript,
                            foreground: () -> Boolean): AppGuest {
         val distribution = state.value.distributions.firstOrNull { it.id == containerId }
         val action = distribution?.configuration?.launch?.actions?.firstOrNull {
@@ -1012,7 +1012,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         val catalog = desktopApps(distribution, desktopId)
         val app = catalog.apps.singleOrNull()?.takeUnless { it.entry.terminal } ?: error(tr(R.string.launcher_app_missing))
         val settings = store.preferences.settings(distribution).copy(display = DisplayPath.DirectSurface)
-        val runner = runner(scope, log).also { it.rootConfirmed = rootConfirmed }
+        val runner = runner(log).also { it.rootConfirmed = rootConfirmed }
         val resolved = distribution.copy(detectedScale = distribution.detectedScale ?: detectScale(distribution))
         val desktop = DesktopSession(context, settings, resolved, driver = desktopDriver(settings, distribution),
             rootConfirmed = rootConfirmed, action = action.copy(command = catalog.command(app, withMangoHud)), foreground = foreground)
@@ -1104,7 +1104,6 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         stop()
         scope.cancel()
         noticeQueue.close()
-        sessionRunner.close()
         state.value.terminal?.close()
         state.value.rootfs.installTerminal?.close()
         usb.close()

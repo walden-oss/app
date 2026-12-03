@@ -4,10 +4,8 @@ import android.util.AtomicFile
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -32,7 +30,6 @@ internal data class GuestLaunch(
 )
 
 internal class GuestSessionRunner(
-    scope: CoroutineScope,
     private val cache: File,
     private val engines: Map<RuntimeMode, GuestEngine>,
     private val rootfs: (Distribution) -> File,
@@ -45,22 +42,15 @@ internal class GuestSessionRunner(
 ) {
     @Volatile var rootConfirmed = false
     @Volatile private var handle: SessionHandle? = null
-    private val terminalInput = Channel<Pair<SessionHandle, (SessionHandle) -> Unit>>(256)
-
-    init {
-        scope.launch(Dispatchers.IO) {
-            for ((target, action) in terminalInput) if (handle === target) runCatching { action(target) }
-        }
-    }
+    @Volatile private var terminalInput: TerminalInput? = null
 
     fun terminal() = TerminalBuffer(onResize = { rows, columns ->
-        handle?.let { terminalInput.trySend(it to { session -> session.resize(rows, columns) }) }
+        terminalInput?.resize(rows, columns)
     }) { bytes ->
-        handle?.let { terminalInput.trySend(it to { session -> session.send(bytes) }) }
+        terminalInput?.send(bytes)
     }
 
     fun stop() { handle?.close() }
-    fun close() { terminalInput.close() }
 
     suspend fun run(plan: GuestLaunch, terminal: TerminalBuffer?, isRunning: () -> Boolean,
                     diagnostic: (ReadinessCheck) -> Unit): Int? = coroutineScope {
@@ -139,6 +129,9 @@ internal class GuestSessionRunner(
                 }
                 var initialized = mode.rootless
                 SessionHandle(process).use { current ->
+                    val input = terminal?.let { TerminalInput() }
+                    val writer = input?.let { launch(Dispatchers.IO) { it.writeTo(current) } }
+                    terminalInput = input
                     handle = current
                     terminal?.sendSize()
                     val deadline = if (mode == RuntimeMode.Chroot) launch {
@@ -207,6 +200,8 @@ internal class GuestSessionRunner(
                     } finally {
                         deadline?.cancel()
                         handle = null
+                        terminalInput = null
+                        writer?.cancel()
                         updater?.cancel()
                         updater?.join()
                         proc?.deleteRecursively()

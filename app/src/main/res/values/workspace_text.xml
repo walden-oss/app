@@ -468,4 +468,6 @@
     <string name="launcher_no_match">No matching apps</string>
     <string name="launcher_scan_failed">Could not read the application list</string>
     <string name="launcher_pin">Pin to home screen</string>
+    <string name="launcher_mangohud">Launch with MangoHud</string>
+    <string name="launcher_mangohud_missing">MangoHud is no longer installed</string>
 </resources>

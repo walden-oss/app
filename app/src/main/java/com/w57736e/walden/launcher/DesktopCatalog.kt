@@ -1,6 +1,8 @@
 package com.w57736e.walden.launcher
 
 import android.graphics.Bitmap
+import com.w57736e.walden.R
+import com.w57736e.walden.tr
 import com.w57736e.walden.display.decodeWorkspaceIcon
 import java.io.Closeable
 import java.io.DataInputStream
@@ -41,10 +43,18 @@ internal class CatalogFiles(command: ProcessBuilder) : Closeable {
 
 internal data class LauncherApp(val entry: DesktopEntry, val icon: Bitmap?)
 
+internal data class LauncherCatalog(val apps: List<LauncherApp>, val mangoHud: String?) {
+    fun command(app: LauncherApp, withMangoHud: Boolean) = app.entry.command.let { command ->
+        if (withMangoHud) command.copy(argv = listOf(requireNotNull(mangoHud) {
+            tr(R.string.launcher_mangohud_missing)
+        }) + command.argv) else command
+    }
+}
+
 internal fun scanDesktopApps(files: CatalogFiles, home: String, environment: Map<String, String>, locale: Locale,
-                             onlyId: String? = null): List<LauncherApp> {
-    val roots = (listOf(environment["XDG_DATA_HOME"] ?: "$home/.local/share") +
-        (environment["XDG_DATA_DIRS"] ?: "/usr/local/share:/usr/share").split(':'))
+                             onlyId: String? = null): LauncherCatalog {
+    val roots = (listOf(environment["XDG_DATA_HOME"]?.takeIf { it.startsWith('/') } ?: "$home/.local/share") +
+        (environment["XDG_DATA_DIRS"]?.takeIf(String::isNotEmpty) ?: "/usr/local/share:/usr/share").split(':'))
         .filter { it.startsWith('/') }.map { it.trimEnd('/') }.distinct()
     val desktops = environment["XDG_CURRENT_DESKTOP"].orEmpty().split(':').filter(String::isNotEmpty).toSet()
     val path = (environment["PATH"] ?: "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin")
@@ -76,8 +86,9 @@ internal fun scanDesktopApps(files: CatalogFiles, home: String, environment: Map
     }
     roots.forEach { visit(it, "", 0) }
     val icons = ThemeIcons(files, roots, home)
-    return entries.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { entry: DesktopEntry -> entry.name })
+    val apps = entries.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { entry: DesktopEntry -> entry.name })
         .map { entry -> LauncherApp(entry, entry.icon?.let(icons::get)) }
+    return LauncherCatalog(apps, executable("mangohud"))
 }
 
 private class ThemeIcons(private val files: CatalogFiles, roots: List<String>, home: String) {

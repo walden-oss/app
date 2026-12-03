@@ -104,7 +104,7 @@ internal class AppWindowSession(val request: WindowRequest, private val workspac
             var failure: String? = null
             try {
                 val app = withContext(Dispatchers.IO) {
-                    workspace.prepareApp(request.container, request.action, request.desktop, scope, log) { foreground }
+                    workspace.prepareApp(request.container, request.action, request.desktop, request.withMangoHud, scope, log) { foreground }
                 }
                 guest = app
                 if (!stopping) withContext(Dispatchers.IO) { run(app) }

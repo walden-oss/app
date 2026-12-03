@@ -35,6 +35,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.w57736e.walden.R
 import com.w57736e.walden.WorkspaceController
+import com.w57736e.walden.launcher.LauncherCatalog
 import com.w57736e.walden.launcher.LauncherApp
 import com.w57736e.walden.launcher.WindowRequest
 import com.w57736e.walden.launcher.pinApp
@@ -52,10 +53,11 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
     var grid by remember { mutableStateOf(preferences.getBoolean("grid", false)) }
     var query by rememberSaveable { mutableStateOf("") }
     var index by rememberSaveable { mutableIntStateOf(0) }
-    var apps by remember { mutableStateOf<List<LauncherApp>?>(null) }
+    var catalog by remember(distribution.id) { mutableStateOf<LauncherCatalog?>(null) }
+    val apps = catalog?.apps
     var failure by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(distribution.id, distribution.storageId) {
-        try { apps = controller.desktopApps(distribution) }
+        try { catalog = controller.desktopApps(distribution) }
         catch (cancel: CancellationException) { throw cancel }
         catch (error: Exception) { failure = error.localizedMessage ?: tr(R.string.launcher_scan_failed) }
     }
@@ -66,8 +68,14 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
             app.entry.score(words)?.let { it to app }
         }.sortedBy { it.first }.map { it.second }
     }
-    fun launch(app: LauncherApp) {
-        context.startActivity(WindowRequest.create(distribution.id, action.id, app.entry.id).intent(context))
+    fun launch(app: LauncherApp, withMangoHud: Boolean = false) {
+        if (app.entry.terminal) {
+            val command = catalog?.command(app, withMangoHud) ?: return
+            if (!controller.start(action = action, launcherCommand = command)) {
+                controller.message(tr(R.string.launcher_container_busy))
+                return
+            }
+        } else context.startActivity(WindowRequest.create(distribution.id, action.id, app.entry.id, withMangoHud).intent(context))
         dismiss()
     }
     val canPin = remember(context) { context.getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported }
@@ -93,7 +101,7 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                                 when (event.key) {
                                     Key.DirectionDown -> index = (index + 1).coerceAtMost(results.lastIndex.coerceAtLeast(0))
                                     Key.DirectionUp -> index = (index - 1).coerceAtLeast(0)
-                                    Key.Enter, Key.NumPadEnter -> results.getOrNull(index)?.let(::launch)
+                                    Key.Enter, Key.NumPadEnter -> results.getOrNull(index)?.let { launch(it) }
                                     Key.Escape -> dismiss()
                                     else -> return@onPreviewKeyEvent false
                                 }
@@ -101,7 +109,7 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                             }, label = { Text(tr(R.string.launcher_search), maxLines = 1) },
                             leadingIcon = { Icon(Icons.Default.Search, null) },
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false),
-                            keyboardActions = KeyboardActions(onGo = { results.getOrNull(index)?.let(::launch) }))
+                            keyboardActions = KeyboardActions(onGo = { results.getOrNull(index)?.let { launch(it) } }))
                         ChoiceGroup(listOf(false, true), grid, {
                             grid = it
                             preferences.edit().putBoolean("grid", it).apply()
@@ -119,9 +127,9 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
                         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         itemsIndexed(results, key = { _, app -> app.entry.id }) { i, app ->
                             AppItem(app, grid, i == index, { launch(app) },
-                                if (canPin) ({
+                                if (canPin && !app.entry.terminal) ({
                                     pinApp(context, distribution.id, action.id, app)
-                                }) else null)
+                                }) else null, if (catalog?.mangoHud != null) ({ launch(app, true) }) else null)
                         }
                     }
                 }
@@ -132,13 +140,13 @@ internal fun AppLauncherDialog(distribution: Distribution, action: GuestAction, 
 }
 
 @Composable
-private fun AppItem(app: LauncherApp, grid: Boolean, selected: Boolean, launch: () -> Unit, pin: (() -> Unit)?) {
+private fun AppItem(app: LauncherApp, grid: Boolean, selected: Boolean, launch: () -> Unit, pin: (() -> Unit)?, mango: (() -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
     Box {
         Surface(modifier = Modifier.fillMaxWidth().clip(shape).combinedClickable(onClick = launch,
-            onLongClick = pin?.let { { menu = true } }, onLongClickLabel = pin?.let { tr(R.string.launcher_pin) }),
+            onLongClick = if (pin != null || mango != null) ({ menu = true }) else null),
             shape = shape, color = if (selected) colors.secondaryContainer else colors.surfaceContainerHigh) {
             val icon: @Composable () -> Unit = {
                 val size = Modifier.size(if (grid) 44.dp else 34.dp)
@@ -157,7 +165,8 @@ private fun AppItem(app: LauncherApp, grid: Boolean, selected: Boolean, launch: 
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text(tr(R.string.launcher_pin)) }, onClick = { menu = false; pin?.invoke() })
+            if (mango != null) DropdownMenuItem(text = { Text(tr(R.string.launcher_mangohud)) }, onClick = { menu = false; mango() })
+            if (pin != null) DropdownMenuItem(text = { Text(tr(R.string.launcher_pin)) }, onClick = { menu = false; pin() })
         }
     }
 }

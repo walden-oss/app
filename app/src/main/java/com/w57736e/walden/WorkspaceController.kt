@@ -13,6 +13,7 @@ import com.w57736e.walden.bridge.UsbAccess
 import com.w57736e.walden.preset.GuestPreset
 import com.w57736e.walden.preset.GuestConfiguration
 import com.w57736e.walden.preset.GuestAction
+import com.w57736e.walden.preset.GuestCommand
 import com.w57736e.walden.preset.GuestActionKind
 import com.w57736e.walden.preset.PresetInstaller
 import com.w57736e.walden.preset.RuntimePackages
@@ -90,7 +91,7 @@ import com.w57736e.walden.display.OutputScaleRules
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import com.w57736e.walden.launcher.CatalogFiles
-import com.w57736e.walden.launcher.LauncherApp
+import com.w57736e.walden.launcher.LauncherCatalog
 import com.w57736e.walden.launcher.scanDesktopApps
 import com.w57736e.walden.model.DisplayPath
 import com.w57736e.walden.launcher.AppGuest
@@ -969,7 +970,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
         state.update { value -> value.copy(selected = value.selected?.updated(), distributions = value.distributions.map { it.updated() }) }
     }
 
-    suspend fun desktopApps(distribution: Distribution, onlyId: String? = null): List<LauncherApp> = runInterruptible(Dispatchers.IO) {
+    suspend fun desktopApps(distribution: Distribution, onlyId: String? = null): LauncherCatalog = runInterruptible(Dispatchers.IO) {
         val settings = store.preferences.settings(distribution)
         catalog(distribution).use { scanDesktopApps(it, desktopHome(distribution, settings), settings.guestEnvironment,
             context.resources.configuration.locales[0], onlyId) }
@@ -1001,19 +1002,20 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                 .also { if (it == null) message(tr(R.string.driver_guest_incompatible)) }
         }
 
-    suspend fun prepareApp(containerId: String, actionId: String, desktopId: String, scope: CoroutineScope, log: SessionTranscript,
+    suspend fun prepareApp(containerId: String, actionId: String, desktopId: String, withMangoHud: Boolean, scope: CoroutineScope, log: SessionTranscript,
                            foreground: () -> Boolean): AppGuest {
         val distribution = state.value.distributions.firstOrNull { it.id == containerId }
         val action = distribution?.configuration?.launch?.actions?.firstOrNull {
             it.id == actionId && it.kind == GuestActionKind.Launcher
         }
         require(distribution != null && action != null) { tr(R.string.launcher_app_missing) }
-        val app = desktopApps(distribution, desktopId).singleOrNull() ?: error(tr(R.string.launcher_app_missing))
+        val catalog = desktopApps(distribution, desktopId)
+        val app = catalog.apps.singleOrNull()?.takeUnless { it.entry.terminal } ?: error(tr(R.string.launcher_app_missing))
         val settings = store.preferences.settings(distribution).copy(display = DisplayPath.DirectSurface)
         val runner = runner(scope, log).also { it.rootConfirmed = rootConfirmed }
         val resolved = distribution.copy(detectedScale = distribution.detectedScale ?: detectScale(distribution))
         val desktop = DesktopSession(context, settings, resolved, driver = desktopDriver(settings, distribution),
-            rootConfirmed = rootConfirmed, action = action.copy(command = app.entry.command), foreground = foreground)
+            rootConfirmed = rootConfirmed, action = action.copy(command = catalog.command(app, withMangoHud)), foreground = foreground)
         val plan = GuestLaunch(distribution, settings, distribution.runtime(settings.runtime), desktop, false, null, emptyList())
         return AppGuest(app, desktop, runner, plan, log)
     }
@@ -1023,14 +1025,17 @@ internal class WorkspaceController(private val context: Context) : Closeable {
 
     fun startDesktop(desktop: DesktopSession) = start(desktop = desktop)
 
-    fun start(desktop: DesktopSession? = null, admin: Boolean = false, action: GuestAction? = null) {
-        val distribution = state.value.selected ?: return
-        if (session?.isActive == true || state.value.importing) return
+    fun start(desktop: DesktopSession? = null, admin: Boolean = false, action: GuestAction? = null,
+              launcherCommand: GuestCommand? = null): Boolean {
+        val distribution = state.value.selected ?: return false
+        if (session?.isActive == true || state.value.importing) return false
         if (desktop == null && action == null &&
             ((admin && !distribution.configuration.launch.showAdminShell) ||
-                (!admin && !distribution.canOpenUserShell))) return
-        if (action != null && (action.kind != GuestActionKind.Terminal || action !in distribution.configuration.launch.actions)) return
-        val terminalCommand = action?.command.takeIf { !admin && desktop == null }
+                (!admin && !distribution.canOpenUserShell))) return false
+        val kind = if (launcherCommand == null) GuestActionKind.Terminal else GuestActionKind.Launcher
+        if (launcherCommand != null && (action == null || admin || desktop != null)) return false
+        if (action != null && (action.kind != kind || action !in distribution.configuration.launch.actions)) return false
+        val terminalCommand = launcherCommand ?: action?.command.takeIf { !admin && desktop == null }
         val command = if (terminalCommand == null) listOf("/bin/sh", "-i") else {
             listOf("/usr/bin/env") + terminalCommand.environment.map { (key, value) -> "$key=$value" } + terminalCommand.argv
         }
@@ -1082,6 +1087,7 @@ internal class WorkspaceController(private val context: Context) : Closeable {
                         ?: tr(R.string.text_unable_to_start_see_log))
             }
         }
+        return true
     }
 
     fun stop() {

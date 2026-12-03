@@ -9,6 +9,7 @@ internal data class DesktopEntry(
     val icon: String?,
     val keywords: String,
     val command: GuestCommand,
+    val terminal: Boolean,
 ) {
     private val terms = listOf(name, id.removeSuffix(".desktop"), keywords).map { it.lowercase(Locale.ROOT) }
 
@@ -40,7 +41,7 @@ internal data class DesktopEntry(
         fun parse(id: String, path: String, source: String, locale: Locale, desktops: Set<String>, home: String,
                   executable: (String) -> String?): DesktopEntry? {
             val fields = iniGroup(source, "Desktop Entry")
-            if (fields["Type"] != "Application" || listOf("Hidden", "NoDisplay", "Terminal").any {
+            if (fields["Type"] != "Application" || listOf("Hidden", "NoDisplay").any {
                     fields[it].equals("true", ignoreCase = true)
                 }) return null
             if (fields["OnlyShowIn"]?.split(';')?.none(desktops::contains) == true ||
@@ -79,7 +80,7 @@ internal data class DesktopEntry(
             val directory = fields["Path"]?.let(::unescape)?.takeIf(String::isNotBlank) ?: home
             if (!directory.startsWith('/') || directory.any(Char::isISOControl)) return null
             return DesktopEntry(id, name, icon, listOfNotNull(local("GenericName"), local("Keywords")).joinToString(" "),
-                GuestCommand(argv, workingDirectory = directory))
+                GuestCommand(argv, workingDirectory = directory), fields["Terminal"].equals("true", ignoreCase = true))
         }
 
         private fun arguments(value: String): List<String>? {

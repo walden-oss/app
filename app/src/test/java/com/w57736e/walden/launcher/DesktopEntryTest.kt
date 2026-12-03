@@ -25,10 +25,15 @@ class DesktopEntryTest {
         assertEquals("/home/test", app.command.workingDirectory)
     }
 
-    @Test fun excludesHiddenTerminalAndUnavailablePrograms() {
-        for (field in listOf("Hidden=true", "NoDisplay=true", "Terminal=true", "TryExec=missing", "OnlyShowIn=GNOME;"))
+    @Test fun honorsDesktopEntryVisibilityAndExecutability() {
+        for (field in listOf("Hidden=true", "NoDisplay=true", "TryExec=missing", "OnlyShowIn=GNOME;"))
             assertNull(parse("example", field))
         assertNull(parse("missing"))
+    }
+
+    @Test fun distinguishesNativeTerminalsFromVisibleDesktopServices() {
+        assertTrue(requireNotNull(parse("example", "Terminal=true")).terminal)
+        assertFalse(requireNotNull(parse("example --daemon", "Categories=Settings;DesktopSettings;\nStartupNotify=false")).terminal)
     }
 
     @Test fun rejectsMalformedCommandsAndIgnoresDesktopActions() {

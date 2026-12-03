@@ -468,4 +468,6 @@
     <string name="launcher_no_match">没有匹配的应用</string>
     <string name="launcher_scan_failed">无法读取应用列表</string>
     <string name="launcher_pin">固定到主屏幕</string>
+    <string name="launcher_mangohud">随 MangoHud 启动</string>
+    <string name="launcher_mangohud_missing">当前容器中找不到 MangoHud</string>
 </resources>

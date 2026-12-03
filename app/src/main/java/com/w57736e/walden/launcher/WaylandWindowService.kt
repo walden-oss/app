@@ -16,20 +16,21 @@ import com.w57736e.walden.R
 import com.w57736e.walden.WorkspaceApplication
 import java.util.UUID
 
-internal data class WindowRequest(val session: String, val container: String, val action: String, val desktop: String) {
+internal data class WindowRequest(val session: String, val container: String, val action: String, val desktop: String,
+                                  val withMangoHud: Boolean = false) {
     fun intent(context: Context, window: Int = 0) = Intent(context, WaylandWindowActivity::class.java)
         .setAction(Intent.ACTION_VIEW)
         .setData(Uri.Builder().scheme("walden-window").authority(session).appendPath(window.toString()).build())
-        .putExtra("container", container).putExtra("action", action).putExtra("desktop", desktop)
+        .putExtra("container", container).putExtra("action", action).putExtra("desktop", desktop).putExtra("mangoHud", withMangoHud)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
 
     companion object {
-        fun create(container: String, action: String, desktop: String) =
-            WindowRequest(UUID.randomUUID().toString(), container, action, desktop)
+        fun create(container: String, action: String, desktop: String, withMangoHud: Boolean = false) =
+            WindowRequest(UUID.randomUUID().toString(), container, action, desktop, withMangoHud)
         fun from(intent: Intent): WindowRequest? {
             return WindowRequest(intent.data?.host ?: return null,
             intent.getStringExtra("container") ?: return null, intent.getStringExtra("action") ?: return null,
-            intent.getStringExtra("desktop") ?: return null)
+            intent.getStringExtra("desktop") ?: return null, intent.getBooleanExtra("mangoHud", false))
         }
     }
 }

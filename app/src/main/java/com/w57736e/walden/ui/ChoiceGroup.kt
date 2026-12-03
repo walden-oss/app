@@ -26,7 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-internal val launcherButtonSpacing = 6.dp
+internal val launcherButtonSpacing = 2.dp
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
